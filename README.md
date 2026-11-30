@@ -95,6 +95,48 @@ the lots, the machines and their software versions, the work instruction and
 version that was on the floor, the software release that wrote each row, and
 the quality results. ISO 13485 7.5.9.
 
+## Going live
+
+```
+cp .env.example .env            # put the avmaligners_app password in MONGO_URL
+npm run verify                  # prove the cluster is set up, both locks included
+npm run seed you@avmsmiles.com "Your Name"
+npm start
+PORTAL=http://localhost:4000 SUPER_EMAIL=you@avmsmiles.com SUPER_PASSWORD=... npm run e2e
+```
+
+`npm run seed` creates one Super Admin and prints a temporary password once.
+Nothing else is seeded: a live portal starts empty on purpose, because sample
+data in a production database is how a sample patient ends up on an invoice.
+
+`npm run e2e` drives a running portal over HTTP — real database, real tokens,
+real indexes. The 279 checks in `npm test` run against an in-memory store;
+this one proves the deployed thing behaves the same way.
+
+### Hosting
+
+`Dockerfile` builds one image: the API with the front end inside it, one
+process, one port, `/api/health` for the health check.
+
+`render.yaml` is a starting point and names Singapore, because Render has no
+Indian region. **That is a decision, not a default.** The DPDP position rests
+on where the *data* sits, and the data is in Atlas Mumbai either way — but if
+you would rather the application sat in India too, Azure App Service in
+Central India takes the same image.
+
+Set `MONGO_URL` in the host's own secret store. It is not in `render.yaml`
+and it is not in this repository.
+
+### Before real cases go in
+
+- Atlas backups. The free tier has none; upgrading is in place, same
+  connection string.
+- If any historical data is imported, set every reference counter past the
+  highest reference already in it, or the first new record collides. The
+  counters live in the `sequences` collection, keyed by `seqKey()`.
+- Decision D05: who signs off a release. Certification needs a named person
+  and it cannot be whoever wrote the code.
+
 ## To run it for real
 
 ```

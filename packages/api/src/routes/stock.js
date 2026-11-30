@@ -9,7 +9,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef } from '@avm/core';
+import { move, makeRef , seqKey } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
@@ -129,8 +129,9 @@ export function purchaseRoutes() {
     })),
     async (req, res, next) => {
       try {
-        const year = new Date().getFullYear();
-        const seq = await req.db.nextSeq(`purchase_order:${year}`);
+        const now = new Date();
+        const year = now.getFullYear();
+        const seq = await req.db.nextSeq(seqKey('purchase_order', now));
         req.body.ref = makeRef('purchase_order', seq, { year });
 
         req.body.lines = req.body.lines.map((l) => ({
@@ -204,7 +205,7 @@ export function purchaseRoutes() {
         }
 
         const now = new Date();
-        const seq = await req.db.nextSeq(`lot:${now.toISOString().slice(0, 10)}`);
+        const seq = await req.db.nextSeq(seqKey('lot', now));
         const lotRef = makeRef('lot', seq, { date: now });
 
         const lot = await req.db.insert('material_lots', {

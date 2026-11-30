@@ -245,3 +245,35 @@ test('next states offers only what this user could do', () => {
   const forAccounts = nextStates('case', CASES.ok, USERS.accounts, { now: NOW });
   assert.equal(forAccounts.length, 0, 'Accounts moves no case');
 });
+
+// --- the system owner -----------------------------------------------------
+
+test('Super Admin may make any move, because otherwise it can move nothing', () => {
+  // Every `by` list names the desk that owns the move, and none of them names
+  // super_admin. Without an explicit rule the one account that has to be able
+  // to unstick anything could not move a case out of 'created'.
+  assert.ok(canMove('case', CASES.ok, 'records_complete', USERS.super).ok);
+  assert.ok(canMove('partner', { ...PARTNERS.coastal, state: 'live' }, 'on_hold', USERS.super,
+    { reason: 'a reason long enough' }).ok);
+  assert.ok(canMove('batch', { state: 'open' }, 'printing', USERS.super, {
+    lots: [LOTS.inUse], machine: MACHINES.trimmer1, now: NOW,
+  }).ok);
+});
+
+test('Super Admin still cannot seal an approval', () => {
+  // Seniority does not buy the medicolegal approval. It is the orthodontist's
+  // and nobody else's, at any level.
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.super, {
+    password_reentered: true, approver_name: 'Super Admin', payload_fingerprint: 'x',
+  });
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.NOT_YOURS_TO_MOVE);
+  assert.match(r.reason, /is for orthodontist/);
+});
+
+test('the guards still apply to Super Admin', () => {
+  // Being able to make the move is not being able to skip the conditions.
+  const r = canMove('case', CASES.noRx, 'records_complete', USERS.super);
+  assert.ok(!r.ok);
+  assert.match(r.reason, /no prescription/);
+});

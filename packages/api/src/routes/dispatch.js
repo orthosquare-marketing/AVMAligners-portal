@@ -9,7 +9,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS } from '@avm/core';
+import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -45,7 +45,7 @@ export function boxRoutes() {
         const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
         if (!theCase) return res.status(400).json({ error: 'No such case.' });
 
-        const seq = await req.db.nextSeq('box');
+        const seq = await req.db.nextSeq(seqKey('box'));
         const now = new Date();
 
         const created = await req.db.insert('boxes', {
@@ -189,7 +189,7 @@ export function consignmentRoutes() {
         }
 
         const now = new Date();
-        const seq = await req.db.nextSeq('consignment');
+        const seq = await req.db.nextSeq(seqKey('consignment'));
 
         const created = await req.db.insert('consignments', {
           ref: makeRef('consignment', seq),

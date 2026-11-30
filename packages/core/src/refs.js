@@ -58,6 +58,24 @@ function letter(n) {
   return s || 'A';
 }
 
+/**
+ * The key its counter is stored under.
+ *
+ * A reference whose shape carries the year restarts each January, so its
+ * counter is keyed by year: INV-2026-0001 and INV-2027-0001 are both correct.
+ * A reference with no year in it must never restart, or CP-0001 is handed out
+ * again in January to a different partner. Keying every counter by year — the
+ * obvious thing — produces exactly that, silently, twelve months after
+ * anybody would think to look for it.
+ */
+export function seqKey(kind, date = new Date()) {
+  const spec = REFS[kind];
+  if (!spec) throw new Error(`No reference shape for ${kind}`);
+  if (spec.shape.includes('YYYY')) return `${kind}:${new Date(date).getFullYear()}`;
+  if (spec.shape.includes('DDMM')) return `${kind}:${new Date(date).toISOString().slice(0, 10)}`;
+  return kind;
+}
+
 const PATTERNS = {
   case:           /^AVM-(\d{4})-(\d{4})$/,
   partner:        /^CP-(\d{4})$/,

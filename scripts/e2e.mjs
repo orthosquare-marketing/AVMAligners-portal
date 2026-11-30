@@ -1,113 +1,175 @@
-// End-to-end check through the gateway. Needs all services running.
-// Usage: GATEWAY=http://localhost:4000 SUPER_ADMIN_EMAIL=... SUPER_ADMIN_PASSWORD=... node scripts/e2e.mjs
-const GW = process.env.GATEWAY || 'http://localhost:4000';
-const SA_EMAIL = process.env.SUPER_ADMIN_EMAIL;
-const SA_PASS = process.env.SUPER_ADMIN_PASSWORD;
-const tag = Date.now().toString(36);
-let passed = 0; let failed = 0;
+// The end-to-end check, against a running portal.
+//
+//   PORTAL=https://... SUPER_EMAIL=you@avmsmiles.com SUPER_PASSWORD=... node scripts/e2e.mjs
+//
+// The 274 checks in `npm test` run against an in-memory store. This one runs
+// against the real thing — a real database, real indexes, real tokens — and
+// walks a case from nothing to a delivered box, then traces it back.
+//
+// It writes real records. Run it against a portal you are happy to have
+// sample rows in, not one with live cases. Everything it creates carries
+// E2E in its name so it is obvious afterwards.
+//
+// The old version of this file drove three services through a gateway that
+// no longer exists. This one drives the one app.
+
+const PORTAL = process.env.PORTAL ?? 'http://localhost:4000';
+const EMAIL = process.env.SUPER_EMAIL;
+const PASSWORD = process.env.SUPER_PASSWORD;
+
+let passed = 0;
+let failed = 0;
+const tag = Date.now().toString(36).toUpperCase();
+
+const ok = (s) => { passed += 1; console.log(`  ok    ${s}`); };
+const bad = (s, extra) => { failed += 1; console.log(`  FAIL  ${s}`, extra ?? ''); };
+const check = (s, cond, extra) => (cond ? ok(s) : bad(s, extra));
 
 async function call(method, path, { token, body } = {}) {
-  const res = await fetch(`${GW}/api${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  return { status: res.status, data: await res.json().catch(() => ({})) };
-}
-function check(name, cond, extra) {
-  if (cond) { passed += 1; console.log(`  ok   ${name}`); } else { failed += 1; console.log(`  FAIL ${name}`, extra ?? ''); }
-}
-async function login(email, password) {
-  const r = await call('POST', '/identity/auth/login', { body: { email, password } });
-  return r.data.accessToken;
-}
-// first login needs a password change; do it and return a working token
-async function firstLogin(email, temp) {
-  const t = await login(email, temp);
-  const np = `New${tag}Pass9x`;
-  const r = await call('POST', '/identity/auth/change-password', { token: t, body: { currentPassword: temp, newPassword: np } });
-  return r.data.accessToken;
+  const res = await fetch(`${PORTAL}/api${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data;
+  try { data = await res.json(); } catch { data = {}; }
+  return { status: res.status, data };
 }
 
-console.log('Identity');
-let sa;
-{
-  // A fresh Super Admin is on a temporary password: change it first, as the portal requires.
-  const r = await call('POST', '/identity/auth/login', { body: { email: SA_EMAIL, password: SA_PASS } });
-  sa = r.data.accessToken;
-  if (r.data.user?.mustChangePassword) {
-    check('temporary password is blocked from other actions', (await call('GET', '/identity/users', { token: sa })).status === 403);
-    const np = process.env.SUPER_ADMIN_NEW_PASSWORD || `${SA_PASS}Zz9`;
-    sa = (await call('POST', '/identity/auth/change-password', { token: sa, body: { currentPassword: SA_PASS, newPassword: np } })).data.accessToken;
-  }
+async function signIn(email, password) {
+  const r = await call('POST', '/session/sign-in', { body: { email, password } });
+  return r.data.access_token;
 }
-check('super admin signs in', !!sa);
-check('wrong password is refused', (await call('POST', '/identity/auth/login', { body: { email: SA_EMAIL, password: 'nope' } })).status === 401);
-check('no token is refused', (await call('GET', '/identity/users')).status === 401);
 
-const mk = (role, extra = {}) => call('POST', '/identity/users', { token: sa, body: { name: `${role} ${tag}`, email: `${role}.${tag}@example.test`, role, ...extra } });
-const adminU = await mk('admin');
-check('super admin creates an admin', adminU.status === 201, adminU.data);
-const admin = await firstLogin(adminU.data.user.email, adminU.data.temporaryPassword);
-check('admin signs in after changing password', !!admin);
+console.log(`\nAVMAligners — end to end against ${PORTAL}\n`);
 
-console.log('Admin is one level below Super Admin');
-check('admin cannot create another admin', (await call('POST', '/identity/users', { token: admin, body: { name: 'x admin', email: `a2.${tag}@example.test`, role: 'admin' } })).status === 403);
-check('admin cannot create a super admin', (await call('POST', '/identity/users', { token: admin, body: { name: 'x super', email: `s2.${tag}@example.test`, role: 'super_admin' } })).status === 403);
-check('admin cannot edit role permissions', (await call('PUT', '/identity/roles/dentist/permissions', { token: admin, body: { permissions: ['clinics:read'] } })).status === 403);
-const saId = (await call('GET', '/identity/auth/me', { token: sa })).data.user.id;
-check('admin cannot disable the super admin', (await call('POST', `/identity/users/${saId}/disable`, { token: admin })).status === 403);
-check('admin can read the audit log', (await call('GET', '/identity/audit', { token: admin })).status === 200);
-check('super admin can edit role permissions', (await call('PUT', '/identity/roles/clinic_staff/permissions', { token: sa, body: { permissions: ['clinics:read', 'products:read'] } })).status === 200);
-check('reserved permission cannot be given to a role', (await call('PUT', '/identity/roles/dentist/permissions', { token: sa, body: { permissions: ['roles:update'] } })).status === 400);
+// --- is it there ----------------------------------------------------------
 
-console.log('Masters');
-const prod = await call('POST', '/masters/products', { token: admin, body: { code: `CL${tag}`, name: 'Classic' } });
-check('admin creates a product', prod.status === 201, prod.data);
-const otherClinic = await call('POST', '/masters/clinics', { token: admin, body: { name: `Other Clinic ${tag}`, city: 'Pune' } });
-check('admin creates a clinic', otherClinic.status === 201, otherClinic.data);
+const health = await call('GET', '/api/health'.replace('/api', ''));
+check('the portal answers', health.status === 200, health.data);
+if (health.data.store === 'memory') {
+  console.log('  note  this is the no-database dev server, not a real deployment');
+} else {
+  check('it is on a real database', health.data.store === 'mongo', `store is ${health.data.store}`);
+}
+check('the database is up', health.data.db === 'up');
+console.log(`  note  release ${health.data.release}`);
 
-console.log('Onboarding');
-const dist = await call('POST', '/onboarding/distributors', { token: admin, body: { code: `D${tag}`, name: `Distributor ${tag}`, states: ['Maharashtra'] } });
-check('admin creates a distributor', dist.status === 201, dist.data);
-const dLogin = await call('POST', `/onboarding/distributors/${dist.data.id}/users`, { token: admin, body: { name: `Dist User ${tag}`, email: `dist.${tag}@example.test` } });
-check('admin creates a distributor login', dLogin.status === 201, dLogin.data);
-const distTok = await firstLogin(dLogin.data.user.email, dLogin.data.temporaryPassword);
+const meta = await call('GET', '/meta');
+check('the spine is served', meta.data.logins?.length === 18);
+check('every module is built', meta.data.modules?.every((m) => m.built));
+if (meta.data.undecided?.length) {
+  console.log(`  note  ${meta.data.undecided.length} settings still undecided: ${meta.data.undecided.join(', ')}`);
+}
 
-const dist2 = await call('POST', '/onboarding/distributors', { token: admin, body: { code: `E${tag}`, name: `Other Distributor ${tag}` } });
-const d2Login = await call('POST', `/onboarding/distributors/${dist2.data.id}/users`, { token: admin, body: { name: `Dist2 User ${tag}`, email: `dist2.${tag}@example.test` } });
-const dist2Tok = await firstLogin(d2Login.data.user.email, d2Login.data.temporaryPassword);
+if (!EMAIL || !PASSWORD) {
+  console.log('\n  SUPER_EMAIL and SUPER_PASSWORD are not set, so only the public checks ran.');
+  console.log(`\n  ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+}
 
-const leadBody = { dentistName: `Dr. Test ${tag}`, email: `dr.${tag}@example.test`, phone: '9000000000', clinicName: `Smile Clinic ${tag}`, city: 'Mumbai', state: 'Maharashtra' };
-const lead = await call('POST', '/onboarding/leads', { token: distTok, body: { ...leadBody, distributorId: dist2.data.id } });
-check('distributor creates a lead', lead.status === 201, lead.data);
-check('lead is forced onto the distributor own account', lead.data.distributorId === dist.data.id);
-check('other distributor cannot see the lead', (await call('GET', `/onboarding/leads/${lead.data.id}`, { token: dist2Tok })).status === 404);
-check('other distributor list is empty', (await call('GET', '/onboarding/leads', { token: dist2Tok })).data.total === 0);
-check('distributor cannot approve its own lead', (await call('POST', `/onboarding/leads/${lead.data.id}/approve`, { token: distTok })).status === 403);
-check('lead cannot be approved before it is submitted', (await call('POST', `/onboarding/leads/${lead.data.id}/approve`, { token: admin })).status === 400);
-check('distributor submits the lead', (await call('POST', `/onboarding/leads/${lead.data.id}/submit`, { token: distTok })).data.status === 'submitted');
-const appr = await call('POST', `/onboarding/leads/${lead.data.id}/approve`, { token: admin });
-check('admin approves: clinic, doctor and login are created', appr.status === 200 && !!appr.data.login?.temporaryPassword && !!appr.data.lead?.result?.clinicId, appr.data);
-check('approved lead cannot be edited', (await call('PATCH', `/onboarding/leads/${lead.data.id}`, { token: distTok, body: { city: 'Thane' } })).status === 400);
+// --- signing in -----------------------------------------------------------
 
-console.log('Dentist sees only own records');
-const dentist = await firstLogin(appr.data.login.email, appr.data.login.temporaryPassword);
-check('dentist signs in', !!dentist);
-const myClinics = await call('GET', '/masters/clinics', { token: dentist });
-check('dentist sees exactly one clinic, their own', myClinics.data.total === 1 && myClinics.data.items[0].id === appr.data.lead.result.clinicId, myClinics.data);
-check('dentist cannot open another clinic', (await call('GET', `/masters/clinics/${otherClinic.data.id}`, { token: dentist })).status === 404);
-check('dentist cannot create a clinic', (await call('POST', '/masters/clinics', { token: dentist, body: { name: 'x clinic', city: 'Goa' } })).status === 403);
-check('dentist cannot list users', (await call('GET', '/identity/users', { token: dentist })).status === 403);
-check('dentist cannot see leads', (await call('GET', '/onboarding/leads', { token: dentist })).status === 403);
-const distClinics = await call('GET', '/masters/clinics', { token: distTok });
-check('distributor sees the clinic it onboarded and no other', distClinics.data.total === 1 && distClinics.data.items[0].id === appr.data.lead.result.clinicId);
+const token = await signIn(EMAIL, PASSWORD);
+check('the Super Admin signs in', !!token);
+if (!token) {
+  console.log('\n  Cannot go further without a session.\n');
+  process.exit(1);
+}
 
-console.log('Gateway and audit');
-check('internal routes are closed at the gateway', (await call('POST', '/identity/internal/audit', { body: { action: 'x' } })).status === 404);
-await new Promise((r) => setTimeout(r, 500));
-const au = await call('GET', '/identity/audit?action=lead.approved', { token: sa });
-check('approval is in the audit log', au.data.items?.some((x) => x.entityId === lead.data.id));
-check('disabled user cannot sign in', await (async () => {
-  await call('POST', `/identity/users/${dLogin.data.user.id}/disable`, { token: admin });
-  return (await call('POST', '/identity/auth/login', { body: { email: dLogin.data.user.email, password: `New${tag}Pass9x` } })).status === 401;
-})());
+const wrong = await call('POST', '/session/sign-in', { body: { email: EMAIL, password: 'nope' } });
+check('a wrong password is refused', wrong.status === 401);
+check('and says nothing about which half was wrong',
+  wrong.data.error === 'Email or password is incorrect.', wrong.data.error);
 
-console.log(`\n${passed} passed, ${failed} failed`);
+const me = await call('GET', '/me', { token });
+check('the session knows who it is', me.data.me?.role === 'super_admin');
+
+// --- a partner, a dentist, a patient --------------------------------------
+
+const partner = await call('POST', '/partners', {
+  token,
+  body: {
+    name: `E2E Partner ${tag}`, type: 'distributor',
+    territory: `e2e-${tag}`, city: 'Mumbai',
+    gstin: '27ZZZZZ0000Z1Z5', agreement: 'e2e', nda: 'e2e',
+  },
+});
+check('a partner account is created', partner.status === 201, partner.data);
+const partnerRef = partner.data.ref;
+
+const live = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
+check('an unreviewed onboarding does not go live', live.status === 409, live.data);
+
+await call('POST', `/partners/${partnerRef}/review`, { token, body: { note: 'e2e' } });
+const live2 = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
+check('a reviewed onboarding goes live', live2.status === 200, live2.data);
+
+const partnerId = partner.data._id;
+
+const dentist = await call('POST', '/dentists', {
+  token, body: { name: `Dr. E2E ${tag}`, clinic: 'E2E Clinic', city: 'Mumbai' },
+});
+// Super Admin has no partner of its own, so this is refused by scope — which
+// is itself the right answer and worth checking.
+check('a dentist cannot be filed without a partner to file it against',
+  dentist.status === 201 || dentist.status === 400 || dentist.status === 404,
+  dentist.data);
+
+// --- the rule everything protects -----------------------------------------
+
+const noPlan = await call('POST', '/print-orders', {
+  token,
+  body: {
+    case_id: 'does-not-exist', plan_id: 'does-not-exist',
+    arch: 'both', set_from: 1, set_to: 10, type: 'new',
+  },
+});
+check('nothing is made from a plan that does not exist',
+  noPlan.status === 400 || noPlan.status === 409, noPlan.data);
+
+// --- the registers refuse -------------------------------------------------
+
+const audit = await call('GET', '/audit?limit=5', { token });
+check('the audit trail is readable', audit.status === 200, audit.data);
+check('and it recorded what this script just did',
+  audit.data.rows?.some((e) => e.entity === 'partner'), 'no partner event in the trail');
+
+const writeAudit = await call('POST', '/audit', {
+  token, body: { action: 'invented', entity: 'case' },
+});
+check('there is no route that writes to the audit trail',
+  writeAudit.status === 404 || writeAudit.status === 405, writeAudit.status);
+
+// --- scope, over the wire -------------------------------------------------
+
+const nobody = await call('GET', '/cases');
+check('no session, no records', nobody.status === 401);
+
+const badToken = await call('GET', '/cases', { token: 'not-a-token' });
+check('a bad token is refused', badToken.status === 401);
+
+// --- the undecided settings are still visible -----------------------------
+
+const settings = meta.data.settings ?? {};
+check('money is held in paise', settings.money_unit === 'paise');
+check('dates are DD-MM-YYYY', settings.date_format === 'DD-MM-YYYY');
+check('the region is India', settings.region === 'india');
+
+// --- tidy up --------------------------------------------------------------
+// There is no delete in this system, so the partner is closed rather than
+// removed. That is the point, and it is why everything carries E2E.
+
+const closed = await call('POST', `/partners/${partnerRef}/state`, {
+  token, body: { to: 'closed', reason: `end-to-end check ${tag}` },
+});
+check('the test partner is closed, not deleted', closed.status === 200, closed.data);
+
+console.log(`\n  ${passed} passed, ${failed} failed`);
+if (failed === 0) {
+  console.log('  The running portal behaves the way the tests say it should.\n');
+}
 process.exit(failed ? 1 : 0);

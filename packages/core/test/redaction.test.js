@@ -150,3 +150,35 @@ test('something that is not a reference is not mistaken for one', () => {
     assert.equal(parseRef(s), null, `${s} parsed as a reference`);
   }
 });
+
+// --- which counter a reference uses ---------------------------------------
+
+test('a reference with a year in it restarts each January; one without never does', async () => {
+  const { seqKey } = await import('../src/index.js');
+  const jan = new Date('2027-01-02');
+
+  // These carry the year, so a fresh counter each year is correct.
+  assert.equal(seqKey('case', '2026-06-01'), 'case:2026');
+  assert.equal(seqKey('case', jan), 'case:2027');
+  assert.equal(seqKey('invoice', jan), 'invoice:2027');
+
+  // These do not. Keying them by year would hand CP-0001 to a second partner
+  // in January, silently, twelve months after anybody would look for it.
+  for (const kind of ['partner', 'box', 'batch', 'ticket', 'consignment', 'dentist', 'patient']) {
+    assert.equal(seqKey(kind, '2026-06-01'), kind);
+    assert.equal(seqKey(kind, jan), kind, `${kind} restarts in January`);
+  }
+
+  // A lot is named for the day it arrived, so its counter is per day.
+  assert.equal(seqKey('lot', '2026-11-26'), 'lot:2026-11-26');
+  assert.notEqual(seqKey('lot', '2026-11-26'), seqKey('lot', '2026-11-27'));
+});
+
+test('every reference kind has a counter key that matches its shape', async () => {
+  const { seqKey, REFS } = await import('../src/index.js');
+  for (const [kind, spec] of Object.entries(REFS)) {
+    const key = seqKey(kind, '2026-06-01');
+    assert.equal(key.includes('2026'), spec.shape.includes('YYYY') || spec.shape.includes('DDMM'),
+      `${kind} (${spec.shape}) has key ${key}`);
+  }
+});

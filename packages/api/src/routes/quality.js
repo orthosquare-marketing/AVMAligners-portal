@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, hasSoleAuthority } from '@avm/core';
+import { move, makeRef, hasSoleAuthority , seqKey } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
@@ -123,7 +123,7 @@ export function nonConformanceRoutes() {
       due_date: z.coerce.date().nullish(),
     })),
     async (req, res, next) => {
-      const seq = await req.db.nextSeq(`nonconformance:${new Date().getFullYear()}`);
+      const seq = await req.db.nextSeq(seqKey('nonconformance'));
       req.body.ref = makeRef('nonconformance', seq, { year: new Date().getFullYear() });
       req.body.evidence = [];
       return create({ entity: 'nonconformance', refKind: null, scopeField: null })(req, res, next);

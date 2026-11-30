@@ -6,7 +6,7 @@
 // stay in the same order everywhere and a reviewer checking a new route only
 // has to look at what is different.
 
-import { move, makeRef, REFS, startStateOf } from '@avm/core';
+import { move, makeRef, REFS, seqKey, startStateOf } from '@avm/core';
 import { notYours } from './middleware.js';
 
 /** GET /things — the list, scoped, paged and redacted. */
@@ -76,7 +76,9 @@ export const create = ({ entity, refKind, scopeField, initialState }) => async (
     if (scopeField === 'owner_id') doc.owner_id = req.user.id;
 
     if (refKind && REFS[refKind]) {
-      const seq = await req.db.nextSeq(`${refKind}:${now.getFullYear()}`);
+      // seqKey, not a year on everything: a reference with no year in its
+      // shape must not restart in January.
+      const seq = await req.db.nextSeq(seqKey(refKind, now));
       doc.ref = makeRef(refKind, seq, { date: now });
     }
 

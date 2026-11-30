@@ -9,7 +9,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS } from '@avm/core';
+import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -43,7 +43,7 @@ export function ticketRoutes() {
     })),
     async (req, res, next) => {
       try {
-        const seq = await req.db.nextSeq('ticket');
+        const seq = await req.db.nextSeq(seqKey('ticket'));
         const now = new Date();
 
         const created = await req.db.insert('tickets', {

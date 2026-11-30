@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef } from '@avm/core';
+import { move, makeRef , seqKey } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
@@ -167,7 +167,7 @@ export function batchRoutes() {
     })),
     async (req, res, next) => {
       try {
-        const seq = await req.db.nextSeq('batch');
+        const seq = await req.db.nextSeq(seqKey('batch'));
         req.body.ref = makeRef('batch', seq);
         req.body.operator_id = req.user.id;
         return create({ entity: 'batch', refKind: null, scopeField: null })(req, res, next);

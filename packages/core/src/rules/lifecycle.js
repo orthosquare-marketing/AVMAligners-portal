@@ -12,9 +12,21 @@
 //   4. is this user one of the people who makes it
 //   5. do the guards pass
 
-import { LIFECYCLES } from '../constants.js';
+import { LIFECYCLES, SOLE_AUTHORITY, hasSoleAuthority } from '../constants.js';
 import { allow, deny, CODES } from './result.js';
 import { runGuards } from './guards.js';
+
+// Which lifecycle moves are reserved to one login, keyed from SOLE_AUTHORITY
+// so the two cannot drift apart.
+const RESERVED_MOVES = Object.keys(SOLE_AUTHORITY);
+
+function reserves(act, entity, to) {
+  // quality:judge covers nothing in the lifecycle tables — a quality result
+  // is a register row, not a state change. approval:seal covers the one move
+  // that produces an approved plan.
+  if (act === 'approval:seal') return entity === 'plan' && to === 'approved';
+  return false;
+}
 
 export function statesOf(entity) {
   return LIFECYCLES[entity]?.states ?? [];
@@ -64,7 +76,20 @@ export function canMove(entity, record, to, user, context = {}) {
   }
 
   // Of those, the ones this user may make.
-  const mine = fromHere.filter((m) => m.by.includes('*') || m.by.includes(user?.role));
+  //
+  // Super Admin may make any move that anybody may make. Without this it has
+  // Full access to every area and cannot change a single record, because the
+  // `by` lists name the desk that owns each move and no list names the system
+  // owner. That was a real hole: the one account that must be able to unstick
+  // anything could not move a case out of 'created'.
+  //
+  // The two exceptions are the acts SOLE_AUTHORITY reserves. Quality Check
+  // passes or rejects a set and the orthodontist seals an approval, and
+  // neither is something seniority buys.
+  const owner = user?.role === 'super_admin'
+    && !RESERVED_MOVES.some((act) => reserves(act, entity, to));
+
+  const mine = fromHere.filter((m) => m.by.includes('*') || m.by.includes(user?.role) || owner);
   if (!mine.length) {
     const who = [...new Set(fromHere.flatMap((m) => m.by))].join(', ');
     return deny(

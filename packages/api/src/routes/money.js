@@ -14,7 +14,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS } from '@avm/core';
+import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -105,10 +105,10 @@ export function invoiceRoutes() {
           });
         }
 
-        const year = new Date().getFullYear();
-        const seq = await req.db.nextSeq(`invoice:${year}`);
-        const ref = makeRef('invoice', seq, { year });
         const now = new Date();
+        const year = now.getFullYear();
+        const seq = await req.db.nextSeq(seqKey('invoice', now));
+        const ref = makeRef('invoice', seq, { year });
 
         let total = 0;
         let taxTotal = 0;
@@ -289,7 +289,7 @@ export function paymentRoutes() {
         const amount = rupeesToPaise(req.body.rupees);
         const now = new Date();
         const year = now.getFullYear();
-        const seq = await req.db.nextSeq(`receipt:${year}`);
+        const seq = await req.db.nextSeq(seqKey('receipt', now));
         const receiptRef = makeRef('receipt', seq, { year });
 
         // Match what we can, and refuse to over-apply: money cannot be
@@ -384,7 +384,7 @@ export function paymentRoutes() {
 
         const now = new Date();
         const year = now.getFullYear();
-        const seq = await req.db.nextSeq(`receipt:${year}`);
+        const seq = await req.db.nextSeq(seqKey('receipt', now));
         const reversalRef = makeRef('receipt', seq, { year });
 
         await req.db.insert('receipts', {

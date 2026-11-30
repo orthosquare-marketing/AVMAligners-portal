@@ -13,6 +13,7 @@ import path from 'node:path';
 import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
+import { seqKey } from '../packages/core/src/index.js';
 import { sessionRoutes } from '../packages/api/src/routes/session.js';
 import { userRoutes, roleRoutes, auditRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
@@ -369,6 +370,21 @@ const store = memoryStore({
   ],
   refresh_tokens: [], sequences: [],
 });
+
+// The reference counters start past the seeded data. Without this a newly
+// created partner is handed CP-0001, which already exists here — and in a
+// real database the unique index would refuse the insert.
+//
+// The same applies to any historical import: set every sequence past the
+// highest reference already in the data, or the first new record collides.
+for (const [kind, next] of Object.entries({
+  partner: 4, case: 901, box: 453, consignment: 124, batch: 1126,
+  ticket: 232, invoice: 441, receipt: 12, purchase_order: 88,
+  nonconformance: 7, dentist: 9, patient: 4,
+})) {
+  const key = seqKey(kind);
+  for (let i = 0; i < next; i += 1) await store.nextSeq(key);
+}
 
 store.events = [];
 store.audit = async (e) => { store.events.push(e); await store.insert('audit_events', e); };
