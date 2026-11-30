@@ -102,6 +102,10 @@ export const AuditEvent = register('AuditEvent', 'r01_audit_events', {
   entity_ref: { type: String, index: true },
   before: { type: Schema.Types.Mixed },
   after: { type: Schema.Types.Mixed },
+  // Why, where the person gave a reason — a state move, a rejection, a
+  // cancellation. Not the same thing as correction_reason, which is why a
+  // register row was corrected rather than why the thing itself happened.
+  reason: { type: String },
   ip: { type: String },
   // Which release was running. IEC 62304 wants to know which version of the
   // software produced a record, and after the fact is too late to ask.
@@ -310,6 +314,27 @@ export const ALL_REGISTERS = {
   R10: Receipt,
   R11: DocumentIssue,
   R12: ReleaseLog,
+};
+
+/**
+ * The collection name a route asks the store for, and the register model that
+ * answers it. Declared here rather than in the server so that the server and
+ * the test harness read the same list: the harness validates every register
+ * row a request writes, and a mapping it did not know about is a row nobody
+ * checks until a real database refuses it.
+ */
+export const REGISTER_COLLECTIONS = {
+  audit_events: 'R01',
+  approvals: 'R02',
+  station_scans: 'R03',
+  quality_results: 'R04',
+  material_issues: 'R05',
+  goods_receipts: 'R06',
+  hand_overs: 'R07',
+  tracking_events: 'R08',
+  invoice_lines: 'R09',
+  receipts: 'R10',
+  document_issues: 'R11',
 };
 
 /** The spine declares twelve registers. This is the list of them. If the two

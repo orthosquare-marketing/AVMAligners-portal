@@ -87,6 +87,9 @@ export const Partner = model('Partner', 'partners', {
 export const Dentist = model('Dentist', 'dentists', {
   ...softState('dentist'),
   ...PARTNER_SCOPE,
+  // Every record in the portal is called by a reference a person can read
+  // aloud, and this one is allocated when the dentist is created.
+  ref: { type: String, required: true, unique: true },
   name: { type: String, required: true },
   registration_number: { type: String },
   clinic: { type: String },
@@ -98,8 +101,16 @@ export const Dentist = model('Dentist', 'dentists', {
 export const Patient = model('Patient', 'patients', {
   ...softState('patient'),
   ...PARTNER_SCOPE,
+  ref: { type: String, required: true, unique: true },
   patient_code: { type: String, required: true },
-  patient_name: { type: String, required: true },
+  // Required right up until a DPDP erasure, which is the one thing allowed to
+  // take it away. A flat `required: true` says the name is always there, and
+  // the law says it must be possible to remove — so the rule names the
+  // exception rather than leaving the erasure to get past it by luck.
+  patient_name: {
+    type: String,
+    required: function () { return !this.erased_at; },
+  },
   patient_age: { type: Number },
   guardian_name: { type: String, default: null },   // required under 18
   consent: { type: Boolean, default: false },
@@ -169,6 +180,10 @@ export const Plan = model('Plan', 'plans', {
   // fault the guards exist to catch, and it is never written by this system.
   approval_id: { type: String, default: null },
   approved_by: { type: String, default: null, index: true },
+  // When it was sealed. R02 is the record of the approval; this is the plan's
+  // own copy of the moment, so a queue can be sorted without reading the
+  // register.
+  approved_at: { type: Date, default: null },
   superseded_by: { type: String, default: null },
 }, [
   [{ state: 1, updated_at: 1 }],               // the orthodontist's queue
@@ -202,6 +217,8 @@ export const Batch = model('Batch', 'batches', {
   closed_at: { type: Date },
   models_count: { type: Number, default: 0 },
   reject_count: { type: Number, default: 0 },
+  // Which print order the batch is working through.
+  print_order_id: { type: String, default: null, index: true },
 }, [
   [{ state: 1, started_at: -1 }],              // the floor board
   [{ lot_ids: 1 }],                            // "which batches used this lot"
@@ -400,6 +417,8 @@ export const ControlledDocument = model('ControlledDocument', 'documents', {
   title: { type: String, required: true },
   version: { type: String, required: true },
   approved_by: { type: String, default: null },
+  // The station the live version is issued to.
+  station: { type: String, default: null, index: true },
   review_date: { type: Date, default: null, index: true },
   training_records: { type: [Schema.Types.Mixed], default: [] },
 }, [

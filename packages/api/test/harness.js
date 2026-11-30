@@ -6,6 +6,7 @@
 // what lets a refusal be demonstrated end to end — request in, status and
 // sentence out — in a test that runs on a laptop with nothing installed.
 
+import { AuditEvent, ALL_RECORDS, ALL_REGISTERS, REGISTER_COLLECTIONS } from '@avm/schema';
 import { createApi } from '../src/app.js';
 import { memoryStore } from '../src/store.js';
 import { caseRoutes } from '../src/routes/cases.js';
@@ -118,13 +119,69 @@ export const SEED = {
   sequences: [],
 };
 
+// The model that owns each collection the routes write to, by the name they
+// ask the store for. Every record model is keyed by its own collection name,
+// and the registers come from the one mapping the server uses.
+const OWNS = {
+  ...Object.fromEntries(Object.values(ALL_RECORDS).map((M) => [M.collection.name, M])),
+  ...Object.fromEntries(
+    Object.entries(REGISTER_COLLECTIONS).map(([name, key]) => [name, ALL_REGISTERS[key]]),
+  ),
+};
+
+/**
+ * Build a row as the real model, so a field the schema does not have, or a
+ * validator it does not pass, fails here.
+ *
+ * The memory store keeps whatever it is handed. That is what makes these
+ * tests run with nothing installed, and it is also how three separate
+ * mismatches between what a route writes and what the schema declares passed
+ * every check and only showed up against a real database — one of them taking
+ * down every audited request in the portal. No database is needed to catch
+ * them: strict mode and the validators both fire when the document is built.
+ */
+function mustBeWritable(collection, doc) {
+  const M = OWNS[collection];
+  if (!M) return;
+  let made;
+  try {
+    made = new M(doc);
+  } catch (e) {
+    throw new Error(`${collection} would refuse this row — ${e.message}`);
+  }
+  const bad = made.validateSync();
+  // A partial write — a patch — is not expected to carry every required
+  // field, so only complain about the fields the row does carry.
+  if (bad) {
+    const real = Object.entries(bad.errors)
+      .filter(([path]) => doc[path] !== undefined)
+      .map(([path, e]) => `${path}: ${e.message}`);
+    if (real.length) throw new Error(`${collection} would refuse this row — ${real.join('; ')}`);
+  }
+}
+
 export function portal({ seed = SEED } = {}) {
   const store = memoryStore(seed);
+
+  for (const method of ['insert', 'update']) {
+    const inner = store[method].bind(store);
+    store[method] = async (collection, a, b) => {
+      mustBeWritable(collection, method === 'insert' ? a : b);
+      return inner(collection, a, b);
+    };
+  }
 
   // Every audit event the requests wrote, so a test can assert the trail
   // exists rather than taking it on trust.
   store.events = [];
   store.audit = async (e) => {
+    // The memory store keeps whatever it is handed, so an audit payload the
+    // real register would refuse used to pass every check here and throw on
+    // the first real write — which took down every audited request, meaning
+    // every create, update and approval in the portal. So each event is built
+    // as a real R01 row here. No database is needed: strict mode and the
+    // validators both fire when the document is constructed.
+    new AuditEvent(e).validateSync();
     store.events.push(e);
     // Written where the audit route reads it, so the screen and the tests
     // see the same rows the app actually produces.

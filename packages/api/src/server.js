@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
+import { ALL_RECORDS, registersOn, REGISTER_DB, REGISTER_COLLECTIONS } from '@avm/schema';
 import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
@@ -94,18 +94,12 @@ export async function start() {
 
   const store = mongoStore({
     ...MODELS,
-    // The registers, by the collection name a route asks for.
-    audit_events: REGISTERS.R01,
-    approvals: REGISTERS.R02,
-    station_scans: REGISTERS.R03,
-    quality_results: REGISTERS.R04,
-    material_issues: REGISTERS.R05,
-    goods_receipts: REGISTERS.R06,
-    hand_overs: REGISTERS.R07,
-    tracking_events: REGISTERS.R08,
-    invoice_lines: REGISTERS.R09,
-    receipts: REGISTERS.R10,
-    document_issues: REGISTERS.R11,
+    // The registers, by the collection name a route asks for. The mapping
+    // itself lives in @avm/schema so that the test harness checks exactly the
+    // rows this process writes.
+    ...Object.fromEntries(
+      Object.entries(REGISTER_COLLECTIONS).map(([name, key]) => [name, REGISTERS[key]]),
+    ),
   });
 
   // Every register row carries the release that wrote it. This is the row
