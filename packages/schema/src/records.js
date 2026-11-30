@@ -384,6 +384,22 @@ export const ControlledDocument = model('ControlledDocument', 'documents', {
 // findOneAndUpdate, so two people creating a case at the same moment cannot
 // be handed AVM-2026-0884 twice.
 
+// --- sessions -------------------------------------------------------------
+// Only the hash of a refresh token, never the token. A stolen database gives
+// nobody a working session. Each token works once: refreshing revokes the
+// one used and issues a new one.
+
+export const RefreshToken = model('RefreshToken', 'refresh_tokens', {
+  user_id: { type: String, required: true, index: true },
+  token_hash: { type: String, required: true, unique: true },
+  expires_at: { type: Date, required: true, index: true },
+  revoked_at: { type: Date, default: null },
+}, [
+  // MongoDB removes expired sessions on its own, so nothing has to remember
+  // to tidy them up.
+  [{ expires_at: 1 }, { expireAfterSeconds: 0 }],
+]);
+
 export const Sequence = model('Sequence', 'sequences', {
   key: { type: String, required: true, unique: true },
   next: { type: Number, required: true, default: 1 },
@@ -393,5 +409,5 @@ export const ALL_RECORDS = {
   User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
-  Sequence,
+  RefreshToken, Sequence,
 };

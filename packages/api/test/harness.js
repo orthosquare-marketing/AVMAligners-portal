@@ -9,6 +9,14 @@
 import { createApi } from '../src/app.js';
 import { memoryStore } from '../src/store.js';
 import { caseRoutes } from '../src/routes/cases.js';
+import { sessionRoutes } from '../src/routes/session.js';
+import { userRoutes, roleRoutes } from '../src/routes/users.js';
+import { verifyAccess } from '../src/auth.js';
+
+// A real secret, only ever used by the tests, and bcrypt turned down so the
+// suite finishes in seconds rather than minutes.
+process.env.JWT_SECRET ??= 'test-secret-that-is-long-enough-to-pass-the-check';
+process.env.BCRYPT_COST ??= '4';
 
 export const USERS = {
   partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },
@@ -73,13 +81,18 @@ export function portal({ seed = SEED } = {}) {
     release: '0.1.0-test',
     // Stood in for the signature check. The claims themselves are the real
     // shape the real token carries.
+    // A name from USERS stands in for a signed token, so the route tests say
+    // what they mean. A real JWT is verified properly, which is how the
+    // sign-in tests exercise the actual token path.
     verifyToken: (token) => {
-      const u = USERS[token];
-      if (!u) throw new Error('bad token');
-      return u;
+      if (USERS[token]) return USERS[token];
+      return verifyAccess(token);
     },
   });
 
+  app.use('/api/session', sessionRoutes({ rateLimited: false }));
+  app.use('/api/users', userRoutes());
+  app.use('/api/roles', roleRoutes());
   app.use('/api/cases', caseRoutes());
   app.finish();
 

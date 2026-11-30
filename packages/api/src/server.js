@@ -1,0 +1,106 @@
+// The one process.
+//
+// It connects to MongoDB, mounts every route, serves the built front end from
+// the same origin, and records the release in R12 so that every register row
+// written afterwards points at something real.
+
+import mongoose from 'mongoose';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { ALL_RECORDS, ALL_REGISTERS } from '@avm/schema';
+import { createApi } from './app.js';
+import { mongoStore } from './store.js';
+import { verifyAccess } from './auth.js';
+import { sessionRoutes } from './routes/session.js';
+import { userRoutes, roleRoutes } from './routes/users.js';
+import { caseRoutes } from './routes/cases.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// The collection name a route asks for, mapped to the model.
+const MODELS = {
+  users: ALL_RECORDS.User,
+  partners: ALL_RECORDS.Partner,
+  dentists: ALL_RECORDS.Dentist,
+  patients: ALL_RECORDS.Patient,
+  leads: ALL_RECORDS.Lead,
+  cases: ALL_RECORDS.Case,
+  plans: ALL_RECORDS.Plan,
+  print_orders: ALL_RECORDS.PrintOrder,
+  batches: ALL_RECORDS.Batch,
+  machines: ALL_RECORDS.Machine,
+  material_lots: ALL_RECORDS.MaterialLot,
+  stock_items: ALL_RECORDS.StockItem,
+  purchase_orders: ALL_RECORDS.PurchaseOrder,
+  boxes: ALL_RECORDS.Box,
+  consignments: ALL_RECORDS.Consignment,
+  invoices: ALL_RECORDS.Invoice,
+  payments: ALL_RECORDS.Payment,
+  price_lists: ALL_RECORDS.PriceList,
+  tickets: ALL_RECORDS.Ticket,
+  nonconformances: ALL_RECORDS.NonConformance,
+  documents: ALL_RECORDS.ControlledDocument,
+  sequences: ALL_RECORDS.Sequence,
+  quality_results: ALL_REGISTERS.R04,
+  refresh_tokens: ALL_RECORDS.RefreshToken,
+};
+
+export async function start() {
+  const uri = process.env.MONGO_URL;
+  if (!uri) throw new Error('MONGO_URL is not set.');
+
+  const release = process.env.RELEASE ?? 'dev';
+  const port = parseInt(process.env.PORT ?? '4000', 10);
+
+  mongoose.set('strictQuery', true);
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+
+  // Build the indexes before taking traffic. A portal that is fast on the
+  // first day and slow in March is usually a portal whose indexes were never
+  // built, because nothing fails without them.
+  for (const M of Object.values(MODELS)) await M.createIndexes();
+
+  const store = mongoStore(MODELS);
+
+  // Every register row carries the release that wrote it. This is the row
+  // those point at, written once per version. IEC 62304 5.8.
+  const existing = await ALL_REGISTERS.R12.findOne({ version: release });
+  if (!existing) {
+    await ALL_REGISTERS.R12.create({
+      version: release,
+      commit: process.env.COMMIT ?? 'unknown',
+      released_at: new Date(),
+      released_by: process.env.RELEASED_BY ?? 'deploy',
+      actor_id: 'deploy',
+      actor_role: 'super_admin',
+      created_by: 'deploy',
+    });
+  }
+
+  store.audit = async (event) => { await ALL_REGISTERS.R01.create(event); };
+
+  const app = createApi({
+    store,
+    release,
+    verifyToken: verifyAccess,
+    webRoot: process.env.WEB_ROOT ?? path.join(here, '../../../apps/web/dist'),
+  });
+
+  app.use('/api/session', sessionRoutes());
+  app.use('/api/users', userRoutes());
+  app.use('/api/roles', roleRoutes());
+  app.use('/api/cases', caseRoutes());
+  app.finish();
+
+  return new Promise((resolve) => {
+    const server = app.listen(port, () => {
+      console.log(`AVMAligners ${release} listening on ${port}`);
+      resolve(server);
+    });
+  });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  start().catch((e) => { console.error(e.message); process.exit(1); });
+}

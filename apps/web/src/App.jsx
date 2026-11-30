@@ -1,81 +1,290 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { get, post, refresh, setSignOutHandler, setTokens, hasRefresh } from './api.js';
-import { Login, ChangePassword } from './pages/Auth.jsx';
-import { Users, Roles, Audit } from './pages/Identity.jsx';
-import { Clinics, Doctors, Products } from './pages/Masters.jsx';
-import { Distributors, Leads } from './pages/Onboarding.jsx';
+// The whole front end.
+//
+// It holds no copy of the role list, the states, the modules or the menu.
+// All of that arrives from /api/me, which is built from the spine. So there
+// is nothing here to drift: change a role in constants.js and this follows on
+// the next page load, with no front-end release.
+//
+// Three things follow from that, and they are the reason it is worth doing:
+//
+//   the menu cannot offer a screen the API would refuse
+//   a module in the plan but not in the code is shown as a named gap
+//   a refusal is shown in the rule's own words, not a second wording here
 
-const Ctx = createContext(null);
-export const useSession = () => useContext(Ctx);
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { get, post, setTokens, setSignOutHandler, hasSession, refresh } from './api.js';
 
-// Menu items are shown only if the signed-in user holds the permission.
-// This is for convenience only: the API enforces access on every request.
-const NAV = [
-  ['/leads', 'Leads', 'leads:read'],
-  ['/distributors', 'Distributors', 'distributors:read'],
-  ['/clinics', 'Clinics', 'clinics:read'],
-  ['/doctors', 'Doctors', 'doctors:read'],
-  ['/products', 'Products', 'products:read'],
-  ['/users', 'Users', 'users:read'],
-  ['/roles', 'Roles', 'roles:read'],
-  ['/audit', 'Audit log', 'audit:read'],
-];
+const AREA_NAMES = {
+  access: 'Access', partners: 'Partners', leads: 'Leads', sales: 'Sales',
+  cases: 'Cases', approval: 'Approval', production: 'Production',
+  quality: 'Quality', stock: 'Stock', dispatch: 'Dispatch',
+  money: 'Money', support: 'Support',
+};
+
+const MASK = '••••';
+
+const words = (s) => String(s ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+// DD-MM-YYYY, the house standard, everywhere a date is shown.
+const date = (v) => {
+  if (!v) return '—';
+  const d = new Date(v);
+  if (Number.isNaN(+d)) return '—';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`;
+};
+
+// Whole rupees, Indian digit grouping. Money arrives as paise.
+const rupees = (paise) => {
+  if (paise === MASK) return MASK;
+  if (paise === null || paise === undefined) return '—';
+  return `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
+};
+
+const Cell = ({ value }) =>
+  value === MASK ? <span className="masked" title="Not yours to see">{MASK}</span> : <>{value ?? '—'}</>;
+
+// ---------------------------------------------------------------------------
 
 export default function App() {
-  const [session, setSession] = useState(undefined); // undefined = loading, null = signed out
-  const nav = useNavigate();
-  const can = (p) => !!session && (session.permissions.includes('*') || session.permissions.includes(p));
+  const [me, setMe] = useState(null);
+  const [booting, setBooting] = useState(true);
+  const [screen, setScreen] = useState(null);
 
-  const signIn = (data) => { setTokens(data); setSession({ user: data.user, permissions: data.permissions, level: data.level }); };
-  const signOut = async () => {
-    const rt = sessionStorage.getItem('rt');
-    if (rt) post('/identity/auth/logout', { refreshToken: rt }).catch(() => {});
-    setTokens(null); setSession(null); nav('/login');
-  };
-
-  useEffect(() => {
-    setSignOutHandler(() => { setTokens(null); setSession(null); });
-    (async () => {
-      if (!hasRefresh()) return setSession(null);
-      const data = await refresh();
-      if (data) setSession({ user: data.user, permissions: data.permissions, level: data.level }); else setSession(null);
-    })();
+  const signOut = useCallback(() => {
+    setTokens(null);
+    setMe(null);
+    setScreen(null);
   }, []);
 
-  if (session === undefined) return <div className="main muted">Loading…</div>;
-  if (!session) return <Routes><Route path="*" element={<Login onSignIn={signIn} />} /></Routes>;
-  if (session.user.mustChangePassword) return <ChangePassword first onDone={signIn} />;
+  useEffect(() => { setSignOutHandler(signOut); }, [signOut]);
 
-  const items = NAV.filter(([, , p]) => can(p));
+  // An open tab that still holds a refresh token comes back signed in.
+  useEffect(() => {
+    (async () => {
+      if (hasSession() && await refresh()) {
+        try { setMe(await get('/me')); } catch { signOut(); }
+      }
+      setBooting(false);
+    })();
+  }, [signOut]);
+
+  if (booting) return null;
+  if (!me) return <SignIn onSignedIn={setMe} />;
+
+  return <Shell me={me} screen={screen} onScreen={setScreen} onSignOut={signOut} />;
+}
+
+// ---------------------------------------------------------------------------
+
+function SignIn({ onSignedIn }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const out = await post('/session/sign-in', { email, password });
+      setTokens(out);
+      if (out.must_change_password) {
+        // A session on a temporary password can do exactly one thing.
+        onSignedIn({ ...(await get('/me')), must_change_password: true });
+        return;
+      }
+      onSignedIn(await get('/me'));
+    } catch (err) {
+      setRefusal(err.message);
+      setBusy(false);
+    }
+  }
+
   return (
-    <Ctx.Provider value={{ ...session, can, signOut, get }}>
-      <div className="shell">
-        <aside className="side">
-          <div className="brand">AVM Aligners Portal</div>
-          {items.map(([to, label]) => <NavLink key={to} to={to}>{label}</NavLink>)}
-          <div className="who">
-            <div><b>{session.user.name}</b></div>
-            <div>{session.user.role.replace(/_/g, ' ')}</div>
-            <p><NavLink to="/password">Change password</NavLink></p>
-            <button className="ghost" onClick={signOut}>Sign out</button>
-          </div>
-        </aside>
-        <main className="main">
-          <Routes>
-            <Route path="/leads" element={<Leads />} />
-            <Route path="/distributors" element={<Distributors />} />
-            <Route path="/clinics" element={<Clinics />} />
-            <Route path="/doctors" element={<Doctors />} />
-            <Route path="/products" element={<Products />} />
-            <Route path="/users" element={<Users />} />
-            <Route path="/roles" element={<Roles />} />
-            <Route path="/audit" element={<Audit />} />
-            <Route path="/password" element={<ChangePassword onDone={signIn} />} />
-            <Route path="*" element={<Navigate to={items[0]?.[0] || '/password'} replace />} />
-          </Routes>
-        </main>
+    <div className="signin">
+      <form onSubmit={submit}>
+        <div className="brand">
+          AVMAligners
+          <small>AVMSmiles · aligner operations</small>
+        </div>
+
+        <label htmlFor="email">Email</label>
+        <input id="email" type="email" autoComplete="username" required
+          value={email} onChange={(e) => setEmail(e.target.value)} />
+
+        <label htmlFor="password">Password</label>
+        <input id="password" type="password" autoComplete="current-password" required
+          value={password} onChange={(e) => setPassword(e.target.value)} />
+
+        <button className="wide" type="submit" disabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+
+        {refusal && <div className="refusal">{refusal}</div>}
+      </form>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Shell({ me, screen, onScreen, onSignOut }) {
+  // The menu is grouped by area, in the spine's own order.
+  const groups = useMemo(() => {
+    const out = [];
+    for (const m of me.menu) {
+      let g = out.find((x) => x.area === m.area);
+      if (!g) { g = { area: m.area, items: [] }; out.push(g); }
+      g.items.push(m);
+    }
+    return out;
+  }, [me.menu]);
+
+  const current = screen ?? me.menu.find((m) => m.built) ?? me.menu[0];
+
+  return (
+    <div className="shell">
+      <aside className="side">
+        <div className="brand">
+          AVMAligners
+          <small>{me.release}</small>
+        </div>
+
+        <nav>
+          {groups.map((g) => (
+            <div key={g.area}>
+              <div className="group">{AREA_NAMES[g.area] ?? words(g.area)}</div>
+              {g.items.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  className={`item${m.key === current?.key ? ' on' : ''}${m.built ? '' : ' gap'}`}
+                  onClick={() => onScreen(m)}
+                >
+                  <span>{m.name}</span>
+                  {!m.built && <span className="phase">Phase {m.phase}</span>}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        <div className="who">
+          <b>{me.me.name}</b>
+          <span>{me.me.role_name}</span>
+          <button className="plain" type="button" onClick={onSignOut}>Sign out</button>
+        </div>
+      </aside>
+
+      <main>
+        {!current ? <Nothing />
+          : !current.built ? <Gap module={current} />
+            : current.key === 'M10' ? <Cases me={me} />
+              : <Gap module={current} />}
+      </main>
+    </div>
+  );
+}
+
+function Nothing() {
+  return (
+    <>
+      <h1>Nothing to show</h1>
+      <p className="sub">This login has no screens yet.</p>
+    </>
+  );
+}
+
+/**
+ * A module in the plan but not in the code. It says what it will be and which
+ * phase it belongs to, because that is more use than an empty page and far
+ * more use than hiding it until somebody writes it.
+ */
+function Gap({ module }) {
+  return (
+    <>
+      <h1>{module.name}</h1>
+      <p className="sub">{AREA_NAMES[module.area] ?? words(module.area)}</p>
+      <div className="gapnote">
+        <h2>Not built yet</h2>
+        <p>This is planned for phase {module.phase}.</p>
+        <p>
+          It is listed here rather than hidden, so what is coming is visible
+          without having to ask.
+        </p>
       </div>
-    </Ctx.Provider>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Cases({ me }) {
+  const [rows, setRows] = useState(null);
+  const [total, setTotal] = useState(0);
+  const [refusal, setRefusal] = useState(null);
+
+  const load = useCallback(async () => {
+    setRefusal(null);
+    try {
+      const out = await get('/cases?limit=50');
+      setRows(out.rows);
+      setTotal(out.total);
+    } catch (err) {
+      setRefusal(err.message);
+      setRows([]);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <>
+      <h1>Cases and records</h1>
+      <p className="sub">
+        {me.me.partner_id
+          ? 'Your cases.'
+          : `${total} case${total === 1 ? '' : 's'}.`}
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <div className="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Case</th>
+              <th>Patient</th>
+              <th>Supply</th>
+              <th>State</th>
+              <th className="num">Value</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows?.map((c) => (
+              <tr key={c.ref}>
+                <td className="ref">{c.ref}</td>
+                <td><Cell value={c.patient_name} /></td>
+                <td>{words(c.supply_type)}</td>
+                <td><span className="state">{words(c.state)}</span></td>
+                <td className="num">
+                  {c.cost_paise === MASK
+                    ? <span className="masked">{MASK}</span>
+                    : rupees(c.cost_paise)}
+                </td>
+                <td>{date(c.created_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {rows && rows.length === 0 && !refusal && (
+          <div className="empty">No cases yet.</div>
+        )}
+      </div>
+    </>
   );
 }
