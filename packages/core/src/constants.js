@@ -121,13 +121,13 @@ export const MODULES = [
   { key: 'M03', name: 'Audit trail',              area: 'access',     phase: 1, built: true  },
   { key: 'M04', name: 'Dentists and patients',    area: 'cases',      phase: 1, built: true  },
   { key: 'M05', name: 'Channel partner accounts', area: 'partners',   phase: 1, built: true  },
-  { key: 'M06', name: 'Price lists',              area: 'money',      phase: 2, built: false },
-  { key: 'M07', name: 'Enquiries and leads',      area: 'leads',      phase: 2, built: false },
-  { key: 'M08', name: 'Onboarding and approval',  area: 'partners',   phase: 2, built: false },
-  { key: 'M09', name: 'Territories and targets',  area: 'sales',      phase: 2, built: false },
+  { key: 'M06', name: 'Price lists',              area: 'money',      phase: 2, built: true  },
+  { key: 'M07', name: 'Enquiries and leads',      area: 'leads',      phase: 2, built: true  },
+  { key: 'M08', name: 'Onboarding and approval',  area: 'partners',   phase: 2, built: true  },
+  { key: 'M09', name: 'Territories and targets',  area: 'sales',      phase: 2, built: true  },
   { key: 'M10', name: 'Cases and records',        area: 'cases',      phase: 2, built: true  },
-  { key: 'M11', name: 'Treatment plans',          area: 'approval',   phase: 2, built: false },
-  { key: 'M12', name: 'Medicolegal approval',     area: 'approval',   phase: 2, built: false },
+  { key: 'M11', name: 'Treatment plans',          area: 'cases',      phase: 2, built: true  },
+  { key: 'M12', name: 'Medicolegal approval',     area: 'approval',   phase: 2, built: true  },
   { key: 'M13', name: 'Print orders',             area: 'production', phase: 3, built: false },
   { key: 'M14', name: 'Batches and stations',     area: 'production', phase: 3, built: false },
   { key: 'M15', name: 'Machines and calibration', area: 'production', phase: 3, built: false },
@@ -305,6 +305,18 @@ export const LIFECYCLES = {
       { from: ['matched'], to: 'receipted', by: ['accounts'] },
       { from: ['matched'], to: 'unmatched', by: ['accounts'], needs: ['reason_given'] },
       { from: ['receipted'], to: 'refunded', by: ['accounts', 'admin'], needs: ['reason_given'] },
+    ],
+  },
+
+  // A price list is drafted by Accounts and made live by Admin. The access
+  // grid cannot express that on its own — both hold Full in money — so the
+  // rule lives here, as data, rather than as a role name inside a route.
+  price_list: {
+    start: 'draft',
+    states: ['draft', 'live', 'superseded'],
+    moves: [
+      { from: ['draft'], to: 'live', by: ['admin'], needs: ['has_rates'] },
+      { from: ['live'], to: 'superseded', by: ['admin'], needs: ['reason_given'] },
     ],
   },
 

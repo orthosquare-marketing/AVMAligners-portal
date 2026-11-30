@@ -1,0 +1,270 @@
+// Price lists, enquiries and leads, territories.
+//
+// Three small route sets that share one idea: the money and the pipeline are
+// kept apart from the clinical side, and each is owned by exactly one desk.
+
+import { Router } from 'express';
+import { z } from 'zod';
+
+import { move, can } from '@avm/core';
+import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { list, get, create } from '../handlers.js';
+
+const validate = (schema) => (req, res, next) => {
+  const r = schema.safeParse(req.body);
+  if (!r.success) return next(r.error);
+  req.body = r.data;
+  next();
+};
+
+// Money arrives as whole rupees from a person and is held as paise. The
+// conversion happens once, here, at the edge — never in a calculation
+// further in, where two different conversions would eventually disagree.
+const rupeesToPaise = (rupees) => Math.round(Number(rupees) * 100);
+
+// ---------------------------------------------------------------------------
+// M06 · Price lists
+// ---------------------------------------------------------------------------
+// A price list is drafted by Accounts and made live by Admin. Once live it is
+// never edited: a new price takes a new list with its own in-force date, and
+// the old one is superseded. That is what lets an invoice from October still
+// be explainable in March.
+
+const newPriceList = z.object({
+  name: z.string().min(2),
+  customer_type: z.enum(['distributor', 'channel_partner', 'oem']),
+  supply_type: z.enum(['full', 'phased']),
+  in_force_from: z.coerce.date(),
+  rates: z.array(z.object({
+    product: z.string().min(1),
+    rupees: z.number().nonnegative(),
+  })).min(1),
+});
+
+export function priceListRoutes() {
+  const r = Router();
+  r.use(needsModule('M06'), withScope('price_lists'));
+
+  r.get('/', authorize('money', 'read'),
+    list({ filterable: ['state', 'customer_type', 'supply_type'], sort: { in_force_from: -1 } }));
+
+  r.get('/:ref', authorize('money', 'read'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('price_lists', req.scoped({ _id: req.params.ref }));
+      if (!found) return notYours(res);
+      res.json(req.redact(found));
+    } catch (e) { next(e); }
+  });
+
+  r.post('/', authorize('money', 'create'), validate(newPriceList), async (req, res, next) => {
+    req.body.rates = req.body.rates.map((x) => ({
+      product: x.product,
+      rate_paise: rupeesToPaise(x.rupees),
+    }));
+    return create({ entity: null, refKind: null, scopeField: null })(req, res, next);
+  });
+
+  /**
+   * Making a list live. Admin only, and it supersedes whatever it replaces in
+   * the same step — otherwise two lists are live at once and which one an
+   * invoice used becomes a matter of opinion.
+   */
+  r.post('/:ref/live', authorize('money', 'approve'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('price_lists', req.scoped({ _id: req.params.ref }));
+      if (!found) return notYours(res);
+
+      // Who may do this is in the spine, not here. Accounts holds Full in
+      // money and still cannot make a list live, because the lifecycle says
+      // the move is Admin's.
+      const out = move('price_list', found, 'live', req.user, {});
+      if (!out.ok) {
+        const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+        return res.status(status).json({ error: out.reason, code: out.code });
+      }
+
+      const { rows } = await req.db.find('price_lists', {
+        state: 'live',
+        customer_type: found.customer_type,
+        supply_type: found.supply_type,
+      }, { limit: 50 });
+
+      for (const old of rows) {
+        await req.db.update('price_lists', { _id: old._id }, {
+          state: 'superseded',
+          state_changed_at: new Date(),
+          state_changed_by: req.user.id,
+          state_reason: `superseded by ${found.name}`,
+          superseded_by: String(found._id),
+        });
+        await req.audit('price_list.superseded', 'price_list', old._id, { after: String(found._id) });
+      }
+
+      const updated = await req.db.update('price_lists', { _id: found._id }, {
+        ...out.patch,
+        approved_by: req.user.id,
+        updated_at: new Date(),
+        updated_by: req.user.id,
+      });
+      await req.audit('price_list.live', 'price_list', found._id, { after: 'live' });
+      res.json({ ...req.redact(updated), superseded: rows.length });
+    } catch (e) { next(e); }
+  });
+
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// M07 · Enquiries and leads
+// ---------------------------------------------------------------------------
+// Business Development calls every new lead and hands the qualified ones to
+// sales. Once a lead is with sales, Business Development stops seeing it —
+// that is scope, not a rule written here, and it is why the call centre's
+// list stays the length of a day's work rather than a year's.
+
+const newLead = z.object({
+  name: z.string().min(2),
+  city: z.string().optional(),
+  phone: z.string().optional(),
+  source: z.string().optional(),
+  campaign_tag: z.string().optional(),
+  contact_consent: z.boolean().default(false),
+  territory: z.string().optional(),
+});
+
+export function leadRoutes() {
+  const r = Router();
+  r.use(needsModule('M07'), withScope('leads'));
+
+  r.get('/', authorize('leads', 'read'),
+    list({ filterable: ['state', 'source', 'campaign_tag'], sort: { next_follow_up: 1 } }));
+
+  r.get('/:ref', authorize('leads', 'read'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+      if (!found) return notYours(res);
+      res.json(req.redact(found));
+    } catch (e) { next(e); }
+  });
+
+  r.post('/', authorize('leads', 'create'), validate(newLead), async (req, res, next) => {
+    // Consent to be contacted is recorded on the lead, because a call centre
+    // working a list is exactly where the DPDP Act bites and "the marketing
+    // file said so" is not a record of consent.
+    if (!req.body.contact_consent) {
+      return res.status(400).json({
+        error: 'A lead needs consent to be contacted recorded before it is created.',
+      });
+    }
+    req.body.owner_id = req.user.id;
+    return create({ entity: 'lead', refKind: null, scopeField: null })(req, res, next);
+  });
+
+  /** A call outcome. Appended, never replaced: the history of who said what
+   *  is the only thing that makes a qualified lead believable. */
+  r.post('/:ref/call', authorize('leads', 'update'),
+    validate(z.object({
+      outcome: z.enum(['no_answer', 'call_back', 'interested', 'not_interested', 'wrong_number']),
+      note: z.string().optional(),
+      next_follow_up: z.coerce.date().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const outcomes = [...(found.call_outcomes ?? []), {
+          at: new Date(),
+          by: req.user.id,
+          outcome: req.body.outcome,
+          note: req.body.note ?? null,
+        }];
+
+        const updated = await req.db.update('leads', { _id: found._id }, {
+          call_outcomes: outcomes,
+          next_follow_up: req.body.next_follow_up ?? found.next_follow_up ?? null,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('lead.call', 'lead', found._id, { after: req.body.outcome });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /** Accepting a lead. The sales owner takes it, by name, before it moves —
+   *  which is what stops a qualified lead being thrown over a wall. */
+  r.post('/:ref/accept', authorize('sales', 'update'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+      if (!found) return notYours(res);
+      if (found.state !== 'qualified') {
+        return res.status(409).json({ error: 'Only a qualified lead is accepted.', code: 'WRONG_STATE' });
+      }
+      const updated = await req.db.update('leads', { _id: found._id }, {
+        accepted_by: req.user.id,
+        owner_id: req.user.id,
+        updated_at: new Date(),
+        updated_by: req.user.id,
+      });
+      await req.audit('lead.accept', 'lead', found._id, { after: req.user.id });
+      res.json(req.redact(updated));
+    } catch (e) { next(e); }
+  });
+
+  r.post('/:ref/state', authorize('leads', 'update'),
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const out = move('lead', found, req.body.to, req.user, {
+          reason: req.body.reason,
+        });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const patch = { ...out.patch, updated_at: new Date(), updated_by: req.user.id };
+        if (req.body.to === 'lost') patch.lost_reason = req.body.reason ?? null;
+
+        const updated = await req.db.update('leads', { _id: found._id }, patch);
+        await req.audit(out.audit.action, 'lead', found._id, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// M09 · Territories and targets
+// ---------------------------------------------------------------------------
+// Small on purpose. A territory is a label that scope uses, and a target is a
+// number against it. Everything else about sales performance is a question
+// for a report, not a record.
+
+export function territoryRoutes() {
+  const r = Router();
+  r.use(needsModule('M09'), withScope('territories'));
+
+  r.get('/', authorize('sales', 'read'), list({ filterable: ['owner_id'], sort: { name: 1 } }));
+
+  r.post('/', authorize('sales', 'approve'),
+    validate(z.object({
+      name: z.string().min(2),
+      owner_id: z.string().nullish(),
+      target_rupees: z.number().nonnegative().default(0),
+      period: z.string().min(4),
+    })),
+    async (req, res, next) => {
+      req.body.target_paise = rupeesToPaise(req.body.target_rupees);
+      delete req.body.target_rupees;
+      return create({ entity: null, refKind: null, scopeField: null })(req, res, next);
+    });
+
+  return r;
+}

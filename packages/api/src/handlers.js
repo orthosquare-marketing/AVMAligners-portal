@@ -61,9 +61,15 @@ export const create = ({ entity, refKind, scopeField }) => async (req, res, next
     // Set here rather than left to a schema default, so the behaviour does
     // not depend on which store is underneath — a difference between the
     // tested path and the running path is worse than no test.
-    doc.state = startStateOf(entity);
-    doc.state_changed_at = now;
-    doc.state_changed_by = req.user.id;
+    //
+    // A few collections have no lifecycle of their own (a price list, a
+    // territory); they pass entity: null and keep whatever state their own
+    // route set.
+    if (entity) {
+      doc.state = startStateOf(entity);
+      doc.state_changed_at = now;
+      doc.state_changed_by = req.user.id;
+    }
 
     if (scopeField === 'partner_id') doc.partner_id = req.user.partner_id;
     if (scopeField === 'owner_id') doc.owner_id = req.user.id;
@@ -79,7 +85,7 @@ export const create = ({ entity, refKind, scopeField }) => async (req, res, next
     doc.updated_by = req.user.id;
 
     const created = await req.db.insert(req.collection, doc);
-    await req.audit('create', entity, created.ref ?? created._id, { after: created });
+    await req.audit('create', entity ?? req.collection, created.ref ?? created._id, { after: created });
     res.status(201).json(req.redact(created));
   } catch (e) { next(e); }
 };

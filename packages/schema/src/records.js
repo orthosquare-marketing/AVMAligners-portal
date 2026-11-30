@@ -335,6 +335,19 @@ export const PriceList = model('PriceList', 'price_lists', {
   rates: { type: [Schema.Types.Mixed], default: [] },
   acknowledged_by: { type: [String], default: [] },
   approved_by: { type: String, default: null },
+  // Named on the list it replaced, so an old invoice can always be traced to
+  // the list that was in force when it was raised.
+  superseded_by: { type: String, default: null },
+}, [
+  [{ customer_type: 1, supply_type: 1, state: 1, in_force_from: -1 }],
+]);
+
+// A territory is a label scope uses, with a target against it.
+export const Territory = model('Territory', 'territories', {
+  name: { type: String, required: true, unique: true },
+  owner_id: { type: String, default: null, index: true },
+  target_paise: paise(),
+  period: { type: String, required: true, index: true },
 });
 
 // --- support --------------------------------------------------------------
@@ -414,5 +427,5 @@ export const ALL_RECORDS = {
   User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
-  RefreshToken, Sequence,
+  Territory, RefreshToken, Sequence,
 };

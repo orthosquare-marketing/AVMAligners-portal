@@ -184,7 +184,10 @@ function Shell({ me, screen, onScreen, onSignOut }) {
             : current.key === 'M10' ? <Cases me={me} />
               : current.key === 'M05' ? <Partners me={me} />
                 : current.key === 'M04' ? <People me={me} />
-                  : <Gap module={current} />}
+                  : current.key === 'M11' || current.key === 'M12' ? <Plans me={me} />
+                    : current.key === 'M07' ? <Leads />
+                      : current.key === 'M06' ? <PriceLists />
+                        : <Gap module={current} />}
       </main>
     </div>
   );
@@ -429,6 +432,128 @@ function People() {
       {shown.rows && shown.rows.length === 0 && !shown.refusal && (
         <div className="empty">Nothing here yet.</div>
       )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Treatment plans and the approval queue.
+ *
+ * The one column that matters is Approval: a plan marked approved whose
+ * sealed approval no longer matches it is the most important thing anybody
+ * on this screen could be told, so it is said in words and in red rather
+ * than left for them to work out.
+ */
+function Plans({ me }) {
+  const { rows, total, refusal } = useRows('/plans?limit=50');
+
+  return (
+    <>
+      <h1>Treatment plans</h1>
+      <p className="sub">
+        {total} plan{total === 1 ? '' : 's'}.
+        {' '}Nothing is made for a patient without an approval, and an approved plan is never edited.
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <Table head={[
+        { label: 'Case' }, { label: 'Version', num: true }, { label: 'State' },
+        { label: 'Upper', num: true }, { label: 'Lower', num: true }, { label: 'Approval' },
+      ]}>
+        {rows?.map((p) => (
+          <tr key={p._id}>
+            <td className="ref">{p.case_id}</td>
+            <td className="num">{p.version ?? 1}</td>
+            <td><span className="state">{words(p.state)}</span></td>
+            <td className="num"><Cell value={p.upper_count} /></td>
+            <td className="num"><Cell value={p.lower_count} /></td>
+            <td>
+              {p.state !== 'approved'
+                ? <span className="masked">—</span>
+                : p.approval_id
+                  ? <span className="state">Sealed</span>
+                  : <b style={{ color: 'var(--red)' }}>No sealed approval</b>}
+            </td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && (
+        <div className="empty">
+          {me.me.role === 'orthodontist' ? 'Nothing waiting for approval.' : 'No plans yet.'}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Leads() {
+  const { rows, total, refusal } = useRows('/leads?limit=50');
+
+  return (
+    <>
+      <h1>Enquiries and leads</h1>
+      <p className="sub">
+        {total} lead{total === 1 ? '' : 's'}.
+        {' '}A lead leaves this list once it is accepted by a sales owner.
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <Table head={[
+        { label: 'Name' }, { label: 'City' }, { label: 'Source' },
+        { label: 'State' }, { label: 'Calls', num: true }, { label: 'Follow up' },
+      ]}>
+        {rows?.map((l) => (
+          <tr key={l._id}>
+            <td><b>{l.name}</b></td>
+            <td>{l.city ?? '—'}</td>
+            <td>{l.campaign_tag ?? l.source ?? '—'}</td>
+            <td><span className="state">{words(l.state)}</span></td>
+            <td className="num">{l.call_outcomes?.length ?? 0}</td>
+            <td>{l.next_follow_up ? date(l.next_follow_up) : '—'}</td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">Nothing to call.</div>}
+    </>
+  );
+}
+
+function PriceLists() {
+  const { rows, total, refusal } = useRows('/price-lists?limit=50');
+
+  return (
+    <>
+      <h1>Price lists</h1>
+      <p className="sub">
+        {total} list{total === 1 ? '' : 's'}.
+        {' '}A live list is never edited. A new price takes a new list, and the old one is superseded.
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <Table head={[
+        { label: 'List' }, { label: 'Customer' }, { label: 'Supply' },
+        { label: 'In force from' }, { label: 'Products', num: true }, { label: 'State' },
+      ]}>
+        {rows?.map((p) => (
+          <tr key={p._id}>
+            <td><b>{p.name}</b></td>
+            <td>{words(p.customer_type)}</td>
+            <td>{words(p.supply_type)}</td>
+            <td>{date(p.in_force_from)}</td>
+            <td className="num">{p.rates?.length ?? 0}</td>
+            <td><span className="state">{words(p.state)}</span></td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">No price lists yet.</div>}
     </>
   );
 }

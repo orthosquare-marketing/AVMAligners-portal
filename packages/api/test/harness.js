@@ -12,6 +12,8 @@ import { caseRoutes } from '../src/routes/cases.js';
 import { sessionRoutes } from '../src/routes/session.js';
 import { userRoutes, roleRoutes } from '../src/routes/users.js';
 import { partnerRoutes } from '../src/routes/partners.js';
+import { planRoutes } from '../src/routes/plans.js';
+import { priceListRoutes, leadRoutes, territoryRoutes } from '../src/routes/commercial.js';
 import { dentistRoutes, patientRoutes } from '../src/routes/people.js';
 import { verifyAccess } from '../src/auth.js';
 
@@ -21,17 +23,28 @@ process.env.JWT_SECRET ??= 'test-secret-that-is-long-enough-to-pass-the-check';
 process.env.BCRYPT_COST ??= '4';
 
 export const USERS = {
-  partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },
-  partnerB:     { sub: 'u-08', name: 'Northline Dental', role: 'partner', level: 20, partner_id: 'p-northline' },
-  planner:      { sub: 'u-10', name: 'Planner', role: 'planner', level: 45 },
-  orthodontist: { sub: 'u-09', name: 'Dr. A', role: 'orthodontist', level: 60 },
-  accounts:     { sub: 'u-18', name: 'Accounts', role: 'accounts', level: 55 },
-  dispatch:     { sub: 'u-16', name: 'Dispatch', role: 'dispatch', level: 45 },
+  // All eighteen logins. A missing one answers 401, and a test that accepts
+  // "any refusal" then passes for the wrong reason — which is how a hole
+  // stays hidden.
+  super:        { sub: 'u-01', name: 'Super Admin', role: 'super_admin', level: 100 },
+  admin:        { sub: 'u-02', name: 'Admin', role: 'admin', level: 90 },
   management:   { sub: 'u-03', name: 'Management', role: 'management', level: 85 },
+  bizdev:       { sub: 'u-04', name: 'Call Centre', role: 'bizdev', level: 40 },
   salesHead:    { sub: 'u-05', name: 'Namrata D.', role: 'sales_head', level: 60, territories: ['west', 'south', 'north'] },
   salesMember:  { sub: 'u-06', name: 'Sales Member', role: 'sales_member', level: 40 },
+  partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },
+  partnerB:     { sub: 'u-08', name: 'Northline Dental', role: 'partner', level: 20, partner_id: 'p-northline' },
+  orthodontist: { sub: 'u-09', name: 'Dr. A', role: 'orthodontist', level: 60 },
+  planner:      { sub: 'u-10', name: 'Planner', role: 'planner', level: 45 },
+  purchase:     { sub: 'u-11', name: 'Purchase', role: 'purchase', level: 45 },
+  inventory:    { sub: 'u-12', name: 'Inventory', role: 'inventory', level: 45 },
+  prodHead:     { sub: 'u-13', name: 'Manthan G.', role: 'production_head', level: 60 },
+  operator:     { sub: 'u-14', name: 'Operator', role: 'operator', level: 35, stations: ['trim-1'] },
+  quality:      { sub: 'u-15', name: 'Quality Check', role: 'quality', level: 55 },
+  dispatch:     { sub: 'u-16', name: 'Dispatch', role: 'dispatch', level: 45 },
   logistics:    { sub: 'u-17', name: 'Logistics', role: 'logistics', level: 45 },
-  admin:        { sub: 'u-02', name: 'Admin', role: 'admin', level: 90 },
+  accounts:     { sub: 'u-18', name: 'Accounts', role: 'accounts', level: 55 },
+  support:      { sub: 'u-19', name: 'Support', role: 'support', level: 45 },
 };
 
 export const SEED = {
@@ -70,6 +83,10 @@ export const SEED = {
     { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
   ],
   quality_results: [],
+  approvals: [],
+  price_lists: [],
+  leads: [],
+  territories: [],
   sequences: [],
 };
 
@@ -102,6 +119,10 @@ export function portal({ seed = SEED } = {}) {
   app.use('/api/dentists', dentistRoutes());
   app.use('/api/patients', patientRoutes());
   app.use('/api/cases', caseRoutes());
+  app.use('/api/plans', planRoutes());
+  app.use('/api/price-lists', priceListRoutes());
+  app.use('/api/leads', leadRoutes());
+  app.use('/api/territories', territoryRoutes());
   app.finish();
 
   return { app, store };

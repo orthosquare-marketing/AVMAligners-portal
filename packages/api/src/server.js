@@ -16,6 +16,8 @@ import { sessionRoutes } from './routes/session.js';
 import { userRoutes, roleRoutes } from './routes/users.js';
 import { caseRoutes } from './routes/cases.js';
 import { partnerRoutes } from './routes/partners.js';
+import { planRoutes } from './routes/plans.js';
+import { priceListRoutes, leadRoutes, territoryRoutes } from './routes/commercial.js';
 import { dentistRoutes, patientRoutes } from './routes/people.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +42,7 @@ const MODELS = {
   invoices: ALL_RECORDS.Invoice,
   payments: ALL_RECORDS.Payment,
   price_lists: ALL_RECORDS.PriceList,
+  territories: ALL_RECORDS.Territory,
   tickets: ALL_RECORDS.Ticket,
   nonconformances: ALL_RECORDS.NonConformance,
   documents: ALL_RECORDS.ControlledDocument,
@@ -70,7 +73,7 @@ export async function start() {
   for (const M of Object.values(MODELS)) await M.createIndexes();
   for (const M of Object.values(REGISTERS)) await M.createIndexes();
 
-  const store = mongoStore({ ...MODELS, quality_results: REGISTERS.R04 });
+  const store = mongoStore({ ...MODELS, quality_results: REGISTERS.R04, approvals: REGISTERS.R02 });
 
   // Every register row carries the release that wrote it. This is the row
   // those point at, written once per version. IEC 62304 5.8.
@@ -103,6 +106,10 @@ export async function start() {
   app.use('/api/dentists', dentistRoutes());
   app.use('/api/patients', patientRoutes());
   app.use('/api/cases', caseRoutes());
+  app.use('/api/plans', planRoutes());
+  app.use('/api/price-lists', priceListRoutes());
+  app.use('/api/leads', leadRoutes());
+  app.use('/api/territories', territoryRoutes());
   app.finish();
 
   return new Promise((resolve) => {

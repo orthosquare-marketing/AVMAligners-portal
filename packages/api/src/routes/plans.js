@@ -1,0 +1,274 @@
+// Treatment plans, and the medicolegal approval.
+//
+// This is the part of the portal that matters most. Nothing is made for a
+// patient without an orthodontist's approval, and that approval has to still
+// be true a year later when somebody asks what exactly was approved. Both of
+// those are enforced here and nowhere else.
+//
+// What makes an approval trustworthy, in this order:
+//
+//   it is personal      the password is re-entered at the moment of approving
+//   it is attributable  the name and the dental council number are recorded
+//   it is specific      a fingerprint of exactly what was approved is kept
+//   it is final         it is written to R02, which refuses every update
+//
+// The fingerprint is the one people skip. Without it, "this plan was
+// approved" means only that somebody pressed a button on a record that has
+// since been edited. With it, a changed plan no longer matches its approval,
+// and that mismatch is visible rather than silent.
+
+import { Router } from 'express';
+import { z } from 'zod';
+
+import { move } from '@avm/core';
+import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { list, get, create } from '../handlers.js';
+import { fingerprint } from '../app.js';
+
+const validate = (schema) => (req, res, next) => {
+  const r = schema.safeParse(req.body);
+  if (!r.success) return next(r.error);
+  req.body = r.data;
+  next();
+};
+
+const newPlan = z.object({
+  case_id: z.string().min(1),
+  setup_file: z.string().nullish(),
+  ipr_chart: z.any().nullish(),
+  attachments: z.array(z.any()).default([]),
+  staging: z.any().nullish(),
+  upper_count: z.number().int().min(0).max(120).nullish(),
+  lower_count: z.number().int().min(0).max(120).nullish(),
+});
+
+/**
+ * Exactly what an approval covers. Nothing else from the plan goes in, so a
+ * typo corrected in a note does not invalidate an approval, and a changed
+ * tray count does.
+ */
+export function approvalPayload(plan) {
+  return {
+    plan_id: String(plan._id),
+    version: plan.version ?? 1,
+    case_id: plan.case_id,
+    setup_file: plan.setup_file,
+    upper_count: plan.upper_count,
+    lower_count: plan.lower_count,
+    ipr_chart: plan.ipr_chart ?? null,
+    attachments: plan.attachments ?? [],
+    staging: plan.staging ?? null,
+  };
+}
+
+export function planRoutes() {
+  const r = Router();
+
+  r.use(needsModule('M11'), withScope('plans'));
+
+  r.get('/',
+    authorize('cases', 'read'),
+    list({ filterable: ['state', 'case_id'], sort: { updated_at: 1 } }));
+
+  r.get('/:ref',
+    authorize('cases', 'read'),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        // Alongside the plan, whether its approval still matches it. A plan
+        // that says 'approved' and does not match its sealed approval is the
+        // single most important thing anybody looking at this screen could
+        // be told, so it is not left for them to work out.
+        let approval = null;
+        let matches = null;
+        if (found.approval_id) {
+          approval = await req.db.findOne('approvals', { _id: found.approval_id });
+          if (approval) {
+            matches = approval.payload_fingerprint === fingerprint(approvalPayload(found));
+          }
+        }
+
+        res.json({
+          ...req.redact(found),
+          approval: approval ? req.redact(approval) : null,
+          approval_matches: matches,
+        });
+      } catch (e) { next(e); }
+    });
+
+  r.post('/',
+    authorize('cases', 'create'),
+    validate(newPlan),
+    async (req, res, next) => {
+      try {
+        // A refinement is a new plan under the same case, not an edit of the
+        // old one. The version is worked out here so two planners cannot
+        // both decide they are version 2.
+        const { rows } = await req.db.find('plans', { case_id: req.body.case_id }, { limit: 100 });
+        req.body.version = rows.length + 1;
+        req.body.planner_id = req.user.id;
+
+        const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
+        if (!theCase) return res.status(400).json({ error: 'No such case.' });
+        req.body.partner_id = theCase.partner_id;
+
+        return create({ entity: 'plan', refKind: null, scopeField: null })(req, res, next);
+      } catch (e) { next(e); }
+    });
+
+  // A plan is edited only while it is the planner's working copy.
+  r.post('/:ref',
+    authorize('cases', 'update'),
+    validate(newPlan.partial().omit({ case_id: true })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        if (found.state === 'approved' || found.state === 'superseded') {
+          // The whole point. An approved plan is not edited; it is superseded
+          // by a new one, which is approved on its own merits.
+          return res.status(409).json({
+            error: 'An approved plan is never edited. Supersede it and build a new one.',
+            code: 'WRONG_STATE',
+          });
+        }
+        if (found.state === 'waiting_approval') {
+          return res.status(409).json({
+            error: 'This plan is with the orthodontist. Ask for it back before changing it.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const updated = await req.db.update('plans', { _id: found._id }, {
+          ...req.body, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit('plan.update', 'plan', found._id, { before: found, after: updated });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * The approval.
+   *
+   * Not a state change with a flag set afterwards — the sealed row in R02 is
+   * written first, and only then does the plan move. If the register write
+   * fails, nothing moves, and the portal has no approved plan rather than an
+   * approved plan with no evidence behind it. That order is deliberate and
+   * it is the opposite of what is convenient.
+   */
+  r.post('/:ref/approve',
+    needsModule('M12'),
+    authorize('approval', 'approve'),
+    validate(z.object({
+      password_reentered: z.boolean(),
+      approver_registration: z.string().min(1).nullish(),
+      note: z.string().optional(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const print = fingerprint(approvalPayload(found));
+
+        const ctx = {
+          password_reentered: req.body.password_reentered === true,
+          approver_name: req.user.name,
+          payload_fingerprint: print,
+        };
+
+        const out = move('plan', found, 'approved', req.user, ctx);
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        // R02 first. Append-only, and it refuses every update and delete.
+        const sealed = await req.db.insert('approvals', {
+          at: new Date(),
+          case_ref: found.case_ref ?? found.case_id,
+          plan_id: String(found._id),
+          plan_version: found.version ?? 1,
+          approver_name: req.user.name,
+          approver_registration: req.body.approver_registration ?? null,
+          payload_fingerprint: print,
+          upper_count: found.upper_count,
+          lower_count: found.lower_count,
+          password_reentered: true,
+          note: req.body.note ?? null,
+          actor_id: req.user.id,
+          actor_role: req.user.role,
+          actor_name: req.user.name,
+          created_by: req.user.id,
+          release: req.release,
+        });
+
+        const updated = await req.db.update('plans', { _id: found._id }, {
+          ...out.patch,
+          approval_id: String(sealed._id),
+          approved_by: req.user.id,
+          approved_at: new Date(),
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+
+        await req.audit('plan.approved', 'plan', found._id, {
+          before: out.audit.before, after: 'approved',
+        });
+
+        res.json({ ...req.redact(updated), approval: req.redact(sealed), approval_matches: true });
+      } catch (e) { next(e); }
+    });
+
+  // Send back, supersede, submit for approval.
+  // Two desks move a plan, and they are not the same desk.
+  //
+  // A planner builds it and submits it: that is case work, and the access
+  // matrix gives Planning Write in cases. Sending one back and superseding
+  // one are the orthodontist's, and those are approval work. Authorising
+  // both as the same thing would have given a planner the power to
+  // supersede an approved plan.
+  const APPROVAL_DESK = ['draft', 'superseded'];
+
+  r.post('/:ref/state',
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    (req, res, next) => {
+      // Answered before the access check, so somebody who could approve is
+      // told where to do it rather than simply refused.
+      if (req.body.to === 'approved') {
+        return res.status(400).json({
+          error: 'An approval is made at /approve, where it is sealed.',
+        });
+      }
+      return next();
+    },
+    (req, res, next) => {
+      const area = APPROVAL_DESK.includes(req.body.to) ? 'approval' : 'cases';
+      return authorize(area, 'update')(req, res, next);
+    },
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const out = move('plan', found, req.body.to, req.user, { reason: req.body.reason });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const updated = await req.db.update('plans', { _id: found._id }, {
+          ...out.patch, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit(out.audit.action, 'plan', found._id, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}

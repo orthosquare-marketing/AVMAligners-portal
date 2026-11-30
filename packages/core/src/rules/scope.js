@@ -53,11 +53,15 @@ export function scopeFor(user, collection) {
     // A sales head sees every partner and lead in the territories they own.
     case 'territory':
       if (!user.territories?.length) return MATCH_NOTHING;
+      if (!SALES_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      // A territory record is named by the territory, not tagged with one.
+      if (collection === 'territories') return { name: { $in: user.territories } };
       return { territory: { $in: user.territories } };
 
     // A sales member sees only what they own.
     case 'own_records':
       if (!user.id) return MATCH_NOTHING;
+      if (!SALES_VISIBLE.includes(collection)) return MATCH_NOTHING;
       return { owner_id: user.id };
 
     // Business Development sees enquiries, and only until one is qualified
@@ -128,7 +132,7 @@ const PARTNER_VISIBLE = [
   'consignments', 'invoices', 'payments', 'tickets', 'price_lists',
 ];
 
-const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists'];
+const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals'];
 
 const FACTORY_VISIBLE = [
   'cases', 'plans', 'print_orders', 'batches', 'sets', 'machines',
@@ -141,6 +145,10 @@ const MONEY_VISIBLE = [
   'invoices', 'payments', 'statements', 'price_lists', 'partners',
   'cases', 'purchase_orders', 'boxes',
 ];
+
+// Territories and targets. A sales head sees their own; Admin and Management
+// see all of them.
+const SALES_VISIBLE = ['territories', 'leads', 'partners'];
 
 const SUPPORT_VISIBLE = [
   'tickets', 'assets', 'partners', 'cases', 'boxes', 'nonconformances',

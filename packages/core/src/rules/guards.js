@@ -186,6 +186,13 @@ export const GUARDS = {
       ? allow()
       : g('A cancelled invoice names the invoice that replaces it.'),
 
+  // --- money, continued ----------------------------------------------------
+
+  has_rates: (rec) =>
+    rec?.rates?.length
+      ? allow()
+      : g('A price list with no rates cannot go live.'),
+
   // --- support -------------------------------------------------------------
 
   within_reopen_window: (rec, ctx) => {

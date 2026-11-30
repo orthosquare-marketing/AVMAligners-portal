@@ -17,6 +17,8 @@ import { sessionRoutes } from '../packages/api/src/routes/session.js';
 import { userRoutes, roleRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
 import { partnerRoutes } from '../packages/api/src/routes/partners.js';
+import { planRoutes } from '../packages/api/src/routes/plans.js';
+import { priceListRoutes, leadRoutes, territoryRoutes } from '../packages/api/src/routes/commercial.js';
 import { dentistRoutes, patientRoutes } from '../packages/api/src/routes/people.js';
 
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
@@ -37,6 +39,9 @@ const store = memoryStore({
     person('u-07', 'Coastal Dental Supplies', 'coastal@example.com', 'partner', { partner_id: 'p-coastal' }),
     person('u-08', 'Northline Dental', 'northline@example.com', 'partner', { partner_id: 'p-northline' }),
     person('u-18', 'Accounts', 'accounts@avmsmiles.com', 'accounts'),
+    person('u-09', 'Dr. A', 'ortho@avmsmiles.com', 'orthodontist'),
+    person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
+    person('u-04', 'Call Centre', 'bizdev@avmsmiles.com', 'bizdev'),
   ],
   cases: [
     { _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',
@@ -108,6 +113,61 @@ const store = memoryStore({
       patient_name: 'Sample Patient C', patient_age: 44,
       consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
   ],
+  plans: [
+    { _id: 'pl-1', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
+      state: 'waiting_approval', planner_id: 'u-10', setup_file: 'setup-1',
+      upper_count: 18, lower_count: 16, ipr_chart: { '13-12': 0.2 }, attachments: [],
+      created_at: new Date('2026-11-24'), created_by: 'u-10' },
+    { _id: 'pl-3', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
+      state: 'approved', planner_id: 'u-10', approval_id: 'ap-1', approved_by: 'u-09',
+      setup_file: 'setup-3', upper_count: 22, lower_count: 20, attachments: [],
+      created_at: new Date('2026-11-19'), created_by: 'u-10' },
+    { _id: 'pl-9', case_id: 'c-877', partner_id: 'p-northline', version: 1,
+      state: 'approved', planner_id: 'u-10', approval_id: null, approved_by: 'u-09',
+      setup_file: 'setup-9', upper_count: 16, lower_count: 14, attachments: [],
+      created_at: new Date('2026-11-18'), created_by: 'u-10' },
+    { _id: 'pl-2', case_id: 'c-901', partner_id: 'p-coastal', version: 1,
+      state: 'draft', planner_id: 'u-10', setup_file: null,
+      upper_count: null, lower_count: null, attachments: [],
+      created_at: new Date('2026-11-25'), created_by: 'u-10' },
+  ],
+  approvals: [
+    { _id: 'ap-1', at: new Date('2026-11-20'), plan_id: 'pl-3', plan_version: 1,
+      case_ref: 'AVM-2026-0884', approver_name: 'Dr. A', approver_registration: 'MH-DC-44120',
+      payload_fingerprint: 'seeded', upper_count: 22, lower_count: 20,
+      password_reentered: true, actor_id: 'u-09', actor_role: 'orthodontist',
+      created_by: 'u-09', release: '0.1.0-dev' },
+  ],
+  leads: [
+    { _id: 'l-1', name: 'Smile Studio', city: 'Nashik', source: 'meta',
+      campaign_tag: 'b2b-nov', state: 'new', territory: 'west', contact_consent: true,
+      call_outcomes: [], owner_id: 'u-04', next_follow_up: new Date('2026-12-01'),
+      created_at: new Date('2026-11-27'), created_by: 'u-04' },
+    { _id: 'l-2', name: 'Bright Dental', city: 'Surat', source: 'webinar',
+      state: 'contacted', territory: 'west', contact_consent: true, owner_id: 'u-04',
+      call_outcomes: [{ at: new Date('2026-11-28'), by: 'u-04', outcome: 'interested' }],
+      next_follow_up: new Date('2026-12-02'),
+      created_at: new Date('2026-11-26'), created_by: 'u-04' },
+    { _id: 'l-5', name: 'Orchid Dental', city: 'Thane', source: 'referral',
+      state: 'qualified', territory: 'west', contact_consent: true, owner_id: 'u-04',
+      call_outcomes: [{ outcome: 'interested' }],
+      created_at: new Date('2026-11-25'), created_by: 'u-04' },
+  ],
+  price_lists: [
+    { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',
+      supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
+      rates: [{ product: 'aligner', rate_paise: 1850000 }, { product: 'retainer', rate_paise: 325000 }],
+      approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
+    { _id: 'prl-2', name: 'Distributor full 2026-12', customer_type: 'distributor',
+      supply_type: 'full', state: 'draft', in_force_from: new Date('2026-12-01'),
+      rates: [{ product: 'aligner', rate_paise: 1950000 }],
+      created_at: new Date('2026-11-25'), created_by: 'u-18' },
+    { _id: 'prl-3', name: 'OEM phased 2026-07', customer_type: 'oem',
+      supply_type: 'phased', state: 'superseded', in_force_from: new Date('2026-07-01'),
+      rates: [{ product: 'aligner', rate_paise: 1740000 }], superseded_by: 'prl-1',
+      created_at: new Date('2026-06-20'), created_by: 'u-18' },
+  ],
+  territories: [],
   quality_results: [], refresh_tokens: [], sequences: [],
 });
 
@@ -128,6 +188,10 @@ app.use('/api/partners', partnerRoutes());
 app.use('/api/dentists', dentistRoutes());
 app.use('/api/patients', patientRoutes());
 app.use('/api/cases', caseRoutes());
+app.use('/api/plans', planRoutes());
+app.use('/api/price-lists', priceListRoutes());
+app.use('/api/leads', leadRoutes());
+app.use('/api/territories', territoryRoutes());
 app.finish();
 
 const port = parseInt(process.env.PORT ?? '4000', 10);
