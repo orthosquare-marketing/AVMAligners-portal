@@ -13,7 +13,14 @@
   --ink-faint: #6a6f86;
   --line: #ebecf0;
   --bg: #f4f5fa;
+  /* The colour a panel is painted. Not the same thing as white: in the dark
+     scheme a panel is a lifted grey, while the text on an indigo button
+     stays white in both. */
+  --surface: #fff;
+  --surface-lift: #f4f5fa;
   --white: #fff;
+  --on-indigo: #fff;
+  --shadow: rgba(26, 26, 46, 0.18);
 
   /* 14 for a panel, 8 for a control. Matched to the International Desk, so
      the two portals read as one house. */
@@ -24,9 +31,73 @@
      for itself at the top. The drawer and the scrim both start below it. */
   --topbar: calc(60px + env(safe-area-inset-top, 0px));
 
-  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Inter for Latin, then the Noto family for each Indian script. The
+     browser takes the first family that has the character, so one stack
+     serves all ten languages and a mixed line — a Tamil label beside an
+     English case reference — stays on one baseline. */
+  font-family: Inter, 'Noto Sans Devanagari', 'Noto Sans Gujarati',
+    'Noto Sans Kannada', 'Noto Sans Telugu', 'Noto Sans Tamil',
+    'Noto Sans Malayalam', 'Noto Sans Bengali', 'Noto Sans Gurmukhi',
+    system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
   color: var(--ink);
+  color-scheme: light;
+}
+
+/* Several of these scripts carry marks above and below the line, so the
+   tight leading that suits Latin clips them. */
+:root:is([lang='hi'], [lang='mr'], [lang='gu'], [lang='kn'],
+  [lang='te'], [lang='ta'], [lang='ml'], [lang='bn'], [lang='pa']) {
+  line-height: 1.65;
+}
+
+/* --- the dark scheme ----------------------------------------------------
+   Two blocks with the same values: the first follows the handset or the
+   laptop, the second is a deliberate choice that overrules it. Only the
+   colours change — nothing moves, and red still means a refusal.
+
+   The indigo is lifted well off its print value. #362997 on a dark ground
+   is a smudge: it carries the brand on paper and almost no contrast here,
+   so the dark scheme uses a lighter indigo that still reads as the same
+   colour and can actually be read. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --indigo: #a6a0ff;
+    --indigo-dark: #b9b5ff;
+    --indigo-pale: #272546;
+    --red: #ff6b6b;
+    --red-pale: #341d22;
+
+    --ink: #e9e9f2;
+    --ink-soft: #b4b6c8;
+    --ink-faint: #8e90a6;
+    --line: #2c2d3f;
+    --bg: #131425;
+    --surface: #1c1d31;
+    --surface-lift: #23243a;
+    --on-indigo: #15162a;
+    --shadow: rgba(0, 0, 0, 0.55);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --indigo: #a6a0ff;
+  --indigo-dark: #b9b5ff;
+  --indigo-pale: #272546;
+  --red: #ff6b6b;
+  --red-pale: #341d22;
+
+  --ink: #e9e9f2;
+  --ink-soft: #b4b6c8;
+  --ink-faint: #8e90a6;
+  --line: #2c2d3f;
+  --bg: #131425;
+  --surface: #1c1d31;
+  --surface-lift: #23243a;
+  --on-indigo: #15162a;
+  --shadow: rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -51,7 +122,7 @@ a { color: var(--indigo); }
 .signin form {
   width: 100%;
   max-width: 380px;
-  background: var(--white);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 28px 26px;
@@ -98,7 +169,7 @@ input:focus {
   outline: 2px solid var(--indigo);
   outline-offset: -1px;
   border-color: var(--indigo);
-  background: var(--white);
+  background: var(--surface);
 }
 
 button {
@@ -108,7 +179,7 @@ button {
   border: 1px solid var(--indigo);
   border-radius: var(--radius-control);
   background: var(--indigo);
-  color: var(--white);
+  color: var(--on-indigo);
   cursor: pointer;
 }
 
@@ -119,12 +190,12 @@ button:not(.item):hover:not(:disabled) { background: var(--indigo-dark); }
 button:disabled { opacity: 0.55; cursor: default; }
 
 button.plain {
-  background: var(--white);
+  background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
 }
 
-button.plain:hover:not(:disabled) { background: var(--bg); }
+button.plain:hover:not(:disabled) { background: var(--surface-lift); }
 
 .wide { width: 100%; margin-top: 22px; }
 
@@ -134,10 +205,10 @@ button.plain:hover:not(:disabled) { background: var(--bg); }
   margin-top: 18px;
   padding: 10px 12px;
   background: var(--red-pale);
-  border: 1px solid #f3c9cb;
+  border: 1px solid var(--red);
   border-left: 3px solid var(--red);
   border-radius: var(--radius-control);
-  color: #8e1419;
+  color: var(--red);
   font-size: 14px;
 }
 
@@ -150,7 +221,7 @@ button.plain:hover:not(:disabled) { background: var(--bg); }
 }
 
 .side {
-  background: var(--white);
+  background: var(--surface);
   border-right: 1px solid var(--line);
   padding: 20px 0;
   display: flex;
@@ -198,13 +269,13 @@ button.plain:hover:not(:disabled) { background: var(--bg); }
 /* A module in the plan but not in the code. Shown, not hidden: a partner who
    can see what is coming does not have to ask. */
 .item.gap { color: var(--ink-faint); }
-.item.gap:hover { background: var(--bg); }
+.item.gap:hover { background: var(--surface-lift); }
 
 .phase {
   font-size: 10px;
   font-weight: 600;
   color: var(--ink-faint);
-  background: var(--bg);
+  background: var(--surface-lift);
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 1px 7px;
@@ -235,7 +306,7 @@ h1 {
 /* --- tables ------------------------------------------------------------- */
 
 .card {
-  background: var(--white);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
@@ -246,7 +317,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th {
   text-align: left;
   padding: 9px 14px;
-  background: var(--bg);
+  background: var(--surface-lift);
   border-bottom: 1px solid var(--line);
   font-size: 12px;
   font-weight: 700;
@@ -300,7 +371,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { padding: 34px; text-align: center; color: var(--ink-faint); }
 
 .gapnote {
-  background: var(--white);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-left: 3px solid var(--indigo);
   border-radius: var(--radius);
@@ -343,7 +414,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
     height: var(--topbar);
     padding: 10px 14px;
     padding-top: calc(10px + env(safe-area-inset-top, 0px));
-    background: var(--white);
+    background: var(--surface);
     border-bottom: 1px solid var(--line);
   }
 
@@ -370,7 +441,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
     width: min(84vw, 300px);
     padding-top: 8px;
     border-right: 1px solid var(--line);
-    box-shadow: 0 0 40px rgba(26, 26, 35, 0.18);
+    box-shadow: 0 0 40px var(--shadow);
     transform: translateX(-100%);
     transition: transform 0.18s ease-out;
     overscroll-behavior: contain;
@@ -386,7 +457,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
     position: fixed;
     inset: var(--topbar) 0 0;
     z-index: 35;
-    background: rgba(26, 26, 35, 0.4);
+    background: rgba(0, 0, 0, 0.45);
   }
 
   .scrim[hidden] { display: none; }
@@ -413,3 +484,60 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Nothing may push the page wider than the screen. */
 body { overflow-x: hidden; }
+
+/* --- language and appearance -------------------------------------------- */
+
+.settings {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 14px 0 12px;
+}
+
+.settings label {
+  margin: 0;
+  white-space: nowrap;
+}
+
+select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+select:focus {
+  outline: 2px solid var(--indigo);
+  outline-offset: -1px;
+}
+
+/* On the sign-in card the two choices sit under a rule, out of the way of
+   the thing the person came to do. */
+.settings.compact {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+/* The logo is drawn on white. On a dark ground that would be a bright slab,
+   so it gets a deliberate plate instead of an accident. */
+:root[data-theme='dark'] .signin .logo,
+:root:not([data-theme='light']) .signin .logo {
+  background: var(--white);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .signin .logo {
+    background: none;
+    padding: 0;
+  }
+}
+
+:root[data-theme='light'] .signin .logo { background: none; padding: 0; }

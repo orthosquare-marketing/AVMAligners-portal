@@ -17,26 +17,15 @@
 // not changes the hook order and React blanks the page.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { get, post, setTokens, setSignOutHandler, hasSession, refresh } from './api.js';
-
-const AREA_NAMES = {
-  access: 'Access', partners: 'Partners', leads: 'Leads', sales: 'Sales',
-  cases: 'Cases', approval: 'Approval', production: 'Production',
-  quality: 'Quality', stock: 'Stock', dispatch: 'Dispatch',
-  money: 'Money', support: 'Support',
-};
+import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/index.js';
+import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
+import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
 
 const MASK = '••••';
 
-const words = (s) => String(s ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
-// DD-MM-YYYY, the house standard, everywhere a date is shown.
-const date = (v) => {
-  if (!v) return '—';
-  const d = new Date(v);
-  if (Number.isNaN(+d)) return '—';
-  const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`;
-};
+
+const date = formatDate;
 
 // Whole rupees, Indian digit grouping. Money arrives as paise.
 const rupees = (paise) => {
@@ -54,6 +43,40 @@ export default function App() {
   const [me, setMe] = useState(null);
   const [booting, setBooting] = useState(true);
   const [screen, setScreen] = useState(null);
+
+  // Language and appearance are chosen before anybody signs in, because the
+  // sign-in screen is the first thing a person reads and it should already
+  // be in their language.
+  const [language, setLanguage] = useState(() => {
+    const code = storedLanguage();
+    setActiveLanguage(code);
+    return code;
+  });
+  const [theme, setTheme] = useState(() => {
+    const chosen = storedTheme();
+    applyTheme(chosen);
+    return chosen;
+  });
+
+  // The translator is set before the state change, so the render that the
+  // state change causes already uses the new language.
+  const chooseLanguage = useCallback((code) => {
+    setActiveLanguage(code);
+    rememberLanguage(code);
+    setLanguage(code);
+  }, []);
+
+  const chooseTheme = useCallback((next) => {
+    applyTheme(next);
+    setTheme(next);
+  }, []);
+
+  // While the choice is "match the device", follow it when it changes.
+  const themeRef = React.useRef(theme);
+  themeRef.current = theme;
+  useEffect(() => watchSystemTheme(() => themeRef.current), []);
+
+  const settings = { language, chooseLanguage, theme, chooseTheme };
 
   const signOut = useCallback(() => {
     setTokens(null);
@@ -74,14 +97,48 @@ export default function App() {
   }, [signOut]);
 
   if (booting) return null;
-  if (!me) return <SignIn onSignedIn={setMe} />;
+  if (!me) return <SignIn onSignedIn={setMe} settings={settings} />;
 
-  return <Shell me={me} screen={screen} onScreen={setScreen} onSignOut={signOut} />;
+  return (
+    <Shell
+      key={language}
+      me={me}
+      screen={screen}
+      onScreen={setScreen}
+      onSignOut={signOut}
+      settings={settings}
+    />
+  );
 }
 
 // ---------------------------------------------------------------------------
 
-function SignIn({ onSignedIn }) {
+function Settings({ settings, compact }) {
+  const { language, chooseLanguage, theme, chooseTheme } = settings;
+  return (
+    <div className={`settings${compact ? ' compact' : ''}`}>
+      <label htmlFor="language">{t('ui.language')}</label>
+      <select id="language" value={language} onChange={(e) => chooseLanguage(e.target.value)}>
+        {/* Each language names itself in its own script: a person scanning
+            this list is looking for the shape of their own writing. */}
+        {LANGUAGES.map((l) => (
+          <option key={l.code} value={l.code}>{l.own}</option>
+        ))}
+      </select>
+
+      <label htmlFor="theme">{t('ui.theme')}</label>
+      <select id="theme" value={theme} onChange={(e) => chooseTheme(e.target.value)}>
+        {THEMES.map((x) => (
+          <option key={x} value={x}>
+            {t(`ui.theme${x[0].toUpperCase()}${x.slice(1)}`)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function SignIn({ onSignedIn, settings }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -111,23 +168,25 @@ function SignIn({ onSignedIn }) {
       <form onSubmit={submit}>
         <img className="logo" src="/logo.png" alt="AVMAligners — Invisible &amp; Sleek" />
         <div className="brand">
-          Aligner operations
-          <small>AVMSmiles · sign in to continue</small>
+          {t('ui.alignerOperations')}
+          <small>{t('ui.signInToContinue')}</small>
         </div>
 
-        <label htmlFor="email">Email</label>
+        <label htmlFor="email">{t('ui.email')}</label>
         <input id="email" type="email" autoComplete="username" required
           value={email} onChange={(e) => setEmail(e.target.value)} />
 
-        <label htmlFor="password">Password</label>
+        <label htmlFor="password">{t('ui.password')}</label>
         <input id="password" type="password" autoComplete="current-password" required
           value={password} onChange={(e) => setPassword(e.target.value)} />
 
         <button className="wide" type="submit" disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
+          {busy ? t('ui.signingIn') : t('ui.signIn')}
         </button>
 
         {refusal && <div className="refusal">{refusal}</div>}
+
+        <Settings settings={settings} compact />
       </form>
     </div>
   );
@@ -135,7 +194,7 @@ function SignIn({ onSignedIn }) {
 
 // ---------------------------------------------------------------------------
 
-function Shell({ me, screen, onScreen, onSignOut }) {
+function Shell({ me, screen, onScreen, onSignOut, settings }) {
   // The menu is grouped by area, in the spine's own order.
   const groups = useMemo(() => {
     const out = [];
@@ -163,7 +222,7 @@ function Shell({ me, screen, onScreen, onSignOut }) {
         <button
           className="plain burger"
           type="button"
-          aria-label={menuOpen ? 'Close the menu' : 'Open the menu'}
+          aria-label={menuOpen ? t('ui.closeMenu') : t('ui.openMenu')}
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((x) => !x)}
         >
@@ -173,7 +232,7 @@ function Shell({ me, screen, onScreen, onSignOut }) {
           <img className="mark" src="/icon-192.png" alt="" />
           <span className="words">
             AVMAligners
-            <small>{current?.name ?? me.release}</small>
+            <small>{current ? moduleName(current) : me.release}</small>
           </span>
         </div>
       </header>
@@ -199,7 +258,7 @@ function Shell({ me, screen, onScreen, onSignOut }) {
         <nav>
           {groups.map((g) => (
             <div key={g.area}>
-              <div className="group">{AREA_NAMES[g.area] ?? words(g.area)}</div>
+              <div className="group">{areaName(g.area)}</div>
               {g.items.map((m) => (
                 <button
                   key={m.key}
@@ -207,8 +266,8 @@ function Shell({ me, screen, onScreen, onSignOut }) {
                   className={`item${m.key === current?.key ? ' on' : ''}${m.built ? '' : ' gap'}`}
                   onClick={() => go(m)}
                 >
-                  <span>{m.name}</span>
-                  {!m.built && <span className="phase">Phase {m.phase}</span>}
+                  <span>{moduleName(m)}</span>
+                  {!m.built && <span className="phase">{t('ui.phase')} {m.phase}</span>}
                 </button>
               ))}
             </div>
@@ -217,8 +276,9 @@ function Shell({ me, screen, onScreen, onSignOut }) {
 
         <div className="who">
           <b>{me.me.name}</b>
-          <span>{me.me.role_name}</span>
-          <button className="plain" type="button" onClick={onSignOut}>Sign out</button>
+          <span>{roleName(me.me.role)}</span>
+          <Settings settings={settings} />
+          <button className="plain" type="button" onClick={onSignOut}>{t('ui.signOut')}</button>
         </div>
       </aside>
 
@@ -234,7 +294,7 @@ function Shell({ me, screen, onScreen, onSignOut }) {
                         : current.key === 'M18' ? <Lots />
                           : current.key === 'M16' ? <Quality />
                             : SCREENS[current.key]
-                              ? React.createElement(SCREENS[current.key], { me })
+                              ? React.createElement(SCREENS[current.key], { me, module: current })
                               : <NoScreen module={current} />}
       </main>
     </div>
@@ -260,8 +320,8 @@ function Nothing() {
 function NoScreen({ module }) {
   return (
     <>
-      <h1>{module.name}</h1>
-      <p className="sub">{AREA_NAMES[module.area] ?? words(module.area)}</p>
+      <h1>{moduleName(module)}</h1>
+      <p className="sub">{areaName(module.area)}</p>
       <div className="gapnote">
         <h2>Built, but no screen yet</h2>
         <p>
@@ -282,8 +342,8 @@ function NoScreen({ module }) {
 function Gap({ module }) {
   return (
     <>
-      <h1>{module.name}</h1>
-      <p className="sub">{AREA_NAMES[module.area] ?? words(module.area)}</p>
+      <h1>{moduleName(module)}</h1>
+      <p className="sub">{areaName(module.area)}</p>
       <div className="gapnote">
         <h2>Not built yet</h2>
         <p>This is planned for phase {module.phase}.</p>
@@ -332,12 +392,12 @@ function Cases({ me }) {
         <table>
           <thead>
             <tr>
-              <th>Case</th>
-              <th>Patient</th>
-              <th>Supply</th>
-              <th>State</th>
+              <th>{col('Case')}</th>
+              <th>{col('Patient')}</th>
+              <th>{col('Supply')}</th>
+              <th>{col('State')}</th>
               <th className="num">Value</th>
-              <th>Created</th>
+              <th>{col('Created')}</th>
             </tr>
           </thead>
           <tbody>
@@ -346,7 +406,7 @@ function Cases({ me }) {
                 <td className="ref">{c.ref}</td>
                 <td><Cell value={c.patient_name} /></td>
                 <td>{words(c.supply_type)}</td>
-                <td><span className="state">{words(c.state)}</span></td>
+                <td><span className="state">{stateWord(c.state)}</span></td>
                 <td className="num">
                   {c.cost_paise === MASK
                     ? <span className="masked">{MASK}</span>
@@ -387,7 +447,7 @@ function Table({ head, children }) {
   return (
     <div className="card">
       <table>
-        <thead><tr>{head.map((h) => <th key={h.label} className={h.num ? 'num' : undefined}>{h.label}</th>)}</tr></thead>
+        <thead><tr>{head.map((h) => <th key={h.label} className={h.num ? 'num' : undefined}>{col(h.label)}</th>)}</tr></thead>
         <tbody>{children}</tbody>
       </table>
     </div>
@@ -426,7 +486,7 @@ function Partners({ me }) {
             </td>
             <td>{TYPE[p.type] ?? words(p.type)}</td>
             <td>{p.territory ? words(p.territory) : '—'}</td>
-            <td><span className="state">{words(p.state)}</span></td>
+            <td><span className="state">{stateWord(p.state)}</span></td>
             <td className="num">
               {p.credit_limit_paise === MASK
                 ? <span className="masked">{MASK}</span>
@@ -479,7 +539,7 @@ function People() {
               <td className="num"><Cell value={p.patient_age} /></td>
               <td><Cell value={p.guardian_name} /></td>
               <td>{p.consent ? 'Recorded' : '—'}</td>
-              <td><span className="state">{words(p.state)}</span></td>
+              <td><span className="state">{stateWord(p.state)}</span></td>
             </tr>
           ))}
         </Table>
@@ -495,7 +555,7 @@ function People() {
               <td>{d.registration_number ?? '—'}</td>
               <td>{d.clinic ?? '—'}</td>
               <td>{d.city ?? '—'}</td>
-              <td><span className="state">{words(d.state)}</span></td>
+              <td><span className="state">{stateWord(d.state)}</span></td>
             </tr>
           ))}
         </Table>
@@ -539,7 +599,7 @@ function Plans({ me }) {
           <tr key={p._id}>
             <td className="ref">{p.case_id}</td>
             <td className="num">{p.version ?? 1}</td>
-            <td><span className="state">{words(p.state)}</span></td>
+            <td><span className="state">{stateWord(p.state)}</span></td>
             <td className="num"><Cell value={p.upper_count} /></td>
             <td className="num"><Cell value={p.lower_count} /></td>
             <td>
@@ -584,7 +644,7 @@ function Leads() {
             <td><b>{l.name}</b></td>
             <td>{l.city ?? '—'}</td>
             <td>{l.campaign_tag ?? l.source ?? '—'}</td>
-            <td><span className="state">{words(l.state)}</span></td>
+            <td><span className="state">{stateWord(l.state)}</span></td>
             <td className="num">{l.call_outcomes?.length ?? 0}</td>
             <td>{l.next_follow_up ? date(l.next_follow_up) : '—'}</td>
           </tr>
@@ -620,7 +680,7 @@ function PriceLists() {
             <td>{words(p.supply_type)}</td>
             <td>{date(p.in_force_from)}</td>
             <td className="num">{p.rates?.length ?? 0}</td>
-            <td><span className="state">{words(p.state)}</span></td>
+            <td><span className="state">{stateWord(p.state)}</span></td>
           </tr>
         ))}
       </Table>
@@ -661,7 +721,7 @@ function Lots() {
                 ? 'On file'
                 : <b style={{ color: 'var(--red)' }}>Missing</b>}
             </td>
-            <td><span className="state">{words(l.state)}</span></td>
+            <td><span className="state">{stateWord(l.state)}</span></td>
           </tr>
         ))}
       </Table>
@@ -719,11 +779,13 @@ function Quality() {
 // more design than one they open twice a month, and nobody has used any of
 // these yet.
 
-const Simple = ({ title, sub, path, head, row, empty }) => function Screen() {
+const Simple = ({ title, sub, path, head, row, empty }) => function Screen({ module }) {
   const { rows, total, refusal } = useRows(path);
   return (
     <>
-      <h1>{title}</h1>
+      {/* The module's own name, in the chosen language. The English title
+          here is the fallback for a module the dictionary has not reached. */}
+      <h1>{module ? moduleName(module) : title}</h1>
       <p className="sub">{typeof sub === 'function' ? sub(total) : sub}</p>
       {refusal && <div className="refusal">{refusal}</div>}
       <Table head={head}>{rows?.map(row)}</Table>
@@ -732,8 +794,12 @@ const Simple = ({ title, sub, path, head, row, empty }) => function Screen() {
   );
 };
 
+/** A column heading. `col.case`, `col.state` and the rest are in the
+ *  dictionary; anything without a key keeps the English the screen gave. */
+const col = (label) => t(`col.${String(label).toLowerCase().replace(/ /g, '_')}`, label);
+
 const money = (v) => (v === MASK ? <span className="masked">{MASK}</span> : rupees(v));
-const state = (v) => <span className="state">{words(v)}</span>;
+const state = (v) => <span className="state">{stateWord(v)}</span>;
 
 function Statements({ me }) {
   const [partner, setPartner] = useState(me.me.partner_id ?? null);
@@ -826,7 +892,7 @@ const SCREENS = {
     head: [{ label: 'Name' }, { label: 'Email' }, { label: 'Role' }, { label: 'Level', num: true }, { label: 'State' }],
     row: (u) => (
       <tr key={u._id}>
-        <td><b>{u.name}</b></td><td>{u.email}</td><td>{words(u.role)}</td>
+        <td><b>{u.name}</b></td><td>{u.email}</td><td>{roleName(u.role)}</td>
         <td className="num">{u.level}</td><td>{state(u.state)}</td>
       </tr>
     ),
