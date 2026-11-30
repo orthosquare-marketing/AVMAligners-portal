@@ -18,6 +18,19 @@ import { isDenied } from '@avm/core';
 // relying on a coincidence: we check and return empty.
 const blocked = (query) => isDenied(query);
 
+// Fields a schema marks `select: false`. The database leaves them out unless
+// they are asked for by name, and the stand-in below does the same, so code
+// that forgets to ask fails a test here rather than at a sign-in screen.
+// There is exactly one, and it is the password hash.
+const WITHHELD = ['password_hash'];
+
+const without = (doc) => {
+  if (!doc) return doc;
+  const out = { ...doc };
+  for (const f of WITHHELD) delete out[f];
+  return out;
+};
+
 export function mongoStore(models) {
   const of = (collection) => {
     const M = models[collection];
@@ -38,9 +51,14 @@ export function mongoStore(models) {
       return { rows, total };
     },
 
-    async findOne(collection, query) {
+    // `secret: true` is how the sign-in path asks for the password hash,
+    // which the schema otherwise withholds. Nothing else passes it, and the
+    // hash never leaves auth.js.
+    async findOne(collection, query, { secret = false } = {}) {
       if (blocked(query)) return null;
-      return of(collection).findOne(query).lean();
+      const q = of(collection).findOne(query);
+      if (secret) q.select(`+${WITHHELD.join(' +')}`);
+      return q.lean();
     },
 
     async insert(collection, doc) {
@@ -123,13 +141,14 @@ export function memoryStore(seed = {}) {
         found = [...found].sort((a, b) =>
           (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * (dir < 0 ? -1 : 1));
       }
-      return { rows: found.slice(skip, skip + limit).map((d) => ({ ...d })), total: found.length };
+      return { rows: found.slice(skip, skip + limit).map(without), total: found.length };
     },
 
-    async findOne(collection, query) {
+    async findOne(collection, query, { secret = false } = {}) {
       if (blocked(query)) return null;
       const d = rows(collection).find((x) => matches(x, query));
-      return d ? { ...d } : null;
+      if (!d) return null;
+      return secret ? { ...d } : without(d);
     },
 
     async insert(collection, doc) {

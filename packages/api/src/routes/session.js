@@ -88,7 +88,9 @@ export function sessionRoutes({ rateLimited = true } = {}) {
         const weak = assertStrongPassword(req.body.next);
         if (weak) return res.status(400).json({ error: weak });
 
-        const user = await req.db.findOne('users', { _id: req.user.id });
+        // Changing a password means checking the old one, so this is the
+        // other place that asks for the hash.
+        const user = await req.db.findOne('users', { _id: req.user.id }, { secret: true });
         if (!user) return res.status(401).json({ error: 'Not signed in.' });
 
         if (!(await checkPassword(req.body.current, user.password_hash))) {

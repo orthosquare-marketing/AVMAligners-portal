@@ -126,7 +126,9 @@ const WRONG = 'Email or password is incorrect.';
 
 export async function signIn(store, { email, password }, { now = new Date() } = {}) {
   const lower = String(email ?? '').toLowerCase().trim();
-  const user = await store.findOne('users', { email: lower });
+  // The hash is withheld unless it is asked for by name. This is one of the
+  // two places that asks.
+  const user = await store.findOne('users', { email: lower }, { secret: true });
 
   // The work is done even when there is no such user, so that a missing
   // account does not answer measurably faster than a wrong password.

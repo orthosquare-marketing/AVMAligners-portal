@@ -264,6 +264,23 @@ test('the temporary password is said once and stored nowhere', async () => {
   assert.ok(!('password_hash' in r.body.user));
 });
 
+test('the store withholds the password hash unless it is asked for by name', async () => {
+  // The schema marks the hash `select: false`, so the database leaves it out
+  // of an ordinary read. The stand-in has to do the same, or code that forgets
+  // to ask passes every check here and cannot sign anybody in against a real
+  // database — which is exactly what happened.
+  const { store } = await withUsers();
+  const plain = await store.findOne('users', { email: 'super@avmsmiles.com' });
+  assert.ok(plain, 'the user is still found');
+  assert.ok(!('password_hash' in plain), 'an ordinary read must not carry the hash');
+
+  const asked = await store.findOne('users', { email: 'super@avmsmiles.com' }, { secret: true });
+  assert.ok(asked.password_hash, 'asking by name must carry the hash');
+
+  const { rows } = await store.find('users', {});
+  for (const row of rows) assert.ok(!('password_hash' in row), 'a list must never carry the hash');
+});
+
 test('a login that would see nothing is refused rather than created', async () => {
   const { app } = await withUsers();
   const { body } = await signIn(app, 'admin@avmsmiles.com', 'CorrectHorse99');
