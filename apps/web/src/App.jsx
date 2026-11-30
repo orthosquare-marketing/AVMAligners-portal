@@ -182,7 +182,9 @@ function Shell({ me, screen, onScreen, onSignOut }) {
         {!current ? <Nothing />
           : !current.built ? <Gap module={current} />
             : current.key === 'M10' ? <Cases me={me} />
-              : <Gap module={current} />}
+              : current.key === 'M05' ? <Partners me={me} />
+                : current.key === 'M04' ? <People me={me} />
+                  : <Gap module={current} />}
       </main>
     </div>
   );
@@ -285,6 +287,148 @@ function Cases({ me }) {
           <div className="empty">No cases yet.</div>
         )}
       </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+/** A list that loads itself and shows a refusal in the rule's own words. */
+function useRows(path) {
+  const [state, setState] = useState({ rows: null, total: 0, refusal: null });
+
+  useEffect(() => {
+    let live = true;
+    get(path)
+      .then((out) => live && setState({ rows: out.rows, total: out.total, refusal: null }))
+      .catch((err) => live && setState({ rows: [], total: 0, refusal: err.message }));
+    return () => { live = false; };
+  }, [path]);
+
+  return state;
+}
+
+function Table({ head, children }) {
+  return (
+    <div className="card">
+      <table>
+        <thead><tr>{head.map((h) => <th key={h.label} className={h.num ? 'num' : undefined}>{h.label}</th>)}</tr></thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Partners({ me }) {
+  const { rows, total, refusal } = useRows('/partners?limit=50');
+
+  const TYPE = {
+    distributor: 'Distributor',
+    channel_partner: 'Channel partner',
+    oem: 'OEM partner',
+  };
+
+  return (
+    <>
+      <h1>Channel partner accounts</h1>
+      <p className="sub">
+        {me.me.partner_id ? 'Your account.' : `${total} account${total === 1 ? '' : 's'}.`}
+        {' '}Distributor, channel partner and OEM partner are one account under three names.
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <Table head={[
+        { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
+        { label: 'Territory' }, { label: 'State' }, { label: 'Credit limit', num: true },
+      ]}>
+        {rows?.map((p) => (
+          <tr key={p.ref}>
+            <td className="ref">{p.ref}</td>
+            <td>
+              {p.name}
+              {p.white_label && <span className="phase" style={{ marginLeft: 8 }}>White label</span>}
+            </td>
+            <td>{TYPE[p.type] ?? words(p.type)}</td>
+            <td>{p.territory ? words(p.territory) : '—'}</td>
+            <td><span className="state">{words(p.state)}</span></td>
+            <td className="num">
+              {p.credit_limit_paise === MASK
+                ? <span className="masked">{MASK}</span>
+                : rupees(p.credit_limit_paise)}
+            </td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">No accounts yet.</div>}
+    </>
+  );
+}
+
+function People() {
+  const [tab, setTab] = useState('patients');
+  const patients = useRows('/patients?limit=50');
+  const dentists = useRows('/dentists?limit=50');
+  const shown = tab === 'patients' ? patients : dentists;
+
+  return (
+    <>
+      <h1>Dentists and patients</h1>
+      <p className="sub">
+        Records, not logins. Neither a dentist nor a patient ever signs in here.
+      </p>
+
+      <div className="row" style={{ marginBottom: 14 }}>
+        <button type="button" className={tab === 'patients' ? '' : 'plain'}
+          onClick={() => setTab('patients')}>Patients</button>
+        <button type="button" className={tab === 'dentists' ? '' : 'plain'}
+          onClick={() => setTab('dentists')}>Dentists</button>
+      </div>
+
+      {shown.refusal && <div className="refusal">{shown.refusal}</div>}
+
+      {tab === 'patients' ? (
+        <Table head={[
+          { label: 'Patient' }, { label: 'Name' }, { label: 'Age', num: true },
+          { label: 'Guardian' }, { label: 'Consent' }, { label: 'State' },
+        ]}>
+          {patients.rows?.map((p) => (
+            <tr key={p.ref}>
+              <td className="ref">{p.ref}</td>
+              <td>
+                {p.state === 'erased'
+                  ? <span className="masked">Erased on request</span>
+                  : <Cell value={p.patient_name} />}
+              </td>
+              <td className="num"><Cell value={p.patient_age} /></td>
+              <td><Cell value={p.guardian_name} /></td>
+              <td>{p.consent ? 'Recorded' : '—'}</td>
+              <td><span className="state">{words(p.state)}</span></td>
+            </tr>
+          ))}
+        </Table>
+      ) : (
+        <Table head={[
+          { label: 'Dentist' }, { label: 'Name' }, { label: 'Registration' },
+          { label: 'Clinic' }, { label: 'City' }, { label: 'State' },
+        ]}>
+          {dentists.rows?.map((d) => (
+            <tr key={d.ref}>
+              <td className="ref">{d.ref}</td>
+              <td>{d.name}</td>
+              <td>{d.registration_number ?? '—'}</td>
+              <td>{d.clinic ?? '—'}</td>
+              <td>{d.city ?? '—'}</td>
+              <td><span className="state">{words(d.state)}</span></td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {shown.rows && shown.rows.length === 0 && !shown.refusal && (
+        <div className="empty">Nothing here yet.</div>
+      )}
     </>
   );
 }

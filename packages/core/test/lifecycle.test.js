@@ -211,7 +211,7 @@ test('a non-conformance closes only with evidence', () => {
 // --- a change with no reason ----------------------------------------------
 
 test('a state change that needs a reason refuses a blank one', () => {
-  const r = canMove('partner', { ...PARTNERS.coastal, state: 'live' }, 'on_hold', USERS.accounts, {
+  const r = canMove('partner', { ...PARTNERS.coastal, state: 'live' }, 'on_hold', USERS.admin, {
     reason: 'x',
   });
   assert.match(r.reason, /at least five characters/);

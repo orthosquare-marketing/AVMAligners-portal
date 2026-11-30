@@ -11,6 +11,8 @@ import { memoryStore } from '../src/store.js';
 import { caseRoutes } from '../src/routes/cases.js';
 import { sessionRoutes } from '../src/routes/session.js';
 import { userRoutes, roleRoutes } from '../src/routes/users.js';
+import { partnerRoutes } from '../src/routes/partners.js';
+import { dentistRoutes, patientRoutes } from '../src/routes/people.js';
 import { verifyAccess } from '../src/auth.js';
 
 // A real secret, only ever used by the tests, and bcrypt turned down so the
@@ -26,6 +28,9 @@ export const USERS = {
   accounts:     { sub: 'u-18', name: 'Accounts', role: 'accounts', level: 55 },
   dispatch:     { sub: 'u-16', name: 'Dispatch', role: 'dispatch', level: 45 },
   management:   { sub: 'u-03', name: 'Management', role: 'management', level: 85 },
+  salesHead:    { sub: 'u-05', name: 'Namrata D.', role: 'sales_head', level: 60, territories: ['west', 'south', 'north'] },
+  salesMember:  { sub: 'u-06', name: 'Sales Member', role: 'sales_member', level: 40 },
+  logistics:    { sub: 'u-17', name: 'Logistics', role: 'logistics', level: 45 },
   admin:        { sub: 'u-02', name: 'Admin', role: 'admin', level: 90 },
 };
 
@@ -93,6 +98,9 @@ export function portal({ seed = SEED } = {}) {
   app.use('/api/session', sessionRoutes({ rateLimited: false }));
   app.use('/api/users', userRoutes());
   app.use('/api/roles', roleRoutes());
+  app.use('/api/partners', partnerRoutes());
+  app.use('/api/dentists', dentistRoutes());
+  app.use('/api/patients', patientRoutes());
   app.use('/api/cases', caseRoutes());
   app.finish();
 

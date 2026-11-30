@@ -119,8 +119,8 @@ export const MODULES = [
   { key: 'M01', name: 'Sign-in and users',        area: 'access',     phase: 1, built: true  },
   { key: 'M02', name: 'Roles and permissions',    area: 'access',     phase: 1, built: true  },
   { key: 'M03', name: 'Audit trail',              area: 'access',     phase: 1, built: true  },
-  { key: 'M04', name: 'Dentists and patients',    area: 'cases',      phase: 1, built: false },
-  { key: 'M05', name: 'Channel partner accounts', area: 'partners',   phase: 1, built: false },
+  { key: 'M04', name: 'Dentists and patients',    area: 'cases',      phase: 1, built: true  },
+  { key: 'M05', name: 'Channel partner accounts', area: 'partners',   phase: 1, built: true  },
   { key: 'M06', name: 'Price lists',              area: 'money',      phase: 2, built: false },
   { key: 'M07', name: 'Enquiries and leads',      area: 'leads',      phase: 2, built: false },
   { key: 'M08', name: 'Onboarding and approval',  area: 'partners',   phase: 2, built: false },
@@ -173,7 +173,7 @@ export const LIFECYCLES = {
     states: ['in_onboarding', 'live', 'on_hold', 'dormant', 'closed'],
     moves: [
       { from: ['in_onboarding'], to: 'live', by: ['admin'], needs: ['onboarding_reviewed', 'documents_complete'] },
-      { from: ['live'], to: 'on_hold', by: ['admin', 'accounts'], needs: ['reason_given'] },
+      { from: ['live'], to: 'on_hold', by: ['admin'], needs: ['reason_given'] },
       { from: ['on_hold'], to: 'live', by: ['admin'], needs: ['reason_given'] },
       { from: ['live', 'on_hold'], to: 'dormant', by: ['admin'] },
       { from: ['live', 'on_hold', 'dormant'], to: 'closed', by: ['admin'], needs: ['reason_given'] },
@@ -424,6 +424,9 @@ export const UNDECIDED = Object.entries(SETTINGS)
 
 export const REFS = {
   case:         { prefix: 'AVM',  shape: 'AVM-YYYY-NNNN',  width: 4 },
+  partner:      { prefix: 'CP',   shape: 'CP-NNNN',        width: 4 },
+  dentist:      { prefix: 'DR',   shape: 'DR-NNNNN',       width: 5 },
+  patient:      { prefix: 'PT',   shape: 'PT-NNNNNN',      width: 6 },
   lot:          { prefix: 'LOT',  shape: 'LOT-DDMM-A',     width: 1, alpha: true },
   batch:        { prefix: 'BT',   shape: 'BT-NNNN',        width: 4 },
   box:          { prefix: 'BX',   shape: 'BX-NNNN',        width: 4 },

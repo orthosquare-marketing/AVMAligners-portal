@@ -15,6 +15,8 @@ import { verifyAccess } from './auth.js';
 import { sessionRoutes } from './routes/session.js';
 import { userRoutes, roleRoutes } from './routes/users.js';
 import { caseRoutes } from './routes/cases.js';
+import { partnerRoutes } from './routes/partners.js';
+import { dentistRoutes, patientRoutes } from './routes/people.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -97,6 +99,9 @@ export async function start() {
   app.use('/api/session', sessionRoutes());
   app.use('/api/users', userRoutes());
   app.use('/api/roles', roleRoutes());
+  app.use('/api/partners', partnerRoutes());
+  app.use('/api/dentists', dentistRoutes());
+  app.use('/api/patients', patientRoutes());
   app.use('/api/cases', caseRoutes());
   app.finish();
 

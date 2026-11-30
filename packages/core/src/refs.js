@@ -60,6 +60,9 @@ function letter(n) {
 
 const PATTERNS = {
   case:           /^AVM-(\d{4})-(\d{4})$/,
+  partner:        /^CP-(\d{4})$/,
+  dentist:        /^DR-(\d{5})$/,
+  patient:        /^PT-(\d{6})$/,
   lot:            /^LOT-(\d{4})-([A-Z]+)$/,
   batch:          /^BT-(\d{4})$/,
   box:            /^BX-(\d{4})$/,

@@ -67,6 +67,8 @@ export const Partner = model('Partner', 'partners', {
   credit_limit_paise: paise(),
   payment_terms_days: { type: Number, default: null },   // null until decided
   reviewed_by: { type: String, default: null },
+  reviewed_at: { type: Date, default: null },
+  review_note: { type: String, default: null },
   supply_type_default: { type: String, enum: ['full', 'phased'], default: 'full' },
 }, [
   [{ territory: 1, state: 1 }],                // the sales head's partner list
@@ -93,6 +95,9 @@ export const Patient = model('Patient', 'patients', {
   guardian_name: { type: String, default: null },   // required under 18
   consent: { type: Boolean, default: false },
   consent_at: { type: Date, default: null },
+  // Set when a DPDP erasure is carried out. The identifying fields go; the
+  // treatment and billing record stays, as the law requires.
+  erased_at: { type: Date, default: null },
 }, [
   [{ partner_id: 1, patient_code: 1 }, { unique: true }],
 ]);

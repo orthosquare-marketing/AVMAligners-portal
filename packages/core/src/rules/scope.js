@@ -42,6 +42,12 @@ export function scopeFor(user, collection) {
     case 'partner':
       if (!user.partner_id) return MATCH_NOTHING;
       if (!PARTNER_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      // The partner's own account record is the partner, so it is matched by
+      // its id. Everything else it owns carries partner_id. Getting this
+      // wrong is quiet rather than loud — the query simply matches nothing
+      // and the partner sees an empty list where its own account should be —
+      // which is exactly why it is written down here rather than assumed.
+      if (collection === 'partners') return { _id: user.partner_id };
       return { partner_id: user.partner_id };
 
     // A sales head sees every partner and lead in the territories they own.

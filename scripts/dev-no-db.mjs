@@ -16,6 +16,8 @@ import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { sessionRoutes } from '../packages/api/src/routes/session.js';
 import { userRoutes, roleRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
+import { partnerRoutes } from '../packages/api/src/routes/partners.js';
+import { dentistRoutes, patientRoutes } from '../packages/api/src/routes/people.js';
 
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
 process.env.BCRYPT_COST ??= '8';
@@ -62,6 +64,50 @@ const store = memoryStore({
     // Planted: approved with no sealed approval behind it.
     { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
   ],
+  partners: [
+    { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
+      white_label: false, territory: 'south', city: 'Chennai', state: 'live',
+      reviewed_by: 'u-05', gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+      credit_limit_paise: 50000000, created_at: new Date('2026-10-02'), created_by: 'u-06' },
+    { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental', type: 'distributor',
+      white_label: false, territory: 'north', city: 'Delhi', state: 'live',
+      reviewed_by: 'u-05', gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
+      credit_limit_paise: 30000000, created_at: new Date('2026-10-01'), created_by: 'u-06' },
+    { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', type: 'channel_partner',
+      white_label: true, territory: 'west', city: 'Pune', state: 'in_onboarding',
+      reviewed_by: 'u-05', gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+      credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },
+    { _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest', type: 'oem',
+      white_label: true, territory: 'west', city: 'Mumbai', state: 'in_onboarding',
+      reviewed_by: null, gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
+      credit_limit_paise: 0, created_at: new Date('2026-11-14'), created_by: 'u-06' },
+  ],
+  dentists: [
+    { _id: 'd-1', ref: 'DR-00001', partner_id: 'p-coastal', name: 'Dr. A. Rao',
+      registration_number: 'TN-1234', clinic: 'ClearCoast Dental', city: 'Chennai',
+      state: 'active', created_at: new Date(), created_by: 'u-07' },
+    { _id: 'd-2', ref: 'DR-00002', partner_id: 'p-coastal', name: 'Dr. S. Menon',
+      registration_number: 'TN-4471', clinic: 'Dentique', city: 'Coimbatore',
+      state: 'inactive', created_at: new Date(), created_by: 'u-07' },
+    { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
+      registration_number: 'DL-7781', clinic: 'Northline Clinic', city: 'Delhi',
+      state: 'active', created_at: new Date(), created_by: 'u-08' },
+  ],
+  patients: [
+    { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', patient_code: 'CO-001',
+      patient_name: 'Sample Patient A', patient_age: 31, guardian_name: null,
+      consent: true, state: 'in_treatment', created_at: new Date(), created_by: 'u-07' },
+    { _id: 'pt-2', ref: 'PT-000002', partner_id: 'p-coastal', patient_code: 'CO-002',
+      patient_name: 'Sample Patient B', patient_age: 14, guardian_name: 'Sample Guardian',
+      consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
+    { _id: 'pt-4', ref: 'PT-000004', partner_id: 'p-coastal', patient_code: 'PT-000004',
+      patient_name: null, patient_age: null, guardian_name: null,
+      consent: true, state: 'erased', erased_at: new Date('2026-11-28'),
+      created_at: new Date(), created_by: 'u-07' },
+    { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
+      patient_name: 'Sample Patient C', patient_age: 44,
+      consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
+  ],
   quality_results: [], refresh_tokens: [], sequences: [],
 });
 
@@ -78,6 +124,9 @@ const app = createApi({
 app.use('/api/session', sessionRoutes({ rateLimited: false }));
 app.use('/api/users', userRoutes());
 app.use('/api/roles', roleRoutes());
+app.use('/api/partners', partnerRoutes());
+app.use('/api/dentists', dentistRoutes());
+app.use('/api/patients', patientRoutes());
 app.use('/api/cases', caseRoutes());
 app.finish();
 

@@ -101,7 +101,10 @@ button {
   cursor: pointer;
 }
 
-button:hover:not(:disabled) { background: var(--indigo-dark); }
+/* :not(.item) matters. The sidebar items are buttons too, and without it
+   this rule outranks .item.on — a selected item under the pointer turns
+   dark indigo with dark indigo text on top of it. */
+button:not(.item):hover:not(:disabled) { background: var(--indigo-dark); }
 button:disabled { opacity: 0.55; cursor: default; }
 
 button.plain {
