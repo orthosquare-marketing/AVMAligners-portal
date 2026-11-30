@@ -46,6 +46,19 @@ const base = () => ({
   },
 });
 
+// The registers live in their own database, apart from the operational
+// collections. This is not tidiness. The restricted Atlas user that the
+// application connects as holds readWrite on the operational database and a
+// custom role on this one — insert, find and createIndex, with no update and
+// no delete. Those two grants cannot be expressed on one database, because a
+// readWrite grant there would simply override the restriction. So the second
+// lock on the registers only exists if they are a database of their own.
+export const REGISTER_DB = process.env.REGISTER_DB ?? 'avmaligners_registers';
+
+// Kept so the server can compile the same schemas against the registers
+// database once mongoose has connected.
+export const REGISTER_SCHEMAS = {};
+
 function register(name, collection, fields, { trace = true } = {}) {
   const schema = new Schema(
     { ...base(), ...(trace ? TRACE : {}), ...fields },
@@ -53,7 +66,29 @@ function register(name, collection, fields, { trace = true } = {}) {
   );
 
   appendOnly(schema, collection);
+  REGISTER_SCHEMAS[name] = schema;
   return mongoose.models[name] ?? mongoose.model(name, schema);
+}
+
+/**
+ * The register models, bound to the registers database.
+ *
+ * Called once after connecting. The models at module level are compiled on
+ * the default connection so the tests can hold them without a database; these
+ * are the ones that actually write, and they are the ones the server uses.
+ */
+export function registersOn(connection) {
+  const db = connection.useDb(REGISTER_DB, { useCache: true });
+  const out = {};
+  for (const [name, schema] of Object.entries(REGISTER_SCHEMAS)) {
+    out[name] = db.models[name] ?? db.model(name, schema);
+  }
+  return {
+    R01: out.AuditEvent, R02: out.Approval, R03: out.StationScan,
+    R04: out.QualityResult, R05: out.MaterialIssue, R06: out.GoodsReceipt,
+    R07: out.HandOver, R08: out.TrackingEvent, R09: out.InvoiceLine,
+    R10: out.Receipt, R11: out.DocumentIssue, R12: out.ReleaseLog,
+  };
 }
 
 // --- R01 · Audit events ----------------------------------------------------

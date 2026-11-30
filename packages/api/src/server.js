@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ALL_RECORDS, ALL_REGISTERS } from '@avm/schema';
+import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
 import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
@@ -42,7 +42,7 @@ const MODELS = {
   nonconformances: ALL_RECORDS.NonConformance,
   documents: ALL_RECORDS.ControlledDocument,
   sequences: ALL_RECORDS.Sequence,
-  quality_results: ALL_REGISTERS.R04,
+  // quality_results is a register; it is bound below, after connecting.
   refresh_tokens: ALL_RECORDS.RefreshToken,
 };
 
@@ -56,18 +56,25 @@ export async function start() {
   mongoose.set('strictQuery', true);
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
 
+  // The registers are a database of their own, so the restricted database
+  // user can be given insert-and-find there while keeping readWrite on the
+  // operational collections. See REGISTER_DB in @avm/schema.
+  const REGISTERS = registersOn(mongoose.connection);
+  console.log(`registers in ${REGISTER_DB}`);
+
   // Build the indexes before taking traffic. A portal that is fast on the
   // first day and slow in March is usually a portal whose indexes were never
   // built, because nothing fails without them.
   for (const M of Object.values(MODELS)) await M.createIndexes();
+  for (const M of Object.values(REGISTERS)) await M.createIndexes();
 
-  const store = mongoStore(MODELS);
+  const store = mongoStore({ ...MODELS, quality_results: REGISTERS.R04 });
 
   // Every register row carries the release that wrote it. This is the row
   // those point at, written once per version. IEC 62304 5.8.
-  const existing = await ALL_REGISTERS.R12.findOne({ version: release });
+  const existing = await REGISTERS.R12.findOne({ version: release });
   if (!existing) {
-    await ALL_REGISTERS.R12.create({
+    await REGISTERS.R12.create({
       version: release,
       commit: process.env.COMMIT ?? 'unknown',
       released_at: new Date(),
@@ -78,7 +85,7 @@ export async function start() {
     });
   }
 
-  store.audit = async (event) => { await ALL_REGISTERS.R01.create(event); };
+  store.audit = async (event) => { await REGISTERS.R01.create(event); };
 
   const app = createApi({
     store,
