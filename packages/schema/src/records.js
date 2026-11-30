@@ -41,6 +41,21 @@ export const User = model('User', 'users', {
   partner_id: { type: String, default: null, index: true },
   territories: { type: [String], default: [] },
   stations: { type: [String], default: [] },
+  // Access beyond the role, one module at a time. The role is the floor and
+  // these only ever raise it. Each carries who gave it and why, because
+  // "who widened her access, and on whose say-so" is the question an auditor
+  // asks and the answer should be on the record, not in somebody's memory.
+  grants: {
+    type: [new Schema({
+      module: { type: String, required: true },
+      level: { type: String, required: true, enum: ['view', 'edit'] },
+      reason: { type: String, required: true },
+      granted_by: { type: String, required: true },
+      granted_by_name: { type: String, default: null },
+      granted_at: { type: Date, required: true },
+    }, { _id: false })],
+    default: [],
+  },
   last_signed_in_at: { type: Date, default: null },
   // A temporary password is good for one sign-in. Until it is changed, the
   // token carries a flag and the portal lets the person do nothing but change

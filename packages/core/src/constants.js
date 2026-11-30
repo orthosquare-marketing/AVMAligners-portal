@@ -144,6 +144,25 @@ export function hasSoleAuthority(user, act) {
 //
 // phase — the build order. Phase 1 is the walking skeleton.
 
+/**
+ * The collection each module is really about.
+ *
+ * Needed because access has two axes that are easy to confuse: a capability
+ * says whether you may read this kind of thing at all, and scope says which
+ * records of it are yours. A grant raises the first. If the second never
+ * reaches the collection, the grant would give nothing at all — so the grant
+ * is refused rather than quietly doing nothing.
+ */
+export const MODULE_COLLECTION = {
+  M01: 'users', M02: 'users', M03: 'audit_events',
+  M04: 'patients', M05: 'partners', M06: 'price_lists', M07: 'leads',
+  M08: 'partners', M09: 'territories', M10: 'cases', M11: 'plans',
+  M12: 'plans', M13: 'print_orders', M14: 'batches', M15: 'machines',
+  M16: 'quality_results', M17: 'nonconformances', M18: 'material_lots',
+  M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
+  M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
+};
+
 export const MODULES = [
   { key: 'M01', name: 'Sign-in and users',        area: 'access',     phase: 1, built: true  },
   { key: 'M02', name: 'Roles and permissions',    area: 'access',     phase: 1, built: true  },

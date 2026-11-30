@@ -13,7 +13,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { canManageUser, canGrant, move, byKey, LOGIN_KEYS, RESERVED } from '@avm/core';
+import {
+  canManageUser, canGrant, canGrantModule, accessOf, matrix, levelFor,
+  move, byKey, LOGIN_KEYS, RESERVED, MODULES,
+} from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list } from '../handlers.js';
 import { temporaryPassword, hashPassword } from '../auth.js';
@@ -126,6 +129,110 @@ export function userRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * Give somebody access beyond their role, on one module.
+   *
+   * The rules are in @avm/core: a grant only raises, reaches view or edit
+   * and never approve, cannot exceed what the granter holds, never touches
+   * the access area, and is never given to oneself. All of them refuse with
+   * their own sentence, so the person reads the rule rather than "forbidden".
+   */
+  r.post('/:id/grant',
+    authorize('access', 'update'),
+    validate(z.object({
+      module: z.string().min(2),
+      level: z.enum(['view', 'edit']),
+      reason: z.string().min(5),
+    })),
+    async (req, res, next) => {
+      try {
+        const target = await req.db.findOne('users', req.scoped({ _id: req.params.id }));
+        if (!target) return notYours(res);
+
+        // The level rule first: you may not widen the access of somebody at
+        // or above your own level, any more than you may change their role.
+        const manage = canManageUser(req.user, target.role);
+        if (!manage.ok) return res.status(403).json({ error: manage.reason, code: manage.code });
+
+        const out = canGrantModule(
+          req.user,
+          { id: String(target._id), role: target.role },
+          req.body.module,
+          req.body.level,
+        );
+        if (!out.ok) return res.status(403).json({ error: out.reason, code: out.code });
+
+        const now = new Date();
+        // One grant per module: asking again replaces it rather than
+        // stacking a second row nobody will think to withdraw.
+        const grants = [
+          ...(target.grants ?? []).filter((g) => g.module !== req.body.module),
+          {
+            module: req.body.module,
+            level: req.body.level,
+            reason: req.body.reason,
+            granted_by: req.user.id,
+            granted_by_name: req.user.name ?? null,
+            granted_at: now,
+          },
+        ];
+
+        const updated = await req.db.update('users', { _id: target._id }, {
+          grants, updated_at: now, updated_by: req.user.id,
+        });
+
+        await req.audit('user.grant', 'user', target.email, {
+          after: `${req.body.module}:${req.body.level}`,
+          reason: req.body.reason,
+        });
+
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /** Take a grant back. No reason needed to remove access — only to add it. */
+  r.post('/:id/revoke',
+    authorize('access', 'update'),
+    validate(z.object({ module: z.string().min(2) })),
+    async (req, res, next) => {
+      try {
+        const target = await req.db.findOne('users', req.scoped({ _id: req.params.id }));
+        if (!target) return notYours(res);
+
+        const manage = canManageUser(req.user, target.role);
+        if (!manage.ok) return res.status(403).json({ error: manage.reason, code: manage.code });
+
+        const had = (target.grants ?? []).find((g) => g.module === req.body.module);
+        if (!had) return res.status(409).json({ error: 'There is no such grant to take back.' });
+
+        const updated = await req.db.update('users', { _id: target._id }, {
+          grants: (target.grants ?? []).filter((g) => g.module !== req.body.module),
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+
+        await req.audit('user.revoke', 'user', target.email, {
+          before: `${had.module}:${had.level}`,
+        });
+
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /** What this person can actually reach, module by module, and whether it
+   *  comes from the role or from a grant. The question a manager asks. */
+  r.get('/:id/access', authorize('access', 'read'), async (req, res, next) => {
+    try {
+      const target = await req.db.findOne('users', req.scoped({ _id: req.params.id }));
+      if (!target) return notYours(res);
+      res.json({
+        user: { name: target.name, email: target.email, role: target.role },
+        modules: accessOf(target),
+        grants: target.grants ?? [],
+      });
+    } catch (e) { next(e); }
+  });
+
   /** Change a role. The level rule applies to both the old role and the new
    *  one: promoting somebody to a level at or above your own is the same
    *  thing as managing a user above your own level. */
@@ -216,6 +323,22 @@ export function roleRoutes() {
       logins: LOGIN_KEYS.map((k) => ({ ...byKey[k] })),
       reserved: RESERVED,
       note: 'Access comes from the grid in the spine. A new role is a new row there.',
+    });
+  });
+
+  /**
+   * The matrix: every role against every module.
+   *
+   * Derived from the area grid rather than kept beside it. Two sources for
+   * the same answer drift, and the one being enforced has to be the one on
+   * the screen or the screen is a decoration.
+   */
+  r.get('/matrix', authorize('access', 'read'), (req, res) => {
+    res.json({
+      modules: MODULES.map((m) => ({ key: m.key, name: m.name, area: m.area, built: m.built })),
+      roles: matrix(),
+      levels: { 0: 'none', 1: 'view', 2: 'edit', 3: 'full' },
+      note: 'A role sets the floor. A grant on a user raises one module to view or edit, never to approve.',
     });
   });
 

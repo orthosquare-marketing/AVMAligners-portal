@@ -7,6 +7,18 @@
 import { ACCESS, ACCESS_GRID, AREAS, RESERVED, byKey, moduleByKey } from '../constants.js';
 import { allow, deny, CODES } from './result.js';
 
+/** What a grant gives this user on this module, if anything. Capped at
+ *  WRITE, and only counted for the module's own area, so a grant on a
+ *  stock module cannot be read as access to money. */
+const GRANT_LEVELS = { view: ACCESS.READ, edit: ACCESS.WRITE };
+
+function grantedLevel(user, moduleKey, area) {
+  if (moduleByKey[moduleKey]?.area !== area) return ACCESS.NONE;
+  const g = (user.grants ?? []).find((x) => x.module === moduleKey);
+  if (!g) return ACCESS.NONE;
+  return Math.min(GRANT_LEVELS[g.level] ?? ACCESS.NONE, ACCESS.WRITE);
+}
+
 // What a verb needs.
 const NEEDS = {
   read:    ACCESS.READ,
@@ -16,11 +28,14 @@ const NEEDS = {
 };
 
 /**
- * @param {{role: string, level?: number}} user
+ * @param {{role: string, level?: number, grants?: Array}} user
  * @param {string} area  one of AREAS
  * @param {'read'|'create'|'update'|'approve'} verb
+ * @param {string} [moduleKey]  the module the route belongs to, when it has
+ *   one. A grant is per module, so without it only the role is consulted —
+ *   which is the floor, never more.
  */
-export function can(user, area, verb) {
+export function can(user, area, verb, moduleKey) {
   if (!user || !user.role) return deny(CODES.NO_ACCESS, 'Not signed in.');
 
   const role = byKey[user.role];
@@ -31,7 +46,13 @@ export function can(user, area, verb) {
   const need = NEEDS[verb];
   if (need === undefined) return deny(CODES.NO_ACCESS, `There is no action called ${verb}.`);
 
-  const held = ACCESS_GRID[user.role][area];
+  const fromRole = ACCESS_GRID[user.role][area];
+
+  // A grant raises one person on one module, and reaches view or edit only.
+  // Approve is never granted, so the acts that carry medicolegal or money
+  // weight stay with the role that answers for them.
+  const granted = moduleKey ? grantedLevel(user, moduleKey, area) : ACCESS.NONE;
+  const held = Math.max(fromRole, granted);
 
   if (held >= need) return allow();
 

@@ -20,7 +20,11 @@ import { can, scopedQuery, moduleReady, isDenied } from '@avm/core';
  */
 export const authorize = (area, verb) => (req, res, next) => {
   if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
-  const r = can(req.user, area, verb);
+  // req.module is set by needsModule, which every router calls before this.
+  // A grant is per module, so the rule needs to know which module it is
+  // being asked about; without one it sees the role alone, which is the
+  // floor and never more.
+  const r = can(req.user, area, verb, req.module);
   if (!r.ok) return res.status(403).json({ error: r.reason, code: r.code });
   next();
 };
@@ -32,6 +36,7 @@ export const authorize = (area, verb) => (req, res, next) => {
 export const needsModule = (key) => (req, res, next) => {
   const r = moduleReady(key);
   if (!r.ok) return res.status(501).json({ error: r.reason, code: r.code });
+  req.module = key;
   next();
 };
 
@@ -72,6 +77,11 @@ export function notYours(res) {
  * user may do. A permission list inside a token is a copy of the rules that
  * goes stale the moment the rules change, and it cannot be withdrawn until
  * the token expires.
+ *
+ * Grants are the same argument taken to its conclusion: they are read from
+ * the record on every request, in app.js, not carried here. That is also
+ * what makes turning a login off take effect now rather than at the end of
+ * the token's life.
  */
 export function userFromClaims(c) {
   return {

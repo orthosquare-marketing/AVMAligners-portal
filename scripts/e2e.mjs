@@ -163,6 +163,53 @@ check('the region is India', settings.region === 'india');
 // There is no delete in this system, so the partner is closed rather than
 // removed. That is the point, and it is why everything carries E2E.
 
+// --- who may do what ------------------------------------------------------
+
+const matrix = await call('GET', '/roles/matrix', { token });
+check('the role and module matrix is served',
+  matrix.status === 200 && matrix.data.modules?.length === 25, matrix.data);
+
+// A login to try a grant on. Logistics is the honest case: its work reaches
+// stock records, and its role gives it nothing there.
+const grantee = await call('POST', '/users', {
+  token,
+  body: {
+    name: `E2E Logistics ${tag}`,
+    email: `e2e.logistics.${tag}@example.test`,
+    role: 'logistics', territories: [], stations: [],
+  },
+});
+check('a user is created and the temporary password is returned once',
+  grantee.status === 201 && !!grantee.data.temporary_password, { status: grantee.status });
+
+const granteeId = grantee.data?.user?._id;
+
+if (granteeId) {
+  const selfGrant = await call('POST', `/users/${granteeId}/grant`, {
+    token, body: { module: 'M01', level: 'view', reason: 'end-to-end check' },
+  });
+  check('the access area cannot be granted', selfGrant.status === 403, selfGrant.data);
+
+  const given = await call('POST', `/users/${granteeId}/grant`, {
+    token, body: { module: 'M18', level: 'view', reason: `end-to-end check ${tag}` },
+  });
+  check('a grant is given', given.status === 200, given.data);
+
+  const access = await call('GET', `/users/${granteeId}/access`, { token });
+  check('the grant is on the record, with its reason',
+    access.data?.grants?.[0]?.module === 'M18' && !!access.data?.grants?.[0]?.reason, access.data);
+
+  const taken = await call('POST', `/users/${granteeId}/revoke`, {
+    token, body: { module: 'M18' },
+  });
+  check('a grant is taken back', taken.status === 200, taken.data);
+
+  const off = await call('POST', `/users/${granteeId}/state`, {
+    token, body: { to: 'disabled', reason: `end-to-end check ${tag}` },
+  });
+  check('a login is turned off, never deleted', off.status === 200, off.data);
+}
+
 const closed = await call('POST', `/partners/${partnerRef}/state`, {
   token, body: { to: 'closed', reason: `end-to-end check ${tag}` },
 });

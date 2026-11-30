@@ -20,8 +20,9 @@ import { get, post, setTokens, setSignOutHandler, hasSession, refresh } from './
 import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/index.js';
 import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
 import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
+import { Users, Permissions } from './screens/access.jsx';
+import { MASK, col, state, useRows, Table } from './common.jsx';
 
-const MASK = '••••';
 
 
 
@@ -336,7 +337,9 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
       <main>
         {!current ? <Nothing />
           : !current.built ? <Gap module={current} />
-            : current.key === 'M10' ? <Cases me={me} />
+            : current.key === 'M01' ? <Users me={me} />
+              : current.key === 'M02' ? <Permissions me={me} />
+                : current.key === 'M10' ? <Cases me={me} />
               : current.key === 'M05' ? <Partners me={me} />
                 : current.key === 'M04' ? <People me={me} />
                   : current.key === 'M11' || current.key === 'M12' ? <Plans me={me} />
@@ -480,31 +483,6 @@ function Cases({ me }) {
 // ---------------------------------------------------------------------------
 
 /** A list that loads itself and shows a refusal in the rule's own words. */
-function useRows(path) {
-  const [state, setState] = useState({ rows: null, total: 0, refusal: null });
-
-  useEffect(() => {
-    let live = true;
-    get(path)
-      .then((out) => live && setState({ rows: out.rows, total: out.total, refusal: null }))
-      .catch((err) => live && setState({ rows: [], total: 0, refusal: err.message }));
-    return () => { live = false; };
-  }, [path]);
-
-  return state;
-}
-
-function Table({ head, children }) {
-  return (
-    <div className="card">
-      <table>
-        <thead><tr>{head.map((h) => <th key={h.label} className={h.num ? 'num' : undefined}>{col(h.label)}</th>)}</tr></thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
-  );
-}
-
 function Partners({ me }) {
   const { rows, total, refusal } = useRows('/partners?limit=50');
 
@@ -845,12 +823,7 @@ const Simple = ({ title, sub, path, head, row, empty }) => function Screen({ mod
   );
 };
 
-/** A column heading. `col.case`, `col.state` and the rest are in the
- *  dictionary; anything without a key keeps the English the screen gave. */
-const col = (label) => t(`col.${String(label).toLowerCase().replace(/ /g, '_')}`, label);
-
 const money = (v) => (v === MASK ? <span className="masked">{MASK}</span> : rupees(v));
-const state = (v) => <span className="state">{stateWord(v)}</span>;
 
 function Statements({ me }) {
   const [partner, setPartner] = useState(me.me.partner_id ?? null);
@@ -936,19 +909,6 @@ function Statements({ me }) {
 
 const SCREENS = {
   M23: Statements,
-
-  M01: Simple({
-    title: 'Sign-in and users', path: '/users?limit=100',
-    sub: (n) => `${n} login${n === 1 ? '' : 's'}. Nobody is ever deleted — the audit trail keeps every action under that name.`,
-    head: [{ label: 'Name' }, { label: 'Email' }, { label: 'Role' }, { label: 'Level', num: true }, { label: 'State' }],
-    row: (u) => (
-      <tr key={u._id}>
-        <td><b>{u.name}</b></td><td>{u.email}</td><td>{roleName(u.role)}</td>
-        <td className="num">{u.level}</td><td>{state(u.state)}</td>
-      </tr>
-    ),
-    empty: 'No users.',
-  }),
 
   M13: Simple({
     title: 'Print orders', path: '/print-orders?limit=50',

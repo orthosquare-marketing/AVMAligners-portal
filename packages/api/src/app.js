@@ -87,16 +87,45 @@ export function createApi({
 
   // --- who is asking ------------------------------------------------------
 
-  app.use((req, res, next) => {
+  app.use(async (req, res, next) => {
     const header = req.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (!token || !verifyToken) return next();
     try {
       const claims = verifyToken(token);
-      if (claims) req.user = userFromClaims(claims);
+      if (!claims) return next();
+      req.user = userFromClaims(claims);
     } catch {
       return res.status(401).json({ error: 'Session expired. Please sign in again.' });
     }
+
+    // The token says who they are. What they may do is read from the record,
+    // every request, for two reasons that are really the same reason:
+    //
+    //   a grant must take effect at once, and must stop at once when it is
+    //   taken back — a withdrawal that waits for a token to expire is not a
+    //   withdrawal;
+    //
+    //   and a login that has been turned off must stop working now. Somebody
+    //   deactivating an account is not asking for it to stop in fifteen
+    //   minutes.
+    //
+    // One read per request, on a record this user already is.
+    try {
+      const live = await store.findOne('users', { _id: req.user.id });
+      if (live) {
+        if (live.state !== 'active' && live.state !== 'invited') {
+          return res.status(401).json({ error: 'This login has been turned off.' });
+        }
+        req.user.grants = live.grants ?? [];
+        // The role on the record wins over the role in the token, so a role
+        // change also takes effect at once rather than at the next sign-in.
+        req.user.role = live.role ?? req.user.role;
+      }
+    } catch {
+      // The rules then see the role alone, which is the floor and never more.
+    }
+
     next();
   });
 
