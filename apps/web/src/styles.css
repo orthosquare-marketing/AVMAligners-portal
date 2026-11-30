@@ -541,3 +541,65 @@ select:focus {
 }
 
 :root[data-theme='light'] .signin .logo { background: none; padding: 0; }
+
+/* The pair in the phone's top bar. Narrow, no labels, and the only two
+   controls on the bar besides the menu — so they are reachable without
+   opening the list of modules first. */
+.settings.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  /* Never squeezed: the two controls keep their size and the name beside
+     them is what shortens. */
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.settings.inline select {
+  width: auto;
+  min-width: 0;
+  max-width: 104px;
+  padding: 7px 6px;
+  font-size: 13px;
+  background: var(--surface);
+}
+
+/* The appearance control is a glyph wide. */
+.settings.inline .mark {
+  width: 42px;
+  height: 38px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  text-align: center;
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+/* On a desk the bar is not shown at all, so neither are these. */
+@media (min-width: 861px) { .settings.inline { display: none; } }
+
+/* The bar has to hold the mark, the name and both controls on a 390px
+   screen, so the name is what gives way. */
+@media (max-width: 860px) {
+  /* The bar is a grid row, and a grid item that refuses to shrink widens
+     the whole column — which drags the page, and every table on it, past
+     the edge of the screen. So everything in here may shrink to nothing,
+     and the name is what gives way first. */
+  .topbar { min-width: 0; overflow: hidden; }
+  .topbar .brand { min-width: 0; flex: 1 1 auto; overflow: hidden; }
+  .topbar .brand .words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar .brand .words small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: block;
+  }
+}

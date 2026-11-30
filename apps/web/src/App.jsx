@@ -113,12 +113,36 @@ export default function App() {
 
 // ---------------------------------------------------------------------------
 
-function Settings({ settings, compact }) {
+/** The sun, the moon, and the device's own choice. */
+const THEME_MARK = { system: '◐', light: '☀', dark: '☾' };
+
+/**
+ * Language and appearance.
+ *
+ * Three shapes of the same two choices. `compact` is the pair under a rule on
+ * the sign-in card; `inline` is the pair in the phone's top bar, where there
+ * is no room for labels and the control has to carry its own meaning; the
+ * plain one is the pair in the menu.
+ *
+ * The ids differ per shape because two of these can be on the page at once —
+ * the bar and the menu — and a repeated id makes a label point at the wrong
+ * control.
+ */
+function Settings({ settings, compact, inline, idPrefix = 'set' }) {
   const { language, chooseLanguage, theme, chooseTheme } = settings;
+  const lang = `${idPrefix}-language`;
+  const mode = `${idPrefix}-theme`;
+
   return (
-    <div className={`settings${compact ? ' compact' : ''}`}>
-      <label htmlFor="language">{t('ui.language')}</label>
-      <select id="language" value={language} onChange={(e) => chooseLanguage(e.target.value)}>
+    <div className={`settings${compact ? ' compact' : ''}${inline ? ' inline' : ''}`}>
+      {!inline && <label htmlFor={lang}>{t('ui.language')}</label>}
+      <select
+        id={lang}
+        value={language}
+        aria-label={t('ui.language')}
+        title={t('ui.language')}
+        onChange={(e) => chooseLanguage(e.target.value)}
+      >
         {/* Each language names itself in its own script: a person scanning
             this list is looking for the shape of their own writing. */}
         {LANGUAGES.map((l) => (
@@ -126,14 +150,37 @@ function Settings({ settings, compact }) {
         ))}
       </select>
 
-      <label htmlFor="theme">{t('ui.theme')}</label>
-      <select id="theme" value={theme} onChange={(e) => chooseTheme(e.target.value)}>
-        {THEMES.map((x) => (
-          <option key={x} value={x}>
-            {t(`ui.theme${x[0].toUpperCase()}${x.slice(1)}`)}
-          </option>
-        ))}
-      </select>
+      {inline ? (
+        // In the bar a list would show one truncated word, so appearance is
+        // a single control that steps through the three settings. The label
+        // says what the next tap does, which is what a person wants to know
+        // before they tap it.
+        <button
+          type="button"
+          className="plain mark"
+          aria-label={`${t('ui.theme')}: ${t(`ui.theme${theme[0].toUpperCase()}${theme.slice(1)}`)}`}
+          title={`${t('ui.theme')}: ${t(`ui.theme${theme[0].toUpperCase()}${theme.slice(1)}`)}`}
+          onClick={() => chooseTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length])}
+        >
+          {THEME_MARK[theme]}
+        </button>
+      ) : (
+        <>
+          <label htmlFor={mode}>{t('ui.theme')}</label>
+          <select
+            id={mode}
+            value={theme}
+            aria-label={t('ui.theme')}
+            onChange={(e) => chooseTheme(e.target.value)}
+          >
+            {THEMES.map((x) => (
+              <option key={x} value={x}>
+                {t(`ui.theme${x[0].toUpperCase()}${x.slice(1)}`)}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
     </div>
   );
 }
@@ -186,7 +233,7 @@ function SignIn({ onSignedIn, settings }) {
 
         {refusal && <div className="refusal">{refusal}</div>}
 
-        <Settings settings={settings} compact />
+        <Settings settings={settings} compact idPrefix="signin" />
       </form>
     </div>
   );
@@ -235,6 +282,10 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
             <small>{current ? moduleName(current) : me.release}</small>
           </span>
         </div>
+
+        {/* On a phone these live in the bar, not only in the menu: changing
+            the language should not require opening the list of modules. */}
+        <Settings settings={settings} inline idPrefix="bar" />
       </header>
 
       {/* Tapping away from an open drawer closes it, which is what every
@@ -277,7 +328,7 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
         <div className="who">
           <b>{me.me.name}</b>
           <span>{roleName(me.me.role)}</span>
-          <Settings settings={settings} />
+          <Settings settings={settings} idPrefix="side" />
           <button className="plain" type="button" onClick={onSignOut}>{t('ui.signOut')}</button>
         </div>
       </aside>
