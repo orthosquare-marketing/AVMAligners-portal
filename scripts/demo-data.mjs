@@ -121,6 +121,13 @@ const stamp = (at = day(30)) => ({
 const lived = (state, at = day(30)) => ({
   state, state_changed_at: at, state_changed_by: MARK,
 });
+// Sample references sit in a block of their own, high up the series, so
+// that they can never collide with a record made through the API — the
+// first run of this against a database that had been used died on
+// `duplicate key: ref: "CP-0001"`. A nine-thousand reference is also a
+// sample record anybody can spot at a glance.
+const DEMO_FROM = 9000;
+const seq = (n) => DEMO_FROM + n;
 const pick = (list, i) => list[i % list.length];
 const rupees = (n) => n * 100;
 
@@ -164,7 +171,7 @@ const partnerSeed = [
 ];
 
 const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, type, supply], i) => ({
-  ref: makeRef('partner', i + 1),
+  ref: makeRef('partner', seq(i + 1)),
   name, city, territory, type,
   white_label: type === 'oem',
   supply_type_default: supply,
@@ -184,7 +191,7 @@ const dentistNames = [
 const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
   const partner = pick(partners, i);
   return {
-    ref: makeRef('dentist', i + 1),
+    ref: makeRef('dentist', seq(i + 1)),
     partner_id: String(partner._id),
     name,
     registration_number: `DEMO-DC-${4000 + i}`,
@@ -197,7 +204,7 @@ const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
 const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i) => {
   const dentist = pick(dentists, i);
   return {
-    ref: makeRef('patient', i + 1),
+    ref: makeRef('patient', seq(i + 1)),
     partner_id: dentist.partner_id,
     patient_code: `P-${String(i + 1).padStart(4, '0')}`,
     patient_name: `Sample Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
@@ -228,7 +235,7 @@ const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
   const state = caseStates[i];
   const at = day(80 - i * 3);
   return {
-    ref: makeRef('case', i + 1, { year: 2026 }),
+    ref: makeRef('case', seq(i + 1), { year: 2026 }),
     partner_id: patient.partner_id,
     patient_id: String(patient._id),
     dentist_id: String(dentist._id),
@@ -340,7 +347,7 @@ const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) =>
 const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) => {
   const at = new Date(o.created_at.getTime() + 86400000);
   return {
-    ref: makeRef('batch', 1123 + i),
+    ref: makeRef('batch', seq(123 + i)),
     machine_id: String(pick(machines, i)._id),
     operator_id: 'demo-operator',
     station: pick(['print-1', 'print-2', 'trim-1', 'form-1'], i),
@@ -401,7 +408,7 @@ const purchaseOrders = await add(ALL_RECORDS.PurchaseOrder, [
   ['Polymer Supplies India', 2],
   ['Sheet Tech', 1],
 ].map(([vendor, lines], i) => ({
-  ref: makeRef('purchase_order', i + 1, { year: 2026 }),
+  ref: makeRef('purchase_order', seq(i + 1), { year: 2026 }),
   vendor_name: vendor,
   lines: Array.from({ length: lines }, (_, j) => ({
     item: j === 0 ? 'Clear aligner resin' : 'Thermoform sheet 0.75mm',
@@ -421,7 +428,7 @@ const lots = await add(ALL_RECORDS.MaterialLot, [
   ['Thermoform sheet 0.75mm', 'SHT-2026-088', 'Sheet Tech', 500, 'sheet', 'in_use'],
   ['Thermoform sheet 0.75mm', 'SHT-2026-090', 'Sheet Tech', 500, 'sheet', 'exhausted'],
 ].map(([item, lot_number, supplier, quantity, unit, state], i) => ({
-  ref: makeRef('lot', i + 1, { date: day(35 - i * 5) }),
+  ref: makeRef('lot', seq(i + 1), { date: day(35 - i * 5) }),
   item, lot_number, supplier, quantity, unit,
   quantity_left: state === 'exhausted' ? 0 : Math.round(quantity * 0.6),
   received_at: day(35 - i * 5),
@@ -457,7 +464,7 @@ const shipped = cases.filter((c) => ['dispatched', 'in_treatment', 'closed'].inc
 const boxes = await add(ALL_RECORDS.Box, shipped.map((c, i) => {
   const at = new Date(c.created_at.getTime() + 12 * 86400000);
   return {
-    ref: makeRef('box', 449 + i),
+    ref: makeRef('box', seq(449 + i)),
     partner_id: c.partner_id,
     case_id: String(c._id),
     set_from: 1,
@@ -473,7 +480,7 @@ const consignments = await add(ALL_RECORDS.Consignment, partners.map((p, i) => {
   if (!mine.length) return null;
   const at = new Date(Date.now() - (12 - i) * 86400000);
   return {
-    ref: makeRef('consignment', 1234 + i),
+    ref: makeRef('consignment', seq(234 + i)),
     partner_id: String(p._id),
     courier: pick(['Bluedart', 'Delhivery', 'DTDC'], i),
     waybill: `DEMO${900000 + i}`,
@@ -510,7 +517,7 @@ const invoices = await add(ALL_RECORDS.Invoice, shipped.map((c, i) => {
   const total = c.cost_paise ?? rupees(18500);
   const paid = i % 3 === 0 ? 0 : (i % 3 === 1 ? Math.round(total / 2) : total);
   return {
-    ref: makeRef('invoice', 441 + i, { year: 2026 }),
+    ref: makeRef('invoice', seq(441 + i), { year: 2026 }),
     partner_id: c.partner_id,
     case_id: String(c._id),
     total_paise: total,
@@ -555,7 +562,7 @@ const payments = await add(ALL_RECORDS.Payment, invoices.filter((i) => i.paid_pa
     amount_paise: inv.paid_paise,
     received_at: at,
     matched_to: [inv.ref],
-    receipt_ref: makeRef('receipt', i + 1, { year: 2026 }),
+    receipt_ref: makeRef('receipt', seq(i + 1), { year: 2026 }),
     ...lived('matched', at), ...stamp(at),
   };
 }));
@@ -605,7 +612,7 @@ await add(ALL_RECORDS.Ticket, [
   ['equipment', 'Trimmer TR-01 making noise', 'open'],
   ['product', 'Box arrived with a cracked pouch', 'closed'],
 ].map(([type, subject, state], i) => ({
-  ref: makeRef('ticket', 231 + i),
+  ref: makeRef('ticket', seq(231 + i)),
   partner_id: i % 2 === 0 ? String(pick(partners, i)._id) : null,
   type,
   raised_by: MARK,
@@ -622,7 +629,7 @@ await add(ALL_RECORDS.NonConformance, [
   ['Edge roughness on upper trays, batch BT-1123', 'contained'],
   ['Thermoform sheet lot short by 40 pieces', 'cause_found'],
 ].map(([what, state], i) => ({
-  ref: makeRef('nonconformance', 7 + i),
+  ref: makeRef('nonconformance', seq(7 + i)),
   what_happened: what,
   containment: 'Batch quarantined and re-trimmed.',
   cause: state === 'cause_found' ? 'Supplier packing count not verified at receipt.' : null,
