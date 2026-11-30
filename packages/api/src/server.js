@@ -12,6 +12,7 @@ import { ALL_RECORDS, registersOn, REGISTER_DB, REGISTER_COLLECTIONS } from '@av
 import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
+import { bootstrapFirstUser } from './bootstrap.js';
 import { sessionRoutes } from './routes/session.js';
 import { userRoutes, roleRoutes, auditRoutes } from './routes/users.js';
 import { caseRoutes } from './routes/cases.js';
@@ -121,6 +122,13 @@ export async function start() {
   }
 
   store.audit = async (event) => { await REGISTERS.R01.create(event); };
+
+  // The first account, on a host with no shell to run the seed in.
+  await bootstrapFirstUser({
+    User: ALL_RECORDS.User,
+    audit: store.audit,
+    release,
+  });
 
   const app = createApi({
     store,
