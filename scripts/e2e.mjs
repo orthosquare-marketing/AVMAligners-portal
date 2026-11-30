@@ -204,10 +204,13 @@ if (granteeId) {
   });
   check('a grant is taken back', taken.status === 200, taken.data);
 
+  // A login that has never been used is still an open invitation, and the
+  // invitation is what gets withdrawn. There is no path from invited
+  // straight past active, and there should not be one.
   const off = await call('POST', `/users/${granteeId}/state`, {
     token, body: { to: 'disabled', reason: `end-to-end check ${tag}` },
   });
-  check('a login is turned off, never deleted', off.status === 200, off.data);
+  check('an unused invitation can be withdrawn', off.status === 200, off.data);
 }
 
 const closed = await call('POST', `/partners/${partnerRef}/state`, {

@@ -253,7 +253,16 @@ function ManageUser({ user, me, onChanged, onClose }) {
     }
   };
 
-  const isActive = user.state === 'active';
+  // What the record's own state allows. An invitation can be withdrawn, an
+  // active login turned off, a disabled one turned back on — and nothing
+  // else is offered, so the screen never shows a button that refuses.
+  const nextState = { active: 'disabled', disabled: 'active', invited: 'disabled' }[user.state];
+  const actionWord = {
+    active: 'ui.deactivate', disabled: 'ui.reactivate', invited: 'ui.withdrawInvitation',
+  }[user.state];
+  const saidWord = {
+    active: 'ui.deactivated', disabled: 'ui.reactivated', invited: 'ui.invitationWithdrawn',
+  }[user.state];
 
   return (
     <div className="panel mt">
@@ -270,24 +279,26 @@ function ManageUser({ user, me, onChanged, onClose }) {
       <ChangeRole user={user} onAct={act} busy={busy} />
 
       <div className="row mt">
-        <button
-          type="button"
-          className="plain"
-          disabled={busy}
-          onClick={() => {
-            const reason = window.prompt(t('ui.reasonPrompt'));
-            if (!reason || reason.trim().length < 5) return;
-            act(
-              () => post(`/users/${user._id}/state`, {
-                to: isActive ? 'disabled' : 'active',
-                reason: reason.trim(),
-              }),
-              isActive ? t('ui.deactivated') : t('ui.reactivated'),
-            );
-          }}
-        >
-          {isActive ? t('ui.deactivate') : t('ui.reactivate')}
-        </button>
+        {nextState && (
+          <button
+            type="button"
+            className="plain"
+            disabled={busy}
+            onClick={() => {
+              const reason = window.prompt(t('ui.reasonPrompt'));
+              if (!reason || reason.trim().length < 5) return;
+              act(
+                () => post(`/users/${user._id}/state`, {
+                  to: nextState,
+                  reason: reason.trim(),
+                }),
+                t(saidWord),
+              );
+            }}
+          >
+            {t(actionWord)}
+          </button>
+        )}
         {/* Nobody is deleted. The audit trail keeps every action under that
             name, so a login is turned off rather than removed. */}
         <span className="hint">{t('ui.neverDeleted')}</span>

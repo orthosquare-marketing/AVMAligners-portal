@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  can, canGrantModule, levelFor, accessOf, matrix,
+  can, canGrantModule, levelFor, accessOf, matrix, move,
   ACCESS, ACCESS_GRID, MODULES, SOLE_AUTHORITY,
 } from '../src/index.js';
 
@@ -159,4 +159,23 @@ test('accessOf lists every module once, with where the access came from', () => 
   const stock = rows.find((r) => r.module === 'M18');
   assert.equal(stock.from, 'grant');
   assert.equal(stock.level, ACCESS.WRITE);
+});
+
+// --- withdrawing an invitation ---------------------------------------------
+
+test('an unused invitation can be withdrawn', () => {
+  // A login that was never used still carries a live temporary password. If
+  // the address was wrong, there has to be a way to turn it off without
+  // waiting for the wrong person to sign in first.
+  const out = move('user', { state: 'invited' }, 'disabled', admin, { level_ok: true });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.patch.state, 'disabled');
+});
+
+test('withdrawing an invitation is not something anybody can do', () => {
+  const rec = { state: 'invited' };
+  assert.equal(move('user', rec, 'disabled', planner, { level_ok: true }).ok, false);
+  // And not to somebody at or above your own level: the route decides that
+  // and says so through level_ok, so without it the move refuses.
+  assert.equal(move('user', rec, 'disabled', admin, {}).ok, false);
 });

@@ -397,6 +397,10 @@ export const LIFECYCLES = {
     states: ['invited', 'active', 'disabled'],
     moves: [
       { from: ['invited'], to: 'active', by: ['*'] },
+      // An invitation can be withdrawn before it is used. Without this, a
+      // login sent to the wrong address carries a live temporary password
+      // that nobody can turn off until the wrong person signs in with it.
+      { from: ['invited'], to: 'disabled', by: ['admin', 'super_admin'], needs: ['level_below'] },
       { from: ['active'], to: 'disabled', by: ['admin', 'super_admin'], needs: ['level_below'] },
       { from: ['disabled'], to: 'active', by: ['admin', 'super_admin'], needs: ['level_below'] },
     ],
