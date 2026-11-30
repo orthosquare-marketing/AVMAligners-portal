@@ -16,6 +16,11 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      # Every sample row built and validated against its real model, with no
+      # database. Ten wrong fields hid behind the in-memory store until the
+      # end-to-end job hit MongoDB; this is the cheap place to catch the
+      # eleventh, before a half-finished run leaves rows in the registers.
+      - run: node scripts/demo-data.mjs --check
       - run: npm run build -w @avm/web
 
   # And this one proves the same behaviour against a real MongoDB: real

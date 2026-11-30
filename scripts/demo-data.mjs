@@ -2,6 +2,7 @@
 //
 //   node scripts/demo-data.mjs --yes        put the sample data in
 //   node scripts/demo-data.mjs --remove     take it out again
+//   node scripts/demo-data.mjs --check      build every row, write nothing
 //
 // Everything here is invented. Not one of these patients, dentists, partners
 // or lot numbers belongs to anybody — the names are deliberately obvious, the
@@ -29,7 +30,12 @@ import { makeRef } from '@avm/core';
 const MARK = 'demo';
 const args = process.argv.slice(2);
 const removing = args.includes('--remove');
-const confirmed = args.includes('--yes') || removing;
+// --check builds every row and validates it against its model without a
+// database. It exists because half a run is the worst outcome here: the
+// register rows written before the bad row cannot be deleted afterwards.
+// One wrong state used to mean exactly that, found only in CI.
+const checking = args.includes('--check');
+const confirmed = args.includes('--yes') || removing || checking;
 
 if (!confirmed) {
   console.error(`
@@ -44,17 +50,48 @@ if (!confirmed) {
   process.exit(1);
 }
 
-const uri = process.env.MONGO_URL;
-if (!uri || uri.includes('<db_password>')) {
-  console.error('MONGO_URL is not set, or still has <db_password> in it.');
-  process.exit(1);
+mongoose.set('strictQuery', true);
+
+if (!checking) {
+  const uri = process.env.MONGO_URL;
+  if (!uri || uri.includes('<db_password>')) {
+    console.error('MONGO_URL is not set, or still has <db_password> in it.');
+    process.exit(1);
+  }
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
 }
 
-mongoose.set('strictQuery', true);
-await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
-const REG = registersOn(mongoose.connection);
+// Under --check the models are built on a connection that was never opened,
+// which is enough to construct and validate documents.
+const REG = registersOn(checking ? mongoose.createConnection() : mongoose.connection);
 
-const dbName = mongoose.connection.name;
+if (checking) {
+  // Every write becomes a validation. A document built from the model carries
+  // its defaults and its _id, so the rest of the script runs unchanged.
+  const only = (M) => {
+    M.insertMany = async (docs) => Promise.all(docs.map(async (d) => {
+      const doc = new M(d);
+      await doc.validate();
+      return doc;
+    }));
+    M.create = async (d) => {
+      const doc = new M(d);
+      await doc.validate();
+      return doc;
+    };
+    // Updates are shape-checked by the same models, so under --check they
+    // only have to not reach a database.
+    M.updateOne = async () => ({ modifiedCount: 1 });
+    M.updateMany = async () => ({ modifiedCount: 0 });
+    M.findOneAndUpdate = async () => null;
+    M.deleteMany = async () => ({ deletedCount: 0 });
+    M.countDocuments = async () => 0;
+  };
+  for (const M of Object.values(ALL_RECORDS)) only(M);
+  for (const M of Object.values(REG)) only(M);
+}
+
+const dbName = checking ? 'nothing (--check)' : mongoose.connection.name;
 console.log(`\n  ${removing ? 'Removing from' : 'Writing to'} ${dbName}, registers in ${REGISTER_DB}\n`);
 
 // ---------------------------------------------------------------------------
@@ -102,7 +139,7 @@ const territories = await add(ALL_RECORDS.Territory, [
   { name: 'North', owner_id: 'demo-sales-north', target_paise: rupees(2500000), period: '2026-Q4', ...stamp() },
 ]);
 
-await add(ALL_RECORDS.PriceList, [
+const priceLists = await add(ALL_RECORDS.PriceList, [
   {
     name: 'Channel partner — full supply 2026', customer_type: 'channel_partner',
     supply_type: 'full', in_force_from: day(120),
@@ -135,7 +172,7 @@ const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, te
   gstin: `27DEMO${1000 + i}A1Z5`,
   reviewed_by: MARK,
   reviewed_at: day(100),
-  ...lived('active', day(110)), ...stamp(day(110)),
+  ...lived('live', day(110)), ...stamp(day(110)),
 })));
 
 const dentistNames = [
@@ -224,7 +261,7 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
     approval_id: null,            // filled below, from the register row
     approved_by: sealed ? 'demo-orthodontist' : null,
     approved_at: sealed ? at : null,
-    ...lived(sealed ? 'approved' : 'in_review', at), ...stamp(at),
+    ...lived(sealed ? 'approved' : 'second_review', at), ...stamp(at),
   };
 }));
 
@@ -247,6 +284,12 @@ for (const plan of sealedPlans) {
     approver_name: 'Dr. A (demo)',
     approver_registration: 'DEMO-DC-0001',
     payload_fingerprint: `demo-${plan._id}`,
+    // The aligner counts the approver actually sealed, and the flag that
+    // says the password was re-entered at the moment of sealing. The flag
+    // only: the password itself is never written anywhere.
+    upper_count: plan.upper_count ?? 14,
+    lower_count: plan.lower_count ?? 12,
+    password_reentered: true,
     actor_id: MARK,
     actor_role: 'orthodontist',
     actor_name: 'Dr. A (demo)',
@@ -261,14 +304,16 @@ made['r02_approvals'] = sealedPlans.length;
 
 const machines = await add(ALL_RECORDS.Machine, [
   ['PR-01', 'printer', 'print-1'], ['PR-02', 'printer', 'print-2'],
-  ['TR-01', 'trimmer', 'trim-1'], ['TH-01', 'thermoformer', 'form-1'],
+  ['TR-01', 'trimmer', 'trim-1'], ['TH-01', 'former', 'form-1'],
 ].map(([ref, type, station], i) => ({
   ref, type, station,
   hours_run: 400 + i * 120,
   software_version: `4.${2 + i}.0`,
   calibration_due: day(-(20 + i * 10)),
   last_service: day(60 + i * 10),
-  ...lived('active', day(200)), ...stamp(day(200)),
+  // A machine is idle or running, never "active": it is a thing on the
+  // floor, not an account.
+  ...lived(i === 0 ? 'running' : 'idle', day(200)), ...stamp(day(200)),
 })));
 
 const inProduction = cases.filter((c) => ['in_production', 'dispatched', 'in_treatment', 'closed'].includes(c.state));
@@ -277,7 +322,8 @@ const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) =>
   const plan = plans.find((p) => p.case_id === String(c._id));
   const at = new Date(c.created_at.getTime() + 6 * 86400000);
   return {
-    ref: makeRef('print_order', i + 1, { year: 2026 }),
+    // A print order has no reference of its own; the route creates it with
+    // refKind null and it is found by id, under the case it belongs to.
     case_id: String(c._id),
     plan_id: plan ? String(plan._id) : null,
     arch: 'both',
@@ -287,7 +333,7 @@ const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) =>
     urgency: i % 5 === 0 ? 'urgent' : 'normal',
     needed_by: day(-(5 + i)),
     sets_made: 10 + (i % 6),
-    ...lived(c.state === 'in_production' ? 'printing' : 'complete', at), ...stamp(at),
+    ...lived(c.state === 'in_production' ? 'printing' : 'packed', at), ...stamp(at),
   };
 }));
 
@@ -304,7 +350,7 @@ const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) 
     closed_at: new Date(at.getTime() + 5 * 3600000),
     models_count: 10 + i,
     reject_count: i % 3 === 0 ? 1 : 0,
-    ...lived(i < 4 ? 'closed' : 'building', at), ...stamp(at),
+    ...lived(i < 4 ? 'closed' : 'open', at), ...stamp(at),
   };
 }));
 
@@ -418,7 +464,7 @@ const boxes = await add(ALL_RECORDS.Box, shipped.map((c, i) => {
     set_to: 10,
     packaging_type: 'retail',
     weight_grams: 240 + i * 10,
-    ...lived(c.state === 'dispatched' ? 'dispatched' : 'delivered', at), ...stamp(at),
+    ...lived(c.state === 'dispatched' ? 'in_transit' : 'delivered', at), ...stamp(at),
   };
 }));
 
@@ -446,6 +492,9 @@ for (const con of consignments) {
       waybill: con.waybill,
       courier: con.courier,
       status,
+      // When the courier says it happened, which is not when we heard it.
+      // Both times are kept because they disagree often enough to matter.
+      courier_at: new Date(con.picked_up_at.getTime() + n * 86400000 - 3600000),
       location: pick(['Mumbai hub', 'Delhi hub', 'Bengaluru hub'], n),
       actor_id: MARK, actor_role: 'logistics', actor_name: 'Logistics (demo)',
       created_by: MARK, release: 'demo',
@@ -479,11 +528,18 @@ for (const inv of invoices) {
     invoice_ref: inv.ref,
     partner_id: inv.partner_id,
     case_id: inv.case_id,
+    // Which price list the rate came from, and the date it came into force.
+    // An invoice line that cannot say where its rate came from is an invoice
+    // line nobody can defend in a dispute.
+    product: 'aligner',
     description: 'Aligner set — full supply',
     quantity: 1,
     rate_paise: inv.total_paise,
     amount_paise: inv.total_paise,
+    tax_rate: 18,
     tax_paise: inv.tax_paise,
+    price_list_id: String(priceLists[0]._id),
+    price_list_in_force_from: priceLists[0].in_force_from,
     actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
     created_by: MARK, release: 'demo',
   });
@@ -511,7 +567,10 @@ for (const pay of payments) {
     partner_id: pay.partner_id,
     amount_paise: pay.amount_paise,
     method: pay.method,
-    reference: pay.reference,
+    // In the register the bank's own reference is named for what it is: the
+    // string the bank gave us, which is the only one a bank will recognise
+    // when a payment has to be traced.
+    bank_reference: pay.reference,
     matched_to: pay.matched_to,
     actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
     created_by: MARK, release: 'demo',
