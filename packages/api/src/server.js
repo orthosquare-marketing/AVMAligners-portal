@@ -16,6 +16,9 @@ import { sessionRoutes } from './routes/session.js';
 import { userRoutes, roleRoutes } from './routes/users.js';
 import { caseRoutes } from './routes/cases.js';
 import { partnerRoutes } from './routes/partners.js';
+import { printOrderRoutes, batchRoutes, machineRoutes } from './routes/production.js';
+import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './routes/quality.js';
+import { lotRoutes, stockItemRoutes, purchaseRoutes } from './routes/stock.js';
 import { planRoutes } from './routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from './routes/commercial.js';
 import { dentistRoutes, patientRoutes } from './routes/people.js';
@@ -73,7 +76,15 @@ export async function start() {
   for (const M of Object.values(MODELS)) await M.createIndexes();
   for (const M of Object.values(REGISTERS)) await M.createIndexes();
 
-  const store = mongoStore({ ...MODELS, quality_results: REGISTERS.R04, approvals: REGISTERS.R02 });
+  const store = mongoStore({
+    ...MODELS,
+    // The registers, by the collection name a route asks for.
+    approvals: REGISTERS.R02,
+    station_scans: REGISTERS.R03,
+    quality_results: REGISTERS.R04,
+    material_issues: REGISTERS.R05,
+    goods_receipts: REGISTERS.R06,
+  });
 
   // Every register row carries the release that wrote it. This is the row
   // those point at, written once per version. IEC 62304 5.8.
@@ -110,6 +121,16 @@ export async function start() {
   app.use('/api/price-lists', priceListRoutes());
   app.use('/api/leads', leadRoutes());
   app.use('/api/territories', territoryRoutes());
+  app.use('/api/print-orders', printOrderRoutes());
+  app.use('/api/batches', batchRoutes());
+  app.use('/api/machines', machineRoutes());
+  app.use('/api/quality', qualityRoutes());
+  app.use('/api/nonconformances', nonConformanceRoutes());
+  app.use('/api/trace', traceRoutes());
+  app.use('/api/lots', lotRoutes());
+  app.use('/api/stock', stockItemRoutes());
+  app.use('/api/purchase-orders', purchaseRoutes());
+
   app.finish();
 
   return new Promise((resolve) => {

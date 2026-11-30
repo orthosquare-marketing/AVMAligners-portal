@@ -58,19 +58,35 @@ the models and the routes end to end — request in, status and sentence out.
 
 ## What is built
 
-Phase 1 and phase 2, twelve of twenty-five modules. The rest are visible in the
+Phases 1, 2 and 3 — nineteen of twenty-five modules. The rest are visible in the
 product as named gaps with their phase, which is the roadmap living inside the
 thing rather than in a document.
 
 Built: sign-in and users, roles, audit trail, dentists and patients, channel
 partner accounts, price lists, enquiries and leads, onboarding and approval,
 territories and targets, cases and records, treatment plans, medicolegal
-approval.
+approval, print orders, batches and stations, machines and calibration,
+quality check, non-conformance, stock and material lots, purchase.
 
-Not built yet: print orders, batches and stations, machines and calibration,
-quality check, non-conformance, stock and material lots, purchase, boxes and
-packing, consignments, invoices and payments, statements, tickets, controlled
-documents.
+Not built yet: boxes and packing, consignments, invoices and payments,
+statements, tickets, controlled documents.
+
+## The traceability query
+
+The question the whole chain exists to answer, and the one asked on the day
+something has gone wrong:
+
+```
+GET /api/trace/lot/LOT-2611-B     which cases used this lot
+GET /api/trace/case/AVM-2026-0869 what went into this case
+```
+
+Both are answered from the registers rather than the operational records,
+because a trace built from records somebody could have edited proves nothing.
+A case trace returns the approval with the approver's dental council number,
+the lots, the machines and their software versions, the work instruction and
+version that was on the floor, the software release that wrote each row, and
+the quality results. ISO 13485 7.5.9.
 
 ## To run it for real
 

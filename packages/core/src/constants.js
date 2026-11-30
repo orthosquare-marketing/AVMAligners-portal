@@ -105,6 +105,35 @@ export const ACCESS_GRID = Object.fromEntries(
 export const RESERVED = ['roles:update', 'settings:update', 'records:delete'];
 
 // ---------------------------------------------------------------------------
+// Sole authority
+// ---------------------------------------------------------------------------
+// A handful of acts belong to exactly one login and to nobody else, however
+// senior. The access grid cannot say this: it gives Super Admin Full in every
+// area, which is right for everything except these.
+//
+// "Quality Check passes or rejects every set. Nobody else may." An inspector
+// who can be overruled by a manager is not an inspector, and an auditor
+// reading a pass signed by the production head will ask why.
+//
+// Kept here as data, so no route ever tests a role by name.
+
+export const SOLE_AUTHORITY = {
+  'quality:judge': 'quality',          // pass or reject a set
+  'approval:seal': 'orthodontist',     // the medicolegal approval
+};
+
+export function hasSoleAuthority(user, act) {
+  const who = SOLE_AUTHORITY[act];
+  if (!who) return { ok: true };
+  if (user?.role === who) return { ok: true };
+  return {
+    ok: false,
+    code: 'SOLE_AUTHORITY',
+    reason: `${act.split(':')[1]} is for ${LOGINS.find((l) => l.key === who)?.name ?? who} alone. Nobody else may, at any level.`,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 4. Modules
 // ---------------------------------------------------------------------------
 // Every module the portal will have, whether or not it exists yet. A module
@@ -128,13 +157,13 @@ export const MODULES = [
   { key: 'M10', name: 'Cases and records',        area: 'cases',      phase: 2, built: true  },
   { key: 'M11', name: 'Treatment plans',          area: 'cases',      phase: 2, built: true  },
   { key: 'M12', name: 'Medicolegal approval',     area: 'approval',   phase: 2, built: true  },
-  { key: 'M13', name: 'Print orders',             area: 'production', phase: 3, built: false },
-  { key: 'M14', name: 'Batches and stations',     area: 'production', phase: 3, built: false },
-  { key: 'M15', name: 'Machines and calibration', area: 'production', phase: 3, built: false },
-  { key: 'M16', name: 'Quality check',            area: 'quality',    phase: 3, built: false },
-  { key: 'M17', name: 'Non-conformance',          area: 'quality',    phase: 3, built: false },
-  { key: 'M18', name: 'Stock and material lots',  area: 'stock',      phase: 3, built: false },
-  { key: 'M19', name: 'Purchase',                 area: 'stock',      phase: 3, built: false },
+  { key: 'M13', name: 'Print orders',             area: 'production', phase: 3, built: true  },
+  { key: 'M14', name: 'Batches and stations',     area: 'production', phase: 3, built: true  },
+  { key: 'M15', name: 'Machines and calibration', area: 'production', phase: 3, built: true  },
+  { key: 'M16', name: 'Quality check',            area: 'quality',    phase: 3, built: true  },
+  { key: 'M17', name: 'Non-conformance',          area: 'quality',    phase: 3, built: true  },
+  { key: 'M18', name: 'Stock and material lots',  area: 'stock',      phase: 3, built: true  },
+  { key: 'M19', name: 'Purchase',                 area: 'stock',      phase: 3, built: true  },
   { key: 'M20', name: 'Boxes and packing',        area: 'dispatch',   phase: 4, built: false },
   { key: 'M21', name: 'Consignments',             area: 'dispatch',   phase: 4, built: false },
   { key: 'M22', name: 'Invoices and payments',    area: 'money',      phase: 4, built: false },

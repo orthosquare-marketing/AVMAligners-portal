@@ -1,0 +1,454 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { portal, call, SEED } from './harness.js';
+
+const seed = () => portal({
+  seed: {
+    ...SEED,
+    plans: [
+      { _id: 'pl-ok', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
+        state: 'approved', approval_id: 'ap-1', approved_by: 'u-09',
+        setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+        created_at: new Date('2026-11-20'), created_by: 'u-10' },
+      // Marked approved, no sealed approval. Nothing may be made from it.
+      { _id: 'pl-bad', case_id: 'c-877', partner_id: 'p-northline', version: 1,
+        state: 'approved', approval_id: null, approved_by: 'u-09',
+        setup_file: 'setup-9', upper_count: 16, lower_count: 14,
+        created_at: new Date('2026-11-19'), created_by: 'u-10' },
+      { _id: 'pl-draft', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
+        state: 'draft', setup_file: null, upper_count: null, lower_count: null,
+        created_at: new Date('2026-11-25'), created_by: 'u-10' },
+    ],
+    approvals: [
+      { _id: 'ap-1', at: new Date('2026-11-20'), plan_id: 'pl-ok', plan_version: 1,
+        case_ref: 'AVM-2026-0869', approver_name: 'Dr. A', approver_registration: 'MH-DC-44120',
+        payload_fingerprint: 'seeded', upper_count: 18, lower_count: 16,
+        password_reentered: true, actor_id: 'u-09', actor_role: 'orthodontist',
+        created_by: 'u-09', release: '0.1.0-test' },
+    ],
+    machines: [
+      { _id: 'm-t1', ref: 'Trimmer 1', type: 'trimmer', station: 'trim-1', state: 'running',
+        software_version: '2.1.4', calibration_due: new Date('2027-06-30'),
+        created_at: new Date(), created_by: 'u-13' },
+      // Past its calibration date.
+      { _id: 'm-t2', ref: 'Trimmer 2', type: 'trimmer', station: 'trim-2', state: 'idle',
+        software_version: '2.1.4', calibration_due: new Date('2026-10-01'),
+        created_at: new Date(), created_by: 'u-13' },
+    ],
+    material_lots: [
+      { _id: 'l-b', ref: 'LOT-2611-B', item: 'sheet-0.75', lot_number: 'S-99118',
+        supplier: 'Coastal Polymers', received_at: new Date('2026-11-26'),
+        quantity: 500, quantity_left: 500, unit: 'sheet',
+        test_certificate: 'tc-b', state: 'in_use',
+        created_at: new Date(), created_by: 'u-12' },
+      // Refused at goods receipt: no test certificate.
+      { _id: 'l-a', ref: 'LOT-2611-A', item: 'sheet-0.75', lot_number: 'S-99117',
+        supplier: 'Coastal Polymers', received_at: new Date('2026-11-26'),
+        quantity: 500, quantity_left: 500, unit: 'sheet',
+        test_certificate: null, state: 'received',
+        created_at: new Date(), created_by: 'u-12' },
+      { _id: 'l-c', ref: 'LOT-2611-C', item: 'sheet-0.75', lot_number: 'S-99119',
+        supplier: 'Coastal Polymers', received_at: new Date('2026-11-26'),
+        quantity: 500, quantity_left: 500, unit: 'sheet',
+        test_certificate: 'tc-c', state: 'on_hold',
+        created_at: new Date(), created_by: 'u-12' },
+    ],
+    documents: [
+      { _id: 'doc-1', number: 'WI-014', title: 'Trimming', version: '3', state: 'live',
+        station: 'trim-1', approved_by: 'u-13',
+        created_at: new Date(), created_by: 'u-13' },
+    ],
+    stock_items: [
+      { _id: 'si-1', code: 'sheet-0.75', name: 'Sheet 0.75mm', unit: 'sheet',
+        reorder_level: 200, on_hand: 150, created_at: new Date(), created_by: 'u-12' },
+      { _id: 'si-2', code: 'resin-a', name: 'Resin A', unit: 'kg',
+        reorder_level: 10, on_hand: 40, created_at: new Date(), created_by: 'u-12' },
+    ],
+    purchase_orders: [
+      { _id: 'po-1', ref: 'PO-2026-0088', vendor_name: 'Coastal Polymers',
+        state: 'approved', lines: [], total_paise: 0, tax_paise: 0,
+        created_at: new Date(), created_by: 'u-11' },
+    ],
+  },
+});
+
+// --- the rule everything else protects ------------------------------------
+
+test('a print order cannot be raised from an unapproved plan', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-884', plan_id: 'pl-draft', arch: 'both', set_from: 1, set_to: 18, type: 'new' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /no medicolegal approval/);
+});
+
+test('a print order cannot be raised from a plan with no sealed approval', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-877', plan_id: 'pl-bad', arch: 'both', set_from: 1, set_to: 16, type: 'new' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /carries no sealed approval/);
+});
+
+test('a print order from a properly approved plan is raised', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-869', plan_id: 'pl-ok', arch: 'both', set_from: 1, set_to: 18, type: 'new' },
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.state, 'raised');
+});
+
+// --- the floor ------------------------------------------------------------
+
+test('a lot on hold does not go into a batch', async () => {
+  const { app } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: ['l-b'] },
+  });
+  assert.equal(batch.status, 201);
+
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/issue`, {
+    as: 'inventory', body: { lot_id: 'l-c', quantity: 10, unit: 'sheet' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /LOT-2611-C is on_hold/);
+});
+
+test('a lot with no test certificate is not released into use', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/lots/LOT-2611-A/state', {
+    as: 'inventory', body: { to: 'in_use' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /without its test certificate/);
+});
+
+test('nothing runs on a machine past its calibration date', async () => {
+  const { app } = seed();
+  // The production head, because the operator in these tests works trim-1
+  // and this machine is at trim-2 — scope would refuse them first, which is
+  // its own test below.
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'prodHead',
+    body: { machine_id: 'm-t2', station: 'trim-2', print_order_id: 'po-x', lot_ids: [] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+    as: 'prodHead', body: { set_id: 'S-001', station: 'trim-2' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /past its calibration date/);
+});
+
+test('an operator sees only their own station', async () => {
+  const { app } = seed();
+  const elsewhere = await call(app, 'POST', '/api/batches', {
+    as: 'prodHead',
+    body: { machine_id: 'm-t1', station: 'trim-9', print_order_id: 'po-x', lot_ids: [] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${elsewhere.body.ref}/scan`, {
+    as: 'operator', body: { set_id: 'S-001', station: 'trim-9' },
+  });
+  assert.equal(r.status, 404, 'an operator reached a batch at another station');
+});
+
+test('a scan records the machine, its software and the instruction on the floor', async () => {
+  const { app, store } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: ['l-b'] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+    as: 'operator', body: { set_id: 'S-001', station: 'trim-1' },
+  });
+  assert.equal(r.status, 201);
+
+  const scan = store._data.station_scans.at(-1);
+  assert.equal(scan.machine_id, 'm-t1');
+  assert.equal(scan.machine_software_version, '2.1.4');
+  // The field most systems leave out, and the one that makes a recall
+  // provable rather than merely plausible.
+  assert.equal(scan.work_instruction, 'WI-014');
+  assert.equal(scan.work_instruction_version, '3');
+  assert.equal(scan.release, '0.1.0-test');
+  assert.equal(scan.actor_id, 'u-14');
+});
+
+test('a batch on hold stops everything going through a station', async () => {
+  const { app } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', lot_ids: ['l-b'] },
+  });
+  await call(app, 'POST', `/api/batches/${batch.body.ref}/state`, {
+    as: 'quality', body: { to: 'held', reason: 'sharp edges reported on this machine' },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+    as: 'operator', body: { set_id: 'S-002', station: 'trim-1' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /on hold/);
+});
+
+test('issuing material takes it off the lot and writes where it went', async () => {
+  const { app, store } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: [] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/issue`, {
+    as: 'inventory', body: { lot_id: 'l-b', quantity: 36, unit: 'sheet' },
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.left, 464);
+
+  const issue = store._data.material_issues.at(-1);
+  assert.equal(issue.lot_ref, 'LOT-2611-B');
+  assert.equal(issue.quantity, 36);
+  assert.equal(issue.case_id, 'c-869');
+});
+
+test('more material than the lot has left is refused', async () => {
+  const { app } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', lot_ids: [] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/issue`, {
+    as: 'inventory', body: { lot_id: 'l-b', quantity: 900, unit: 'sheet' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /500 sheet left, less than the 900/);
+});
+
+// --- quality --------------------------------------------------------------
+
+test('Quality Check alone passes or rejects a set', async () => {
+  const { app } = seed();
+  const body = { set_id: 'S-001', batch_id: 'b-x', result: 'pass' };
+  for (const who of ['operator', 'prodHead', 'admin', 'super', 'dispatch']) {
+    const r = await call(app, 'POST', '/api/quality', { as: who, body });
+    assert.ok(r.status === 403 || r.status === 404, `${who} could judge a set (${r.status})`);
+  }
+});
+
+test('a reject names the defect, or it is not recorded', async () => {
+  const { app } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: ['l-b'] },
+  });
+
+  const bare = await call(app, 'POST', '/api/quality', {
+    as: 'quality',
+    body: { set_id: 'S-001', batch_id: batch.body._id, result: 'reject' },
+  });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /without naming the defect/);
+
+  const named = await call(app, 'POST', '/api/quality', {
+    as: 'quality',
+    body: { set_id: 'S-001', batch_id: batch.body._id, result: 'reject', defect: 'sharp edge, distal of 16' },
+  });
+  assert.equal(named.status, 201);
+});
+
+test('a reject is counted on the batch and recorded in the register', async () => {
+  const { app, store } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: ['l-b'] },
+  });
+  for (let i = 0; i < 3; i += 1) {
+    await call(app, 'POST', '/api/quality', {
+      as: 'quality',
+      body: { set_id: `S-00${i}`, batch_id: batch.body._id, result: 'reject', defect: 'sharp edge' },
+    });
+  }
+  assert.equal(store._data.batches.find((b) => b._id === batch.body._id).reject_count, 3);
+  assert.equal(store._data.quality_results.filter((q) => q.result === 'reject').length, 3);
+});
+
+test('a non-conformance closes only with evidence', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/nonconformances', {
+    as: 'quality',
+    body: { what_happened: '18 trim rejects on Trimmer 1 in one shift', batch_id: 'b-x' },
+  });
+  assert.equal(made.status, 201);
+  assert.match(made.body.ref, /^NC-\d{4}-\d{3}$/);
+
+  const ref = made.body.ref;
+  for (const to of ['contained', 'cause_found']) {
+    const r = await call(app, 'POST', `/api/nonconformances/${ref}/state`, { as: 'quality', body: { to } });
+    assert.equal(r.status, 200, `${to} failed`);
+  }
+  await call(app, 'POST', `/api/nonconformances/${ref}/state`, { as: 'prodHead', body: { to: 'action_set' } });
+  await call(app, 'POST', `/api/nonconformances/${ref}/state`, { as: 'quality', body: { to: 'checked' } });
+
+  const bare = await call(app, 'POST', `/api/nonconformances/${ref}/state`, {
+    as: 'quality', body: { to: 'closed' },
+  });
+  assert.equal(bare.status, 409);
+  assert.match(bare.body.error, /evidence that the action worked/);
+
+  await call(app, 'POST', `/api/nonconformances/${ref}`, {
+    as: 'quality', body: { evidence: ['blade changed 18-10, 200 sets since with no rejects'] },
+  });
+  const closed = await call(app, 'POST', `/api/nonconformances/${ref}/state`, {
+    as: 'quality', body: { to: 'closed' },
+  });
+  assert.equal(closed.status, 200);
+});
+
+// --- stock and purchase ---------------------------------------------------
+
+test('what needs ordering is worked out, not noticed', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/stock/low', { as: 'purchase' });
+  assert.equal(body.total, 1);
+  assert.equal(body.rows[0].code, 'sheet-0.75');
+  assert.equal(body.rows[0].on_hand, 150);
+});
+
+test('goods arrive as a received lot, not a usable one', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/purchase-orders/PO-2026-0088/receive', {
+    as: 'inventory',
+    body: {
+      item: 'sheet-0.75', lot_number: 'S-99200', quantity: 400, unit: 'sheet',
+      condition: 'good', test_certificate: null,
+    },
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.state, 'received');
+  assert.match(r.body.ref, /^LOT-\d{4}-[A-Z]+$/);
+  assert.match(r.body.note, /cannot be released into use yet/);
+
+  // And the receipt is in the register with the vendor and the condition.
+  const receipt = store._data.goods_receipts.at(-1);
+  assert.equal(receipt.vendor_name, 'Coastal Polymers');
+  assert.equal(receipt.condition, 'good');
+  assert.equal(receipt.purchase_order_ref, 'PO-2026-0088');
+});
+
+test('a lot with its certificate can be released into use', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/purchase-orders/PO-2026-0088/receive', {
+    as: 'inventory',
+    body: {
+      item: 'sheet-0.75', lot_number: 'S-99201', quantity: 400, unit: 'sheet',
+      condition: 'good', test_certificate: 'tc-99201',
+    },
+  });
+  const r = await call(app, 'POST', `/api/lots/${made.body.ref}/state`, {
+    as: 'inventory', body: { to: 'in_use' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'in_use');
+});
+
+test('a purchase order has its total worked out in paise', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/purchase-orders', {
+    as: 'purchase',
+    body: {
+      vendor_name: 'Coastal Polymers',
+      lines: [{ item: 'sheet-0.75', quantity: 500, unit: 'sheet', rupees_each: 42 }],
+      tax_rupees: 3780,
+    },
+  });
+  assert.equal(r.status, 201);
+  const po = store._data.purchase_orders.find((p) => p.ref === r.body.ref);
+  assert.equal(po.lines[0].rate_paise, 4200);
+  assert.equal(po.lines[0].amount_paise, 2100000);
+  assert.equal(po.total_paise, 2478000);
+});
+
+test('nothing is received against an unapproved order', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/purchase-orders', {
+    as: 'purchase',
+    body: { vendor_name: 'Someone', lines: [{ item: 'x', quantity: 1, unit: 'ea', rupees_each: 1 }] },
+  });
+  const r = await call(app, 'POST', `/api/purchase-orders/${made.body.ref}/receive`, {
+    as: 'inventory',
+    body: { item: 'x', lot_number: 'L1', quantity: 1, unit: 'ea', condition: 'good' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /unapproved order/);
+});
+
+// --- the question the whole chain exists to answer ------------------------
+
+test('which cases used this lot — one query, answered from the registers', async () => {
+  const { app } = seed();
+
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: [] },
+  });
+  await call(app, 'POST', `/api/batches/${batch.body.ref}/issue`, {
+    as: 'inventory', body: { lot_id: 'l-b', quantity: 36, unit: 'sheet' },
+  });
+  for (const set of ['S-001', 'S-002']) {
+    await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+      as: 'operator', body: { set_id: set, station: 'trim-1' },
+    });
+  }
+
+  const { status, body } = await call(app, 'GET', '/api/trace/lot/LOT-2611-B', { as: 'quality' });
+  assert.equal(status, 200);
+  assert.equal(body.lot.ref, 'LOT-2611-B');
+  assert.equal(body.lot.supplier, 'Coastal Polymers');
+  assert.equal(body.issued, 1);
+  assert.deepEqual(body.sets.sort(), ['S-001', 'S-002']);
+  assert.deepEqual(body.cases.map((c) => c.ref), ['AVM-2026-0869']);
+  assert.deepEqual(body.partners, ['p-coastal']);
+  assert.equal(body.answered_from, 'registers');
+});
+
+test('what went into this case — approval, lots, machines, instructions', async () => {
+  const { app } = seed();
+
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', case_id: 'c-869', lot_ids: [] },
+  });
+  await call(app, 'POST', `/api/batches/${batch.body.ref}/issue`, {
+    as: 'inventory', body: { lot_id: 'l-b', quantity: 36, unit: 'sheet' },
+  });
+  await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+    as: 'operator', body: { set_id: 'S-001', station: 'trim-1' },
+  });
+  await call(app, 'POST', '/api/quality', {
+    as: 'quality', body: { set_id: 'S-001', batch_id: batch.body._id, result: 'pass' },
+  });
+
+  const { body } = await call(app, 'GET', '/api/trace/case/AVM-2026-0869', { as: 'quality' });
+
+  assert.equal(body.case.ref, 'AVM-2026-0869');
+  assert.equal(body.approvals.length, 1);
+  assert.equal(body.approvals[0].approver_name, 'Dr. A');
+  assert.equal(body.approvals[0].approver_registration, 'MH-DC-44120');
+  assert.deepEqual(body.lots, ['LOT-2611-B']);
+  assert.deepEqual(body.machines, ['m-t1']);
+  assert.deepEqual(body.instructions, ['WI-014 v3']);
+  assert.deepEqual(body.releases, ['0.1.0-test']);
+  assert.equal(body.quality.passed, 1);
+  assert.equal(body.quality.rejected, 0);
+  assert.equal(body.answered_from, 'registers');
+});
+
+test('a channel partner cannot trace anything', async () => {
+  const { app } = seed();
+  const r = await call(app, 'GET', '/api/trace/lot/LOT-2611-B', { as: 'partnerA' });
+  assert.equal(r.status, 403);
+});

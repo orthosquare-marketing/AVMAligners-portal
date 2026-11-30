@@ -17,6 +17,9 @@ import { sessionRoutes } from '../packages/api/src/routes/session.js';
 import { userRoutes, roleRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
 import { partnerRoutes } from '../packages/api/src/routes/partners.js';
+import { printOrderRoutes, batchRoutes, machineRoutes } from '../packages/api/src/routes/production.js';
+import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../packages/api/src/routes/quality.js';
+import { lotRoutes, stockItemRoutes, purchaseRoutes } from '../packages/api/src/routes/stock.js';
 import { planRoutes } from '../packages/api/src/routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from '../packages/api/src/routes/commercial.js';
 import { dentistRoutes, patientRoutes } from '../packages/api/src/routes/people.js';
@@ -42,6 +45,11 @@ const store = memoryStore({
     person('u-09', 'Dr. A', 'ortho@avmsmiles.com', 'orthodontist'),
     person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
     person('u-04', 'Call Centre', 'bizdev@avmsmiles.com', 'bizdev'),
+    person('u-13', 'Manthan G.', 'production@avmsmiles.com', 'production_head'),
+    person('u-14', 'Operator', 'operator@avmsmiles.com', 'operator', { stations: ['trim-1'] }),
+    person('u-15', 'Quality Check', 'quality@avmsmiles.com', 'quality'),
+    person('u-12', 'Inventory', 'stores@avmsmiles.com', 'inventory'),
+    person('u-11', 'Purchase', 'purchase@avmsmiles.com', 'purchase'),
   ],
   cases: [
     { _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',
@@ -168,7 +176,99 @@ const store = memoryStore({
       created_at: new Date('2026-06-20'), created_by: 'u-18' },
   ],
   territories: [],
-  quality_results: [], refresh_tokens: [], sequences: [],
+  machines: [
+    { _id: 'm-t1', ref: 'Trimmer 1', type: 'trimmer', station: 'trim-1', state: 'running',
+      software_version: '2.1.4', calibration_due: new Date('2027-06-30'),
+      created_at: new Date(), created_by: 'u-13' },
+    { _id: 'm-t2', ref: 'Trimmer 2', type: 'trimmer', station: 'trim-2', state: 'idle',
+      software_version: '2.1.4', calibration_due: new Date('2026-10-01'),
+      created_at: new Date(), created_by: 'u-13' },
+    { _id: 'm-p1', ref: 'Printer 1', type: 'printer', station: 'print-1', state: 'running',
+      software_version: '5.2.0', calibration_due: new Date('2027-03-31'),
+      created_at: new Date(), created_by: 'u-13' },
+  ],
+  material_lots: [
+    { _id: 'l-b', ref: 'LOT-2611-B', item: 'sheet-0.75', lot_number: 'S-99118',
+      supplier: 'Coastal Polymers', received_at: new Date('2026-11-26'),
+      quantity: 500, quantity_left: 464, unit: 'sheet', test_certificate: 'tc-b',
+      state: 'in_use', created_at: new Date(), created_by: 'u-12' },
+    { _id: 'l-a', ref: 'LOT-2611-A', item: 'sheet-0.75', lot_number: 'S-99117',
+      supplier: 'Coastal Polymers', received_at: new Date('2026-11-26'),
+      quantity: 500, quantity_left: 500, unit: 'sheet', test_certificate: null,
+      state: 'received', created_at: new Date(), created_by: 'u-12' },
+    { _id: 'l-c', ref: 'LOT-2611-C', item: 'sheet-0.75', lot_number: 'S-99119',
+      supplier: 'Coastal Polymers', received_at: new Date('2026-11-24'),
+      quantity: 500, quantity_left: 310, unit: 'sheet', test_certificate: 'tc-c',
+      state: 'on_hold', state_reason: 'sharp edges reported, Trimmer 1',
+      created_at: new Date(), created_by: 'u-12' },
+    { _id: 'l-r', ref: 'LOT-2511-D', item: 'resin-a', lot_number: 'R-4410',
+      supplier: 'Northline Chemicals', received_at: new Date('2026-10-14'),
+      quantity: 60, quantity_left: 4, unit: 'kg', test_certificate: 'tc-r',
+      state: 'low', created_at: new Date(), created_by: 'u-12' },
+  ],
+  stock_items: [
+    { _id: 'si-1', code: 'sheet-0.75', name: 'Sheet 0.75mm', unit: 'sheet',
+      reorder_level: 200, on_hand: 150, created_at: new Date(), created_by: 'u-12' },
+    { _id: 'si-2', code: 'resin-a', name: 'Resin A', unit: 'kg',
+      reorder_level: 10, on_hand: 4, created_at: new Date(), created_by: 'u-12' },
+  ],
+  documents: [
+    { _id: 'doc-1', number: 'WI-014', title: 'Trimming', version: '3', state: 'live',
+      station: 'trim-1', approved_by: 'u-13', created_at: new Date(), created_by: 'u-13' },
+  ],
+  batches: [
+    { _id: 'bt-1', ref: 'BT-1123', machine_id: 'm-t1', operator_id: 'u-14', station: 'trim-1',
+      case_id: 'c-869', lot_ids: ['l-b'], state: 'through_stations', reject_count: 18,
+      started_at: new Date('2026-11-28'), created_at: new Date(), created_by: 'u-14' },
+    { _id: 'bt-2', ref: 'BT-1126', machine_id: 'm-p1', operator_id: 'u-14', station: 'print-1',
+      case_id: 'c-884', lot_ids: ['l-b'], state: 'printing', reject_count: 0,
+      started_at: new Date('2026-11-30'), created_at: new Date(), created_by: 'u-14' },
+  ],
+  quality_results: [
+    { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'S-0041', result: 'reject',
+      defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
+      actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
+      created_by: 'u-15', release: '0.1.0-dev' },
+    { _id: 'q-2', at: new Date('2026-11-28'), set_id: 'S-0042', result: 'reject',
+      defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
+      actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
+      created_by: 'u-15', release: '0.1.0-dev' },
+    { _id: 'q-3', at: new Date('2026-11-29'), set_id: 'S-0043', result: 'pass',
+      batch_id: 'bt-1', case_id: 'c-869',
+      actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
+      created_by: 'u-15', release: '0.1.0-dev' },
+  ],
+  material_issues: [
+    { _id: 'mi-1', at: new Date('2026-11-28'), lot_id: 'l-b', lot_ref: 'LOT-2611-B',
+      item: 'sheet-0.75', quantity: 36, unit: 'sheet', issued_to_batch: 'bt-1',
+      batch_id: 'bt-1', case_id: 'c-869', actor_id: 'u-12', actor_role: 'inventory',
+      created_by: 'u-12', release: '0.1.0-dev' },
+  ],
+  station_scans: [
+    { _id: 'ss-1', at: new Date('2026-11-28'), set_id: 'S-0041', station: 'trim-1',
+      machine_id: 'm-t1', machine_software_version: '2.1.4',
+      work_instruction: 'WI-014', work_instruction_version: '3',
+      batch_id: 'bt-1', case_id: 'c-869', lot_ids: ['l-b'],
+      actor_id: 'u-14', actor_role: 'operator', created_by: 'u-14', release: '0.1.0-dev' },
+  ],
+  nonconformances: [
+    { _id: 'nc-1', ref: 'NC-2026-007', what_happened: '18 trim rejects on Trimmer 1 in one shift',
+      batch_id: 'bt-1', state: 'action_set', owner_id: 'u-13',
+      containment: 'batch held, lot LOT-2611-C put on hold',
+      cause: 'blade wear beyond the service interval',
+      action: 'blade changed 18-10, interval shortened to 150 hours',
+      evidence: [], due_date: new Date('2026-12-05'),
+      created_at: new Date('2026-11-28'), created_by: 'u-15' },
+  ],
+  purchase_orders: [
+    { _id: 'po-1', ref: 'PO-2026-0088', vendor_name: 'Coastal Polymers', state: 'approved',
+      lines: [{ item: 'sheet-0.75', quantity: 500, unit: 'sheet', rate_paise: 4200, amount_paise: 2100000 }],
+      total_paise: 2478000, tax_paise: 378000, approved_by: 'u-02',
+      created_at: new Date('2026-11-22'), created_by: 'u-11' },
+  ],
+  print_orders: [],
+  goods_receipts: [],
+  refresh_tokens: [], sequences: [],
 });
 
 store.events = [];
@@ -192,6 +292,16 @@ app.use('/api/plans', planRoutes());
 app.use('/api/price-lists', priceListRoutes());
 app.use('/api/leads', leadRoutes());
 app.use('/api/territories', territoryRoutes());
+app.use('/api/print-orders', printOrderRoutes());
+app.use('/api/batches', batchRoutes());
+app.use('/api/machines', machineRoutes());
+app.use('/api/quality', qualityRoutes());
+app.use('/api/nonconformances', nonConformanceRoutes());
+app.use('/api/trace', traceRoutes());
+app.use('/api/lots', lotRoutes());
+app.use('/api/stock', stockItemRoutes());
+app.use('/api/purchase-orders', purchaseRoutes());
+
 app.finish();
 
 const port = parseInt(process.env.PORT ?? '4000', 10);

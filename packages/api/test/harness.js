@@ -12,6 +12,9 @@ import { caseRoutes } from '../src/routes/cases.js';
 import { sessionRoutes } from '../src/routes/session.js';
 import { userRoutes, roleRoutes } from '../src/routes/users.js';
 import { partnerRoutes } from '../src/routes/partners.js';
+import { printOrderRoutes, batchRoutes, machineRoutes } from '../src/routes/production.js';
+import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../src/routes/quality.js';
+import { lotRoutes, stockItemRoutes, purchaseRoutes } from '../src/routes/stock.js';
 import { planRoutes } from '../src/routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from '../src/routes/commercial.js';
 import { dentistRoutes, patientRoutes } from '../src/routes/people.js';
@@ -84,6 +87,17 @@ export const SEED = {
   ],
   quality_results: [],
   approvals: [],
+  station_scans: [],
+  material_issues: [],
+  goods_receipts: [],
+  print_orders: [],
+  batches: [],
+  machines: [],
+  material_lots: [],
+  stock_items: [],
+  purchase_orders: [],
+  nonconformances: [],
+  documents: [],
   price_lists: [],
   leads: [],
   territories: [],
@@ -123,6 +137,16 @@ export function portal({ seed = SEED } = {}) {
   app.use('/api/price-lists', priceListRoutes());
   app.use('/api/leads', leadRoutes());
   app.use('/api/territories', territoryRoutes());
+  app.use('/api/print-orders', printOrderRoutes());
+  app.use('/api/batches', batchRoutes());
+  app.use('/api/machines', machineRoutes());
+  app.use('/api/quality', qualityRoutes());
+  app.use('/api/nonconformances', nonConformanceRoutes());
+  app.use('/api/trace', traceRoutes());
+  app.use('/api/lots', lotRoutes());
+  app.use('/api/stock', stockItemRoutes());
+  app.use('/api/purchase-orders', purchaseRoutes());
+
   app.finish();
 
   return { app, store };

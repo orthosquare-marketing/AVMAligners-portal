@@ -1,0 +1,401 @@
+// Print orders, batches, station scans and machines.
+//
+// This is where the chain is actually built. Everything before it is paper;
+// from here on there are trays, and a tray that cannot be traced back to an
+// approval, a lot and a machine is a tray that cannot be sold.
+//
+// The scan is the unit of truth. One row per set per station, written to R03
+// and never changed, carrying the machine, the operator, the time and the
+// version of the work instruction that was on the floor at that moment. That
+// last field is the one most systems leave out, and it is the one that makes
+// a recall provable rather than merely plausible.
+
+import { Router } from 'express';
+import { z } from 'zod';
+
+import { move, makeRef } from '@avm/core';
+import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { list, create } from '../handlers.js';
+
+const validate = (schema) => (req, res, next) => {
+  const r = schema.safeParse(req.body);
+  if (!r.success) return next(r.error);
+  req.body = r.data;
+  next();
+};
+
+/** What a guard needs to decide whether a batch may run. Gathered by the
+ *  route, because the guards are pure and do not fetch. */
+async function batchContext(req, batch) {
+  const lotIds = batch.lot_ids ?? [];
+  const lots = [];
+  for (const id of lotIds) {
+    const lot = await req.db.findOne('material_lots', { _id: id });
+    if (lot) lots.push(lot);
+  }
+  const machine = batch.machine_id
+    ? await req.db.findOne('machines', { _id: batch.machine_id })
+    : null;
+
+  const { rows: results } = await req.db.find(
+    'quality_results', { batch_id: String(batch._id) }, { limit: 1000 });
+
+  return { lots, machine, quality_results: results, now: new Date().toISOString() };
+}
+
+// ---------------------------------------------------------------------------
+// M13 · Print orders
+// ---------------------------------------------------------------------------
+
+export function printOrderRoutes() {
+  const r = Router();
+  r.use(needsModule('M13'), withScope('print_orders'));
+
+  r.get('/', authorize('production', 'read'),
+    list({ filterable: ['state', 'urgency'], sort: { needed_by: 1 } }));
+
+  /**
+   * Raising an order. The plan is checked here as well as at the batch,
+   * because a single check is a single thing to forget, and this is the first
+   * moment anybody could start making something.
+   */
+  r.post('/', authorize('production', 'create'),
+    validate(z.object({
+      case_id: z.string().min(1),
+      plan_id: z.string().min(1),
+      arch: z.enum(['upper', 'lower', 'both']),
+      set_from: z.number().int().min(1),
+      set_to: z.number().int().min(1),
+      type: z.enum(['new', 'refinement', 'remake']),
+      needed_by: z.coerce.date().nullish(),
+      urgency: z.enum(['normal', 'urgent']).default('normal'),
+    })),
+    async (req, res, next) => {
+      try {
+        if (req.body.set_to < req.body.set_from) {
+          return res.status(400).json({ error: 'The last set cannot come before the first.' });
+        }
+
+        const plan = await req.db.findOne('plans', { _id: req.body.plan_id });
+        if (!plan) return res.status(400).json({ error: 'No such plan.' });
+
+        // The rule nothing works around.
+        if (plan.state !== 'approved') {
+          return res.status(409).json({
+            error: 'Nothing is made for this case: its plan has no medicolegal approval.',
+            code: 'GUARD',
+          });
+        }
+        if (!plan.approval_id) {
+          return res.status(409).json({
+            error: 'This plan is marked approved but carries no sealed approval, which cannot be trusted.',
+            code: 'GUARD',
+          });
+        }
+
+        req.body.sets_made = 0;
+        return create({ entity: 'print_order', refKind: null, scopeField: null })(req, res, next);
+      } catch (e) { next(e); }
+    });
+
+  r.post('/:ref/state', authorize('production', 'update'),
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('print_orders', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const plan = found.plan_id ? await req.db.findOne('plans', { _id: found.plan_id }) : null;
+        const { rows: lots } = await req.db.find('material_lots', { state: 'in_use' }, { limit: 50 });
+
+        const out = move('print_order', found, req.body.to, req.user, {
+          reason: req.body.reason,
+          plan,
+          lots,
+          sets_made: found.sets_made ?? 0,
+          quality_results: [],
+        });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const updated = await req.db.update('print_orders', { _id: found._id }, {
+          ...out.patch, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit(out.audit.action, 'print_order', found._id, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// M14 · Batches and station scans
+// ---------------------------------------------------------------------------
+
+export function batchRoutes() {
+  const r = Router();
+  r.use(needsModule('M14'), withScope('batches'));
+
+  r.get('/', authorize('production', 'read'),
+    list({ filterable: ['state', 'machine_id', 'station'], sort: { started_at: -1 } }));
+
+  r.get('/:ref', authorize('production', 'read'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('batches', req.scoped({ ref: req.params.ref }));
+      if (!found) return notYours(res);
+
+      const { rows: scans } = await req.db.find(
+        'station_scans', { batch_id: String(found._id) }, { limit: 1000, sort: { at: 1 } });
+
+      res.json({ ...req.redact(found), scans: scans.map((s) => req.redact(s)) });
+    } catch (e) { next(e); }
+  });
+
+  r.post('/', authorize('production', 'create'),
+    validate(z.object({
+      machine_id: z.string().min(1),
+      station: z.string().min(1),
+      print_order_id: z.string().min(1),
+      case_id: z.string().nullish(),
+      // Material is issued after the batch is opened, so this may be empty.
+      lot_ids: z.array(z.string()).default([]),
+    })),
+    async (req, res, next) => {
+      try {
+        const seq = await req.db.nextSeq('batch');
+        req.body.ref = makeRef('batch', seq);
+        req.body.operator_id = req.user.id;
+        return create({ entity: 'batch', refKind: null, scopeField: null })(req, res, next);
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * Issuing material. Writes R05 — which lot went into which batch — because
+   * that single row is what turns "a lot went bad" into a list of exactly the
+   * cases affected, instead of an afternoon of reconciliation.
+   */
+  r.post('/:ref/issue', authorize('stock', 'update'),
+    validate(z.object({
+      lot_id: z.string().min(1),
+      quantity: z.number().positive(),
+      unit: z.string().min(1),
+    })),
+    async (req, res, next) => {
+      try {
+        const batch = await req.db.findOne('batches', req.scoped({ ref: req.params.ref }));
+        if (!batch) return notYours(res);
+
+        const lot = await req.db.findOne('material_lots', { _id: req.body.lot_id });
+        if (!lot) return res.status(400).json({ error: 'No such lot.' });
+        if (lot.state !== 'in_use' && lot.state !== 'low') {
+          return res.status(409).json({
+            error: `Lot ${lot.ref} is ${lot.state} and cannot go into a batch.`,
+            code: 'GUARD',
+          });
+        }
+        if ((lot.quantity_left ?? 0) < req.body.quantity) {
+          return res.status(409).json({
+            error: `Lot ${lot.ref} has ${lot.quantity_left} ${lot.unit} left, less than the ${req.body.quantity} asked for.`,
+          });
+        }
+
+        await req.db.insert('material_issues', {
+          at: new Date(),
+          lot_id: String(lot._id),
+          lot_ref: lot.ref,
+          item: lot.item,
+          quantity: req.body.quantity,
+          unit: req.body.unit,
+          issued_to_batch: String(batch._id),
+          batch_id: String(batch._id),
+          case_id: batch.case_id ?? null,
+          actor_id: req.user.id,
+          actor_role: req.user.role,
+          actor_name: req.user.name,
+          created_by: req.user.id,
+          release: req.release,
+        });
+
+        const left = (lot.quantity_left ?? 0) - req.body.quantity;
+        await req.db.update('material_lots', { _id: lot._id }, {
+          quantity_left: left,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+
+        const lotIds = [...new Set([...(batch.lot_ids ?? []), String(lot._id)])];
+        const updated = await req.db.update('batches', { _id: batch._id }, {
+          lot_ids: lotIds, updated_at: new Date(), updated_by: req.user.id,
+        });
+
+        await req.audit('material.issue', 'batch', batch.ref, { after: lot.ref });
+        res.status(201).json({ ...req.redact(updated), issued: req.body.quantity, left });
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * A scan. One row per set per station, into R03, never changed.
+   *
+   * The work instruction and its version go on the row. A year from now,
+   * "which instruction were the operators following when this tray was made"
+   * has an answer, and it is not somebody's memory of which folder was on
+   * the bench.
+   */
+  r.post('/:ref/scan', authorize('production', 'update'),
+    validate(z.object({
+      set_id: z.string().min(1),
+      station: z.string().min(1),
+      started_at: z.coerce.date().nullish(),
+      finished_at: z.coerce.date().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const batch = await req.db.findOne('batches', req.scoped({ ref: req.params.ref }));
+        if (!batch) return notYours(res);
+
+        if (batch.state === 'held') {
+          return res.status(409).json({
+            error: 'This batch is on hold. Nothing goes through a station until it is released.',
+            code: 'GUARD',
+          });
+        }
+        if (batch.state === 'closed') {
+          return res.status(409).json({ error: 'This batch is closed.', code: 'GUARD' });
+        }
+
+        const machine = await req.db.findOne('machines', { _id: batch.machine_id });
+        if (!machine) return res.status(400).json({ error: 'This batch has no machine.' });
+        if (machine.calibration_due && new Date(machine.calibration_due) < new Date()) {
+          return res.status(409).json({
+            error: `Machine ${machine.ref} is past its calibration date.`,
+            code: 'GUARD',
+          });
+        }
+
+        // Whatever instruction is live for this station right now.
+        const instruction = await req.db.findOne('documents', {
+          station: req.body.station, state: 'live',
+        });
+
+        const scan = await req.db.insert('station_scans', {
+          at: new Date(),
+          set_id: req.body.set_id,
+          station: req.body.station,
+          machine_id: String(machine._id),
+          machine_software_version: machine.software_version ?? null,
+          started_at: req.body.started_at ?? null,
+          finished_at: req.body.finished_at ?? null,
+          work_instruction: instruction?.number ?? null,
+          work_instruction_version: instruction?.version ?? null,
+          batch_id: String(batch._id),
+          case_id: batch.case_id ?? null,
+          lot_ids: batch.lot_ids ?? [],
+          set_ids: [req.body.set_id],
+          actor_id: req.user.id,
+          actor_role: req.user.role,
+          actor_name: req.user.name,
+          created_by: req.user.id,
+          release: req.release,
+        });
+
+        await req.audit('station.scan', 'batch', batch.ref, { after: req.body.station });
+        res.status(201).json(req.redact(scan));
+      } catch (e) { next(e); }
+    });
+
+  // Holding a batch is a quality act, not a production one. Quality Check
+  // holds Read in production and Full in quality, which is exactly right: it
+  // may stop the line, and it may not run it. Authorising the whole route on
+  // production would have meant an inspector could not contain a problem.
+  const QUALITY_MOVES = ['held', 'checked'];
+
+  r.post('/:ref/state',
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    (req, res, next) => {
+      const area = QUALITY_MOVES.includes(req.body.to) ? 'quality' : 'production';
+      return authorize(area, 'update')(req, res, next);
+    },
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('batches', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const ctx = { ...(await batchContext(req, found)), reason: req.body.reason };
+        const out = move('batch', found, req.body.to, req.user, ctx);
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const patch = { ...out.patch, updated_at: new Date(), updated_by: req.user.id };
+        if (req.body.to === 'printing') patch.started_at = new Date();
+        if (req.body.to === 'closed') patch.closed_at = new Date();
+
+        const updated = await req.db.update('batches', { _id: found._id }, patch);
+        await req.audit(out.audit.action, 'batch', found.ref, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// M15 · Machines
+// ---------------------------------------------------------------------------
+
+export function machineRoutes() {
+  const r = Router();
+  r.use(needsModule('M15'), withScope('machines'));
+
+  r.get('/', authorize('production', 'read'),
+    list({ filterable: ['state', 'type', 'station'], sort: { ref: 1 } }));
+
+  r.post('/', authorize('production', 'approve'),
+    validate(z.object({
+      ref: z.string().min(2),
+      type: z.enum(['printer', 'former', 'trimmer', 'cure']),
+      station: z.string().min(1),
+      software_version: z.string().nullish(),
+      calibration_due: z.coerce.date().nullish(),
+      next_service: z.coerce.date().nullish(),
+    })),
+    create({ entity: null, refKind: null, scopeField: null, initialState: 'idle' }));
+
+  /** Calibration and service. Recorded against the machine, because a tray
+   *  made on an uncalibrated machine is a tray with a question over it. */
+  r.post('/:ref/calibrate', authorize('production', 'approve'),
+    validate(z.object({
+      calibrated_on: z.coerce.date(),
+      next_due: z.coerce.date(),
+      software_version: z.string().nullish(),
+      note: z.string().optional(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('machines', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const updated = await req.db.update('machines', { _id: found._id }, {
+          calibration_due: req.body.next_due,
+          last_service: req.body.calibrated_on,
+          software_version: req.body.software_version ?? found.software_version,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('machine.calibrate', 'machine', found.ref, {
+          before: found.calibration_due, after: req.body.next_due,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}

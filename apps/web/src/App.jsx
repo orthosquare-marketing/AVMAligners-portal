@@ -187,7 +187,9 @@ function Shell({ me, screen, onScreen, onSignOut }) {
                   : current.key === 'M11' || current.key === 'M12' ? <Plans me={me} />
                     : current.key === 'M07' ? <Leads />
                       : current.key === 'M06' ? <PriceLists />
-                        : <Gap module={current} />}
+                        : current.key === 'M18' ? <Lots />
+                          : current.key === 'M16' ? <Quality />
+                            : <Gap module={current} />}
       </main>
     </div>
   );
@@ -554,6 +556,86 @@ function PriceLists() {
       </Table>
 
       {rows && rows.length === 0 && !refusal && <div className="empty">No price lists yet.</div>}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Lots() {
+  const { rows, total, refusal } = useRows('/lots?limit=50');
+
+  return (
+    <>
+      <h1>Stock and material lots</h1>
+      <p className="sub">
+        {total} lot{total === 1 ? '' : 's'}, oldest first, so the one nearest its
+        expiry is issued next. A lot is never deleted — a tray made from it is in
+        somebody&apos;s mouth for eighteen months.
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <Table head={[
+        { label: 'Lot' }, { label: 'Item' }, { label: 'Supplier' },
+        { label: 'Left', num: true }, { label: 'Certificate' }, { label: 'State' },
+      ]}>
+        {rows?.map((l) => (
+          <tr key={l.ref}>
+            <td className="ref">{l.ref}</td>
+            <td>{l.item}</td>
+            <td>{l.supplier}</td>
+            <td className="num">{l.quantity_left ?? 0} {l.unit}</td>
+            <td>
+              {l.test_certificate
+                ? 'On file'
+                : <b style={{ color: 'var(--red)' }}>Missing</b>}
+            </td>
+            <td><span className="state">{words(l.state)}</span></td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">No lots yet.</div>}
+    </>
+  );
+}
+
+function Quality() {
+  const { rows, total, refusal } = useRows('/quality?limit=50');
+
+  return (
+    <>
+      <h1>Quality check</h1>
+      <p className="sub">
+        {total} result{total === 1 ? '' : 's'}. Quality Check passes or rejects
+        every set, and nobody else may — at any level.
+      </p>
+
+      {refusal && <div className="refusal">{refusal}</div>}
+
+      <Table head={[
+        { label: 'Set' }, { label: 'Result' }, { label: 'Defect' },
+        { label: 'Inspector' }, { label: 'When' },
+      ]}>
+        {rows?.map((q) => (
+          <tr key={q._id}>
+            <td className="ref">{q.set_id}</td>
+            <td>
+              {q.result === 'pass'
+                ? <span className="state">Pass</span>
+                : <b style={{ color: 'var(--red)' }}>{words(q.result)}</b>}
+            </td>
+            <td>{q.defect ?? '—'}</td>
+            <td>{q.actor_name ?? q.actor_id}</td>
+            <td>{date(q.at)}</td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && (
+        <div className="empty">Nothing checked yet.</div>
+      )}
     </>
   );
 }

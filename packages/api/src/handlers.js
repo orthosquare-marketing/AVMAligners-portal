@@ -48,7 +48,7 @@ export const get = () => async (req, res, next) => {
  * body: a partner_id arriving in a request body is somebody trying to file a
  * record against another partner.
  */
-export const create = ({ entity, refKind, scopeField }) => async (req, res, next) => {
+export const create = ({ entity, refKind, scopeField, initialState }) => async (req, res, next) => {
   try {
     const now = new Date();
     const doc = { ...req.body };
@@ -65,8 +65,9 @@ export const create = ({ entity, refKind, scopeField }) => async (req, res, next
     // A few collections have no lifecycle of their own (a price list, a
     // territory); they pass entity: null and keep whatever state their own
     // route set.
-    if (entity) {
-      doc.state = startStateOf(entity);
+    const opening = entity ? startStateOf(entity) : initialState;
+    if (opening) {
+      doc.state = opening;
       doc.state_changed_at = now;
       doc.state_changed_by = req.user.id;
     }

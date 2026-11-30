@@ -61,7 +61,7 @@ export function priceListRoutes() {
       product: x.product,
       rate_paise: rupeesToPaise(x.rupees),
     }));
-    return create({ entity: null, refKind: null, scopeField: null })(req, res, next);
+    return create({ entity: null, refKind: null, scopeField: null, initialState: 'draft' })(req, res, next);
   });
 
   /**

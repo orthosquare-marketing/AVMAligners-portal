@@ -139,6 +139,9 @@ const FACTORY_VISIBLE = [
   'material_lots', 'stock_items', 'purchase_orders', 'goods_receipts',
   'requisitions', 'boxes', 'consignments', 'quality_results',
   'nonconformances', 'documents',
+  // The registers the factory writes and reads back. They carry no partner
+  // commercials, so a station can see them without seeing anybody's money.
+  'station_scans', 'material_issues', 'goods_receipts',
 ];
 
 const MONEY_VISIBLE = [

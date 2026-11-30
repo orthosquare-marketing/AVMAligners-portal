@@ -125,12 +125,39 @@ test('a sales head may manage a sales member but not another head', () => {
 
 test('an unbuilt module refuses by name and phase, not with an empty page', () => {
   assert.ok(moduleReady('M01').ok);
-  const r = moduleReady('M13');
+  const r = moduleReady('M22');                 // invoices and payments
   assert.ok(!r.ok);
   assert.equal(r.code, CODES.NOT_BUILT);
-  assert.match(r.reason, /Print orders is planned for phase 3/);
+  assert.match(r.reason, /Invoices and payments is planned for phase 4/);
 });
 
 test('a module that does not exist is refused too', () => {
   assert.ok(!moduleReady('M99').ok);
+});
+
+// --- sole authority -------------------------------------------------------
+// Full access to an area is not the same as the authority to make the one
+// judgement that area exists for. The grid cannot say this, so the spine does.
+
+test('Quality Check alone judges a set, at any level', async () => {
+  const { hasSoleAuthority } = await import('../src/index.js');
+  assert.ok(hasSoleAuthority(USERS.quality, 'quality:judge').ok);
+  for (const u of [USERS.super, USERS.admin, USERS.prodHead, USERS.operator, USERS.dispatch]) {
+    const r = hasSoleAuthority(u, 'quality:judge');
+    assert.ok(!r.ok, `${u.role} could judge a set`);
+    assert.match(r.reason, /Quality Check alone/);
+    assert.match(r.reason, /at any level/);
+  }
+});
+
+test('the orthodontist alone seals an approval', async () => {
+  const { hasSoleAuthority } = await import('../src/index.js');
+  assert.ok(hasSoleAuthority(USERS.orthodontist, 'approval:seal').ok);
+  assert.ok(!hasSoleAuthority(USERS.super, 'approval:seal').ok);
+  assert.ok(!hasSoleAuthority(USERS.planner, 'approval:seal').ok);
+});
+
+test('an act with no sole authority is not blocked by it', async () => {
+  const { hasSoleAuthority } = await import('../src/index.js');
+  assert.ok(hasSoleAuthority(USERS.accounts, 'invoice:raise').ok);
 });
