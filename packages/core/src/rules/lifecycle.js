@@ -107,7 +107,11 @@ export function move(entity, record, to, user, context = {}) {
     audit: {
       action: `${entity}.state`,
       entity,
-      id: record?._id ?? record?.ref ?? null,
+      // The reference a person can read aloud comes first. An audit trail
+      // keyed on database ids is one nobody can search: the question asked is
+      // always "what happened to AVM-2026-0884", never "to 6b0d60f1...".
+      id: record?.ref ?? record?._id ?? null,
+      entity_id: record?._id ?? null,
       before: record?.state ?? startStateOf(entity),
       after: to,
     },

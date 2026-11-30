@@ -235,3 +235,48 @@ export function roleRoutes() {
 
   return r;
 }
+
+/**
+ * The audit trail.
+ *
+ * Read-only, and there is deliberately no route that writes to it from
+ * outside: events are written by the app on every request, not by anybody
+ * choosing to record one. R01 refuses every update and delete, so what is
+ * here is what happened.
+ */
+export function auditRoutes() {
+  const r = Router();
+
+  r.use(needsModule('M03'), withScope('audit_events'));
+
+  r.get('/', authorize('access', 'read'), async (req, res, next) => {
+    try {
+      const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+      const filter = {};
+      for (const k of ['action', 'entity', 'entity_ref', 'actor_id', 'release']) {
+        if (req.query[k] !== undefined) filter[k] = req.query[k];
+      }
+      const { rows, total } = await req.db.find(req.collection, req.scoped(filter), {
+        sort: { at: -1 }, limit,
+      });
+      res.json({ rows: rows.map((x) => req.redact(x)), total, limit });
+    } catch (e) { next(e); }
+  });
+
+  /** Everything that happened to one record, oldest first. The question
+   *  somebody actually asks: what happened to this case. */
+  r.get('/:entity/:ref', authorize('access', 'read'), async (req, res, next) => {
+    try {
+      const { rows } = await req.db.find(req.collection, req.scoped({
+        entity: req.params.entity, entity_ref: req.params.ref,
+      }), { sort: { at: 1 }, limit: 500 });
+      res.json({
+        entity: req.params.entity,
+        ref: req.params.ref,
+        events: rows.map((x) => req.redact(x)),
+      });
+    } catch (e) { next(e); }
+  });
+
+  return r;
+}

@@ -164,12 +164,12 @@ export const MODULES = [
   { key: 'M17', name: 'Non-conformance',          area: 'quality',    phase: 3, built: true  },
   { key: 'M18', name: 'Stock and material lots',  area: 'stock',      phase: 3, built: true  },
   { key: 'M19', name: 'Purchase',                 area: 'stock',      phase: 3, built: true  },
-  { key: 'M20', name: 'Boxes and packing',        area: 'dispatch',   phase: 4, built: false },
-  { key: 'M21', name: 'Consignments',             area: 'dispatch',   phase: 4, built: false },
-  { key: 'M22', name: 'Invoices and payments',    area: 'money',      phase: 4, built: false },
-  { key: 'M23', name: 'Statements',               area: 'money',      phase: 4, built: false },
-  { key: 'M24', name: 'Tickets',                  area: 'support',    phase: 4, built: false },
-  { key: 'M25', name: 'Controlled documents',     area: 'quality',    phase: 4, built: false },
+  { key: 'M20', name: 'Boxes and packing',        area: 'dispatch',   phase: 4, built: true  },
+  { key: 'M21', name: 'Consignments',             area: 'dispatch',   phase: 4, built: true  },
+  { key: 'M22', name: 'Invoices and payments',    area: 'money',      phase: 4, built: true  },
+  { key: 'M23', name: 'Statements',               area: 'money',      phase: 4, built: true  },
+  { key: 'M24', name: 'Tickets',                  area: 'support',    phase: 4, built: true  },
+  { key: 'M25', name: 'Controlled documents',     area: 'quality',    phase: 4, built: true  },
 ];
 
 // ---------------------------------------------------------------------------

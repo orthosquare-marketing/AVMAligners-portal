@@ -58,18 +58,25 @@ the models and the routes end to end — request in, status and sentence out.
 
 ## What is built
 
-Phases 1, 2 and 3 — nineteen of twenty-five modules. The rest are visible in the
+All twenty-five modules. The rest are visible in the
 product as named gaps with their phase, which is the roadmap living inside the
 thing rather than in a document.
 
-Built: sign-in and users, roles, audit trail, dentists and patients, channel
-partner accounts, price lists, enquiries and leads, onboarding and approval,
+Sign-in and users, roles, audit trail, dentists and patients, channel partner
+accounts, price lists, enquiries and leads, onboarding and approval,
 territories and targets, cases and records, treatment plans, medicolegal
 approval, print orders, batches and stations, machines and calibration,
-quality check, non-conformance, stock and material lots, purchase.
+quality check, non-conformance, stock and material lots, purchase, boxes and
+packing, consignments, invoices and payments, statements, tickets, controlled
+documents.
 
-Not built yet: boxes and packing, consignments, invoices and payments,
-statements, tickets, controlled documents.
+Every one has a screen. Several are plain tables — a screen somebody uses
+every day earns more design than one they open twice a month, and nobody has
+used any of them yet.
+
+Two things the portal will not invent, because the decisions behind them have
+not been taken: an e-invoice number (no provider chosen, decision D02) and a
+courier claim window (D03). Both say so on screen rather than guessing.
 
 ## The traceability query
 

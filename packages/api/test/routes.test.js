@@ -37,14 +37,19 @@ test('the menu is built from the spine, so no screen is offered that would be re
   assert.ok(mgmt.logins.length === 18);
 });
 
-test('an unbuilt module is in the menu as a named gap, not left out', async () => {
+test('every module in the menu carries what a named gap would need', async () => {
+  // Nothing is unbuilt today. When the next phase adds something, it appears
+  // in the menu as a gap rather than being hidden, and this is what makes
+  // sure the menu always carries the name and phase that needs.
   const { app } = portal();
   const { body } = await call(app, 'GET', '/api/me', { as: 'management' });
-  const unbuilt = body.menu.filter((m) => !m.built);
-  assert.ok(unbuilt.length > 0);
-  for (const m of unbuilt) {
-    assert.ok(m.name && m.phase, 'a gap must carry its name and its phase');
+  assert.equal(body.menu.length, 25);
+  for (const m of body.menu) {
+    assert.ok(m.name?.length > 0, `${m.key} has no name in the menu`);
+    assert.ok(Number.isInteger(m.phase), `${m.key} has no phase in the menu`);
+    assert.equal(typeof m.built, 'boolean');
   }
+  assert.equal(body.menu.filter((m) => !m.built).length, 0);
 });
 
 test('no session, no records', async () => {
@@ -302,4 +307,48 @@ test('health says which store it is running on', async () => {
   assert.equal(body.status, 'ok');
   assert.equal(body.store, 'memory');
   assert.equal(body.release, '0.1.0-test');
+});
+
+// --- the audit trail, read back -------------------------------------------
+
+test('the audit trail records what happened and who did it', async () => {
+  const { app } = portal();
+  await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
+    as: 'partnerA', body: { to: 'records_complete' },
+  });
+
+  const { status, body } = await call(app, 'GET', '/api/audit', { as: 'admin' });
+  assert.equal(status, 200);
+  const e = body.rows.find((x) => x.action === 'case.state');
+  assert.ok(e, 'the state change is not in the trail');
+  assert.equal(e.actor_id, 'u-07');
+  assert.equal(e.release, '0.1.0-test');
+});
+
+test('what happened to one record, oldest first', async () => {
+  const { app } = portal();
+  await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
+    as: 'partnerA', body: { to: 'records_complete' },
+  });
+  const { body } = await call(app, 'GET', '/api/audit/case/AVM-2026-0884', { as: 'admin' });
+  assert.equal(body.ref, 'AVM-2026-0884');
+  assert.ok(body.events.length >= 1);
+  assert.equal(body.events[0].entity, 'case');
+});
+
+test('only the roles with access to the access area read the trail', async () => {
+  const { app } = portal();
+  for (const who of ['partnerA', 'accounts', 'quality', 'salesHead', 'operator']) {
+    const r = await call(app, 'GET', '/api/audit', { as: who });
+    assert.ok(r.status === 403 || r.status === 404, `${who} read the audit trail`);
+  }
+  assert.equal((await call(app, 'GET', '/api/audit', { as: 'management' })).status, 200);
+});
+
+test('there is no route that writes to the audit trail', async () => {
+  const { app } = portal();
+  const r = await call(app, 'POST', '/api/audit', {
+    as: 'super', body: { action: 'invented', entity: 'case' },
+  });
+  assert.ok(r.status === 404 || r.status === 405);
 });

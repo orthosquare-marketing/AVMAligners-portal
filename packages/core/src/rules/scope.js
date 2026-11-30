@@ -130,6 +130,8 @@ export function scopeFor(user, collection) {
 const PARTNER_VISIBLE = [
   'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes',
   'consignments', 'invoices', 'payments', 'tickets', 'price_lists',
+  // Its own invoice lines and receipts, so it can read its own statement.
+  'invoice_lines', 'receipts', 'tracking_events',
 ];
 
 const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals'];
@@ -142,19 +144,26 @@ const FACTORY_VISIBLE = [
   // The registers the factory writes and reads back. They carry no partner
   // commercials, so a station can see them without seeing anybody's money.
   'station_scans', 'material_issues', 'goods_receipts',
+  'hand_overs', 'tracking_events', 'document_issues',
 ];
 
 const MONEY_VISIBLE = [
   'invoices', 'payments', 'statements', 'price_lists', 'partners',
   'cases', 'purchase_orders', 'boxes',
+  // The money registers. An invoice line and a receipt are evidence, and
+  // Accounts reads them back to build a statement.
+  'invoice_lines', 'receipts',
 ];
 
+// The audit trail. Only the three roles with 'all' scope reach it, which is
+// the same set the access grid gives any access to at all.
 // Territories and targets. A sales head sees their own; Admin and Management
 // see all of them.
 const SALES_VISIBLE = ['territories', 'leads', 'partners'];
 
 const SUPPORT_VISIBLE = [
   'tickets', 'assets', 'partners', 'cases', 'boxes', 'nonconformances',
+  'consignments',
 ];
 
 /**

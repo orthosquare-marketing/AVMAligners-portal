@@ -14,12 +14,15 @@ import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { sessionRoutes } from '../packages/api/src/routes/session.js';
-import { userRoutes, roleRoutes } from '../packages/api/src/routes/users.js';
+import { userRoutes, roleRoutes, auditRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
 import { partnerRoutes } from '../packages/api/src/routes/partners.js';
 import { printOrderRoutes, batchRoutes, machineRoutes } from '../packages/api/src/routes/production.js';
 import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../packages/api/src/routes/quality.js';
 import { lotRoutes, stockItemRoutes, purchaseRoutes } from '../packages/api/src/routes/stock.js';
+import { boxRoutes, consignmentRoutes } from '../packages/api/src/routes/dispatch.js';
+import { invoiceRoutes, paymentRoutes, statementRoutes } from '../packages/api/src/routes/money.js';
+import { ticketRoutes, documentRoutes } from '../packages/api/src/routes/support.js';
 import { planRoutes } from '../packages/api/src/routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from '../packages/api/src/routes/commercial.js';
 import { dentistRoutes, patientRoutes } from '../packages/api/src/routes/people.js';
@@ -50,6 +53,9 @@ const store = memoryStore({
     person('u-15', 'Quality Check', 'quality@avmsmiles.com', 'quality'),
     person('u-12', 'Inventory', 'stores@avmsmiles.com', 'inventory'),
     person('u-11', 'Purchase', 'purchase@avmsmiles.com', 'purchase'),
+    person('u-16', 'Dispatch', 'dispatch@avmsmiles.com', 'dispatch'),
+    person('u-17', 'Logistics', 'logistics@avmsmiles.com', 'logistics'),
+    person('u-19', 'Support', 'support@avmsmiles.com', 'support'),
   ],
   cases: [
     { _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',
@@ -213,8 +219,17 @@ const store = memoryStore({
       reorder_level: 10, on_hand: 4, created_at: new Date(), created_by: 'u-12' },
   ],
   documents: [
+    { _id: 'doc-2', number: 'WI-014', title: 'Trimming', version: '2', state: 'superseded',
+      station: 'trim-1', approved_by: 'u-13', training_records: [],
+      state_reason: 'superseded by version 3',
+      created_at: new Date('2026-06-01'), created_by: 'u-13' },
     { _id: 'doc-1', number: 'WI-014', title: 'Trimming', version: '3', state: 'live',
-      station: 'trim-1', approved_by: 'u-13', created_at: new Date(), created_by: 'u-13' },
+      station: 'trim-1', approved_by: 'u-13',
+      training_records: [{ user_id: 'u-14', on: new Date('2026-11-21'), recorded_by: 'u-15' }],
+      created_at: new Date(), created_by: 'u-13' },
+    { _id: 'doc-3', number: 'WI-021', title: 'Packing and labelling', version: '1', state: 'live',
+      station: 'pack-1', approved_by: 'u-13', training_records: [],
+      created_at: new Date(), created_by: 'u-13' },
   ],
   batches: [
     { _id: 'bt-1', ref: 'BT-1123', machine_id: 'm-t1', operator_id: 'u-14', station: 'trim-1',
@@ -266,13 +281,97 @@ const store = memoryStore({
       total_paise: 2478000, tax_paise: 378000, approved_by: 'u-02',
       created_at: new Date('2026-11-22'), created_by: 'u-11' },
   ],
-  print_orders: [],
+  print_orders: [
+    { _id: 'po-a', case_id: 'c-869', plan_id: 'pl-3', arch: 'both', set_from: 1, set_to: 18,
+      type: 'new', urgency: 'normal', sets_made: 0, state: 'scheduled',
+      needed_by: new Date('2026-12-04'), created_at: new Date(), created_by: 'u-13' },
+  ],
   goods_receipts: [],
+  boxes: [
+    { _id: 'bx-449', ref: 'BX-0449', partner_id: 'p-coastal', case_id: 'c-869',
+      set_from: 1, set_to: 18, packaging_type: 'standard', pack_photo: null,
+      state: 'building', created_at: new Date(), created_by: 'u-16' },
+    { _id: 'bx-453', ref: 'BX-0453', partner_id: 'p-coastal', case_id: 'c-884',
+      set_from: 1, set_to: 22, packaging_type: 'standard', pack_photo: 'ph-453',
+      weight_grams: 260, waybill: 'BD44120', state: 'handed_over',
+      created_at: new Date(), created_by: 'u-16' },
+  ],
+  consignments: [
+    { _id: 'cn-1', ref: 'CN-000124', partner_id: 'p-coastal', box_id: 'bx-453',
+      case_id: 'c-884', courier: 'Bluedart', waybill: 'BD44120',
+      picked_up_at: new Date('2026-11-29'), delivered_at: null, proof_of_delivery: null,
+      created_at: new Date(), created_by: 'u-16' },
+  ],
+  tracking_events: [
+    { _id: 'te-1', at: new Date(), waybill: 'BD44120', courier: 'Bluedart',
+      status: 'picked up', location: 'Chennai', courier_at: new Date('2026-11-29'),
+      consignment_id: 'cn-1', actor_id: 'u-17', actor_role: 'logistics',
+      created_by: 'u-17', release: '0.1.0-dev' },
+    { _id: 'te-2', at: new Date(), waybill: 'BD44120', courier: 'Bluedart',
+      status: 'in transit', location: 'Bangalore', courier_at: new Date('2026-11-30'),
+      consignment_id: 'cn-1', actor_id: 'u-17', actor_role: 'logistics',
+      created_by: 'u-17', release: '0.1.0-dev' },
+  ],
+  invoices: [
+    { _id: 'inv-1', ref: 'INV-2026-0438', partner_id: 'p-coastal', case_id: 'c-884',
+      plan_id: 'pl-3', einvoice_number: '112026000438', total_paise: 2183000,
+      tax_paise: 333000, paid_paise: 2183000, state: 'paid',
+      created_at: new Date('2026-11-20'), created_by: 'u-18' },
+    { _id: 'inv-2', ref: 'INV-2026-0441', partner_id: 'p-coastal', case_id: 'c-869',
+      plan_id: 'pl-1', einvoice_number: null, total_paise: 2183000,
+      tax_paise: 333000, paid_paise: 0, state: 'raised',
+      created_at: new Date('2026-11-29'), created_by: 'u-18' },
+  ],
+  invoice_lines: [
+    { _id: 'il-1', at: new Date('2026-11-20'), invoice_ref: 'INV-2026-0438',
+      partner_id: 'p-coastal', case_ref: 'AVM-2026-0884', product: 'aligner',
+      quantity: 1, rate_paise: 1850000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 333000, amount_paise: 2183000, price_list_id: 'prl-1',
+      price_list_in_force_from: new Date('2026-10-01'), case_id: 'c-884',
+      actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
+    { _id: 'il-2', at: new Date('2026-11-29'), invoice_ref: 'INV-2026-0441',
+      partner_id: 'p-coastal', case_ref: 'AVM-2026-0869', product: 'aligner',
+      quantity: 1, rate_paise: 1850000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 333000, amount_paise: 2183000, price_list_id: 'prl-1',
+      price_list_in_force_from: new Date('2026-10-01'), case_id: 'c-869',
+      actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
+  ],
+  receipts: [
+    { _id: 'rc-1', at: new Date('2026-11-25'), receipt_ref: 'RCP-2026-0012',
+      partner_id: 'p-coastal', method: 'neft', bank_reference: 'NEFT88120',
+      amount_paise: 2183000, matched_to: ['INV-2026-0438'],
+      actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
+  ],
+  payments: [
+    { _id: 'pm-1', partner_id: 'p-coastal', method: 'neft', reference: 'NEFT88120',
+      amount_paise: 2183000, received_at: new Date('2026-11-25'),
+      matched_to: ['INV-2026-0438'], receipt_ref: 'RCP-2026-0012', state: 'matched',
+      created_at: new Date(), created_by: 'u-18' },
+  ],
+  tickets: [
+    { _id: 'tk-1', ref: 'TKT-00231', partner_id: 'p-coastal', type: 'product',
+      raised_by: 'u-07', subject: 'Sharp edges on three trays',
+      body: 'Distal of 16, box BX-0453.', owner_id: 'u-19',
+      respond_by: new Date('2026-12-01'), state: 'with_owner',
+      created_at: new Date('2026-11-28'), created_by: 'u-07' },
+    { _id: 'tk-2', ref: 'TKT-00232', partner_id: null, type: 'equipment',
+      raised_by: 'u-13', subject: 'Trimmer 1 blade change overdue',
+      owner_id: null, state: 'open',
+      created_at: new Date('2026-11-29'), created_by: 'u-13' },
+  ],
+  hand_overs: [],
+  audit_events: [],
+  document_issues: [
+    { _id: 'di-1', at: new Date('2026-06-01'), document_number: 'WI-014',
+      title: 'Trimming', version: '2', action: 'issued', issued_to_station: 'trim-1',
+      approved_by: 'u-13', actor_id: 'u-15', actor_role: 'quality',
+      created_by: 'u-15', release: '0.1.0-dev' },
+  ],
   refresh_tokens: [], sequences: [],
 });
 
 store.events = [];
-store.audit = async (e) => { store.events.push(e); };
+store.audit = async (e) => { store.events.push(e); await store.insert('audit_events', e); };
 
 const app = createApi({
   store,
@@ -284,6 +383,7 @@ const app = createApi({
 app.use('/api/session', sessionRoutes({ rateLimited: false }));
 app.use('/api/users', userRoutes());
 app.use('/api/roles', roleRoutes());
+app.use('/api/audit', auditRoutes());
 app.use('/api/partners', partnerRoutes());
 app.use('/api/dentists', dentistRoutes());
 app.use('/api/patients', patientRoutes());
@@ -301,6 +401,14 @@ app.use('/api/trace', traceRoutes());
 app.use('/api/lots', lotRoutes());
 app.use('/api/stock', stockItemRoutes());
 app.use('/api/purchase-orders', purchaseRoutes());
+app.use('/api/boxes', boxRoutes());
+app.use('/api/consignments', consignmentRoutes());
+app.use('/api/invoices', invoiceRoutes());
+app.use('/api/payments', paymentRoutes());
+app.use('/api/statements', statementRoutes());
+app.use('/api/tickets', ticketRoutes());
+app.use('/api/documents', documentRoutes());
+
 
 app.finish();
 

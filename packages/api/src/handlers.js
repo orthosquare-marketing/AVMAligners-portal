@@ -127,7 +127,8 @@ export const changeState = ({ entity, context }) => async (req, res, next) => {
     const updated = await req.db.update(req.collection, req.scoped({ ref: req.params.ref }), patch);
 
     await req.audit(r.audit.action, r.audit.entity, r.audit.id, {
-      before: r.audit.before, after: r.audit.after, reason: ctx.reason,
+      before: r.audit.before, after: r.audit.after,
+      entity_id: r.audit.entity_id, reason: ctx.reason,
     });
 
     res.json(req.redact(updated));

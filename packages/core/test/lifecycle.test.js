@@ -227,7 +227,10 @@ test('a move returns a patch and an audit event, and writes nothing itself', () 
   assert.equal(r.patch.state_changed_by, 'u-07');
   assert.equal(r.audit.before, 'created');
   assert.equal(r.audit.after, 'records_complete');
-  assert.equal(r.audit.id, 'c-884');
+  // The readable reference, not the database id — that is what a person
+  // searches the trail with.
+  assert.equal(r.audit.id, 'AVM-2026-0884');
+  assert.equal(r.audit.entity_id, 'c-884');
   // The fixture is untouched.
   assert.equal(CASES.ok.state, 'created');
 });

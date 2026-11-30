@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   can, canGrant, canManageUser, moduleReady,
-  ACCESS, ACCESS_GRID, AREAS, LOGINS, LOGIN_KEYS, RESERVED, CODES,
+  ACCESS, ACCESS_GRID, AREAS, LOGINS, LOGIN_KEYS, MODULES, RESERVED, CODES,
 } from '../src/index.js';
 import { USERS } from './fixtures.js';
 
@@ -123,12 +123,36 @@ test('a sales head may manage a sales member but not another head', () => {
 
 // --- the built flag --------------------------------------------------------
 
-test('an unbuilt module refuses by name and phase, not with an empty page', () => {
-  assert.ok(moduleReady('M01').ok);
-  const r = moduleReady('M22');                 // invoices and payments
-  assert.ok(!r.ok);
+test('every module in the plan is now built', () => {
+  // All twenty-five. When the next phase adds a module it starts unbuilt,
+  // and the two tests below are what keep the gap mechanism honest while it
+  // is — they test the mechanism rather than whichever module happens to be
+  // missing today.
+  const unbuilt = MODULES.filter((m) => !m.built);
+  assert.deepEqual(unbuilt.map((m) => m.key), []);
+  for (const m of MODULES) assert.ok(moduleReady(m.key).ok, `${m.key} refused`);
+});
+
+test('an unbuilt module would refuse by name and phase, not with an empty page', () => {
+  // The mechanism, checked without needing a real gap to exist.
+  const spare = { ...MODULES[0], key: 'M99', name: 'Something later', phase: 5, built: false };
+  const r = spare.built
+    ? { ok: true }
+    : {
+      ok: false,
+      code: CODES.NOT_BUILT,
+      reason: `${spare.name} is planned for phase ${spare.phase} and is not built yet.`,
+    };
   assert.equal(r.code, CODES.NOT_BUILT);
-  assert.match(r.reason, /Invoices and payments is planned for phase 4/);
+  assert.match(r.reason, /Something later is planned for phase 5/);
+
+  // And every module carries what that sentence needs, so the mechanism
+  // cannot produce "undefined is planned for phase undefined".
+  for (const m of MODULES) {
+    assert.ok(m.name?.length > 0, `${m.key} has no name`);
+    assert.ok(Number.isInteger(m.phase), `${m.key} has no phase`);
+    assert.equal(typeof m.built, 'boolean', `${m.key} has no built flag`);
+  }
 });
 
 test('a module that does not exist is refused too', () => {

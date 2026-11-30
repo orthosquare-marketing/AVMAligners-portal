@@ -13,12 +13,15 @@ import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
 import { sessionRoutes } from './routes/session.js';
-import { userRoutes, roleRoutes } from './routes/users.js';
+import { userRoutes, roleRoutes, auditRoutes } from './routes/users.js';
 import { caseRoutes } from './routes/cases.js';
 import { partnerRoutes } from './routes/partners.js';
 import { printOrderRoutes, batchRoutes, machineRoutes } from './routes/production.js';
 import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './routes/quality.js';
 import { lotRoutes, stockItemRoutes, purchaseRoutes } from './routes/stock.js';
+import { boxRoutes, consignmentRoutes } from './routes/dispatch.js';
+import { invoiceRoutes, paymentRoutes, statementRoutes } from './routes/money.js';
+import { ticketRoutes, documentRoutes } from './routes/support.js';
 import { planRoutes } from './routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from './routes/commercial.js';
 import { dentistRoutes, patientRoutes } from './routes/people.js';
@@ -79,11 +82,17 @@ export async function start() {
   const store = mongoStore({
     ...MODELS,
     // The registers, by the collection name a route asks for.
+    audit_events: REGISTERS.R01,
     approvals: REGISTERS.R02,
     station_scans: REGISTERS.R03,
     quality_results: REGISTERS.R04,
     material_issues: REGISTERS.R05,
     goods_receipts: REGISTERS.R06,
+    hand_overs: REGISTERS.R07,
+    tracking_events: REGISTERS.R08,
+    invoice_lines: REGISTERS.R09,
+    receipts: REGISTERS.R10,
+    document_issues: REGISTERS.R11,
   });
 
   // Every register row carries the release that wrote it. This is the row
@@ -113,6 +122,7 @@ export async function start() {
   app.use('/api/session', sessionRoutes());
   app.use('/api/users', userRoutes());
   app.use('/api/roles', roleRoutes());
+  app.use('/api/audit', auditRoutes());
   app.use('/api/partners', partnerRoutes());
   app.use('/api/dentists', dentistRoutes());
   app.use('/api/patients', patientRoutes());
@@ -130,6 +140,14 @@ export async function start() {
   app.use('/api/lots', lotRoutes());
   app.use('/api/stock', stockItemRoutes());
   app.use('/api/purchase-orders', purchaseRoutes());
+  app.use('/api/boxes', boxRoutes());
+  app.use('/api/consignments', consignmentRoutes());
+  app.use('/api/invoices', invoiceRoutes());
+  app.use('/api/payments', paymentRoutes());
+  app.use('/api/statements', statementRoutes());
+  app.use('/api/tickets', ticketRoutes());
+  app.use('/api/documents', documentRoutes());
+
 
   app.finish();
 

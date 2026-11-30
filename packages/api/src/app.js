@@ -57,6 +57,7 @@ export function createApi({
         at: new Date(),
         action, entity,
         entity_ref: id ? String(id) : undefined,
+        entity_id: details.entity_id ? String(details.entity_id) : undefined,
         before: details.before,
         after: details.after,
         reason: details.reason,
