@@ -108,7 +108,10 @@ export async function start() {
   if (!existing) {
     await REGISTERS.R12.create({
       version: release,
-      commit: process.env.COMMIT ?? 'unknown',
+      // RENDER_GIT_COMMIT is set by the host on every deploy, which is how
+      // the exact code behind a release is recorded without anybody having
+      // to remember to pass it in.
+      commit: process.env.COMMIT ?? process.env.RENDER_GIT_COMMIT ?? 'unknown',
       released_at: new Date(),
       released_by: process.env.RELEASED_BY ?? 'deploy',
       actor_id: 'deploy',

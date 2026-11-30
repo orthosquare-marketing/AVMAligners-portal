@@ -23,8 +23,12 @@ services:
         generateValue: true
       - key: REGISTER_DB
         value: avmaligners_registers
+      # Render will not hand a web service its own commit, so the release is
+      # named here and the exact commit comes from RENDER_GIT_COMMIT, which
+      # Render sets on every deploy. IEC 62304 5.8 wants to know which version
+      # produced a record, and both halves are written into R12 at start-up.
       - key: RELEASE
-        fromService: { type: web, name: avmaligners-portal, property: commit }
+        value: "0.1.0"
       - key: ACCESS_TOKEN_TTL
         value: 15m
       - key: REFRESH_TOKEN_DAYS
