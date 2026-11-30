@@ -130,6 +130,37 @@ export async function start() {
     release,
   });
 
+  // Sample data, on a host with no shell.
+  //
+  // DEMO_DATA=yes loads it once; DEMO_DATA=remove takes the operational
+  // records out again. The register rows it wrote stay, because they are
+  // append-only — the script says so before it writes anything.
+  //
+  // Run as the script, not as a copy of it: one generator, so what the
+  // checks prove is what the host runs.
+  if (process.env.DEMO_DATA === 'yes' || process.env.DEMO_DATA === 'remove') {
+    const removing = process.env.DEMO_DATA === 'remove';
+    const already = await ALL_RECORDS.Case.countDocuments({ created_by: 'demo' });
+
+    if (!removing && already > 0) {
+      console.log(`Sample data is already here (${already} cases). Nothing to do.`);
+    } else {
+      const { spawn } = await import('node:child_process');
+      const run = spawn(
+        process.execPath,
+        ['scripts/demo-data.mjs', removing ? '--remove' : '--yes'],
+        { env: process.env, stdio: 'inherit' },
+      );
+      await new Promise((done) => {
+        run.on('close', (code) => {
+          console.log(`Sample data ${removing ? 'removal' : 'load'} finished with code ${code}.`);
+          done();
+        });
+        run.on('error', (e) => { console.error('Sample data could not run:', e.message); done(); });
+      });
+    }
+  }
+
   const app = createApi({
     store,
     release,

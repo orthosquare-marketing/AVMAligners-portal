@@ -16,6 +16,11 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      # Every sample row built and validated against its real model, with no
+      # database. Ten wrong fields hid behind the in-memory store until the
+      # end-to-end job hit MongoDB; this is the cheap place to catch the
+      # eleventh, before a half-finished run leaves rows in the registers.
+      - run: node scripts/demo-data.mjs --check
       - run: npm run build -w @avm/web
 
   # And this one proves the same behaviour against a real MongoDB: real
@@ -99,3 +104,43 @@ jobs:
           SUPER_EMAIL: super@example.test
           SUPER_PASSWORD: CiSuperAdmin12345
         run: npm run e2e
+
+      # The sample data writes to every collection and to seven of the
+      # registers, so it is the widest single exercise of the schema there
+      # is. Run it against a real database, then take it out again and
+      # check that nothing operational is left behind.
+      - name: Sample data goes in and comes out
+        run: |
+          set -o pipefail
+          npm run demo -- --yes | tee /tmp/demo.txt
+          grep -q 'cases' /tmp/demo.txt || { echo 'the sample data wrote no cases'; exit 1; }
+
+          node -e "
+            const m = require('mongoose');
+            (async () => {
+              await m.connect(process.env.MONGO_URL);
+              const left = await m.connection.db.collection('cases').countDocuments({ created_by: 'demo' });
+              if (left < 10) { console.error('expected demo cases, found', left); process.exit(1); }
+              console.log('demo cases in the database:', left);
+              await m.disconnect();
+            })();
+          "
+
+          npm run demo -- --remove | tee /tmp/undemo.txt
+
+          node -e "
+            const m = require('mongoose');
+            (async () => {
+              await m.connect(process.env.MONGO_URL);
+              for (const c of ['cases','partners','patients','invoices','boxes','material_lots']) {
+                const left = await m.connection.db.collection(c).countDocuments({ created_by: 'demo' });
+                if (left) { console.error(c, 'still has', left, 'demo records'); process.exit(1); }
+              }
+              // And the registers kept theirs, because they are append-only.
+              const reg = m.connection.useDb(process.env.REGISTER_DB);
+              const kept = await reg.collection('r02_approvals').countDocuments({ created_by: 'demo' });
+              if (!kept) { console.error('the approvals register lost its rows'); process.exit(1); }
+              console.log('operational records gone; approval rows kept:', kept);
+              await m.disconnect();
+            })();
+          "
