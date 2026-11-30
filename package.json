@@ -3,15 +3,25 @@
   "private": true,
   "version": "0.1.0",
   "description": "AVM Aligners Portal - modular, API-based aligner case, production and dispatch system",
-  "workspaces": ["packages/*", "services/*", "gateway", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "dev:identity": "npm run dev -w @avm/identity",
-    "dev:masters": "npm run dev -w @avm/masters",
-    "dev:onboarding": "npm run dev -w @avm/onboarding",
-    "dev:gateway": "npm run dev -w @avm/gateway",
+    "dev": "node scripts/dev-no-db.mjs",
     "dev:web": "npm run dev -w @avm/web",
-    "test": "node scripts/e2e.mjs",
-    "e2e": "node scripts/e2e.mjs"
+    "build": "npm run build -w @avm/web",
+    "start": "node packages/api/src/server.js",
+    "test": "npm run test:core",
+    "test:core": "node --test \"packages/core/test/*.test.js\" \"packages/schema/test/*.test.js\" \"packages/api/test/*.test.js\"",
+    "e2e": "node scripts/e2e.mjs",
+    "verify": "node scripts/verify-atlas.mjs",
+    "seed": "node scripts/seed.mjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10"
+  }
 }

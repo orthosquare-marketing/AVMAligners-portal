@@ -1,0 +1,21 @@
+{
+  "name": "@avm/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "One Express app. The four steps, the spine served, and an in-memory store so routes test with no database.",
+  "main": "src/app.js",
+  "dependencies": {
+    "@avm/core": "*",
+    "@avm/schema": "*",
+    "bcryptjs": "^3.0.3",
+    "express": "^4.21.2",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "zod": "^3.24.1"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}

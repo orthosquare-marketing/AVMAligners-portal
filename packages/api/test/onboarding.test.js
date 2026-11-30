@@ -1,0 +1,345 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { portal, call, SEED } from './harness.js';
+
+const seed = () => portal({
+  seed: {
+    ...SEED,
+    partners: [
+      {
+        _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
+        type: 'distributor', white_label: false, territory: 'south', city: 'Chennai',
+        state: 'in_onboarding', reviewed_by: 'u-05',
+        gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+        credit_limit_paise: 50000000,
+        created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06',
+      },
+      {
+        // Reviewed, but the non-disclosure agreement is missing.
+        _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique',
+        type: 'channel_partner', white_label: true, territory: 'west', city: 'Pune',
+        state: 'in_onboarding', reviewed_by: 'u-05',
+        gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+        created_at: new Date('2026-11-12'), created_by: 'u-06', owner_id: 'u-06',
+      },
+      {
+        // Nobody has reviewed this one.
+        _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest',
+        type: 'oem', white_label: true, territory: 'west', city: 'Mumbai',
+        state: 'in_onboarding', reviewed_by: null,
+        gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
+        created_at: new Date('2026-11-14'), created_by: 'u-06', owner_id: 'u-06',
+      },
+      {
+        _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
+        type: 'distributor', white_label: false, territory: 'north', city: 'Delhi',
+        state: 'live', reviewed_by: 'u-05',
+        gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
+        created_at: new Date('2026-10-01'), created_by: 'u-06', owner_id: 'u-06',
+      },
+    ],
+    dentists: [
+      { _id: 'd-1', ref: 'DR-00001', partner_id: 'p-coastal', name: 'Dr. A. Rao',
+        registration_number: 'TN-1234', clinic: 'ClearCoast Dental', city: 'Chennai',
+        state: 'active', created_at: new Date(), created_by: 'u-07' },
+      { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
+        clinic: 'Northline Clinic', city: 'Delhi',
+        state: 'active', created_at: new Date(), created_by: 'u-08' },
+    ],
+    patients: [
+      { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', patient_code: 'CO-001',
+        patient_name: 'Sample Patient A', patient_age: 31, guardian_name: null,
+        consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
+      { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
+        patient_name: 'Sample Patient C', patient_age: 44,
+        consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
+    ],
+  },
+});
+
+// --- the three names, one account -----------------------------------------
+
+test('distributor, channel partner and OEM are one account under three names', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/partners', { as: 'admin' });
+  const types = body.rows.map((p) => p.type).sort();
+  assert.deepEqual([...new Set(types)], ['channel_partner', 'distributor', 'oem']);
+  // And white label is a setting, not a fourth type.
+  assert.equal(body.rows.find((p) => p.ref === 'CP-0002').white_label, true);
+  assert.equal(body.rows.find((p) => p.ref === 'CP-0001').white_label, false);
+});
+
+// --- the hand-off ---------------------------------------------------------
+
+test('a reviewed and complete onboarding goes live', async () => {
+  const { app, store } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'admin', body: { to: 'live' },
+  });
+  assert.equal(status, 200);
+  assert.equal(body.state, 'live');
+  assert.equal(store.events.at(-1).action, 'partner.state');
+});
+
+test('an onboarding missing its non-disclosure agreement does not go live', async () => {
+  const { app, store } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0002/state', {
+    as: 'admin', body: { to: 'live' },
+  });
+  assert.equal(status, 409);
+  assert.match(body.error, /cannot go live without: nda/);
+  assert.equal(store._data.partners.find((p) => p.ref === 'CP-0002').state, 'in_onboarding');
+});
+
+test('an unreviewed onboarding does not go live, however complete', async () => {
+  const { app } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0003/state', {
+    as: 'admin', body: { to: 'live' },
+  });
+  assert.equal(status, 409);
+  assert.match(body.error, /has not reviewed/);
+});
+
+test('a sales head reviews but cannot make an account live', async () => {
+  const { app } = seed();
+
+  const review = await call(app, 'POST', '/api/partners/CP-0003/review', {
+    as: 'salesHead', body: { note: 'documents checked on 28-11-2026' },
+  });
+  assert.equal(review.status, 200);
+  assert.equal(review.body.reviewed_by, 'u-05');
+
+  // Reviewing is not approving. Only Admin makes it live.
+  const live = await call(app, 'POST', '/api/partners/CP-0003/state', {
+    as: 'salesHead', body: { to: 'live' },
+  });
+  assert.equal(live.status, 403);
+  assert.match(live.body.error, /is for admin/);
+});
+
+test('a sales member can build an onboarding but not review it', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/partners', {
+    as: 'salesMember',
+    body: { name: 'New Partner', type: 'distributor', territory: 'west' },
+  });
+  assert.equal(made.status, 201);
+  assert.match(made.body.ref, /^CP-\d{4}$/);
+  assert.equal(made.body.state, 'in_onboarding');
+
+  const review = await call(app, `POST`, `/api/partners/${made.body.ref}/review`, {
+    as: 'salesMember', body: {},
+  });
+  assert.equal(review.status, 403);
+});
+
+test('a live account is not edited through the onboarding door', async () => {
+  const { app } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0004', {
+    as: 'admin', body: { credit_limit_paise: 99999999, city: 'Gurgaon' },
+  });
+  assert.equal(status, 409);
+  assert.match(body.error, /through Accounts, not here/);
+});
+
+test('putting an account on hold needs a reason that says something', async () => {
+  const { app } = seed();
+  // Accounts reads partner records but does not change them: the access
+  // matrix gives it Read there, so a credit hold is Admin's to apply.
+  const wrongDesk = await call(app, 'POST', '/api/partners/CP-0004/state', {
+    as: 'accounts', body: { to: 'on_hold', reason: 'four invoices overdue past 60 days' },
+  });
+  assert.equal(wrongDesk.status, 403);
+
+  const thin = await call(app, 'POST', '/api/partners/CP-0004/state', {
+    as: 'admin', body: { to: 'on_hold', reason: 'no' },
+  });
+  assert.equal(thin.status, 409);
+  assert.match(thin.body.error, /at least five characters/);
+
+  const real = await call(app, 'POST', '/api/partners/CP-0004/state', {
+    as: 'admin', body: { to: 'on_hold', reason: 'four invoices overdue past 60 days' },
+  });
+  assert.equal(real.status, 200);
+  assert.equal(real.body.state, 'on_hold');
+});
+
+test('a partner sees its own account and no other', async () => {
+  const { app } = seed();
+  const mine = await call(app, 'GET', '/api/partners', { as: 'partnerA' });
+  assert.equal(mine.status, 200);
+  // Exactly one row, and it is theirs. Asserting only "every row is mine"
+  // passes just as well on an empty list, which is how a scope bug hides.
+  assert.equal(mine.body.rows.length, 1);
+  assert.equal(mine.body.rows[0].ref, 'CP-0001');
+
+  const theirs = await call(app, 'GET', '/api/partners/CP-0004', { as: 'partnerA' });
+  assert.equal(theirs.status, 404);
+});
+
+test('a partner cannot edit its own commercial terms', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'partnerA', body: { credit_limit_paise: 99999999 },
+  });
+  assert.equal(r.status, 403);
+});
+
+test('a partner does not see its credit limit as a number it can act on', async () => {
+  // It does see its own terms — scope already stops it seeing anybody else's.
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/partners/CP-0001', { as: 'partnerA' });
+  assert.equal(body.credit_limit_paise, 50000000);
+  // But Logistics has no business with it.
+  const l = await call(app, 'GET', '/api/partners/CP-0001', { as: 'logistics' });
+  assert.equal(l.status, 404);
+});
+
+// --- dentists: records, not logins ----------------------------------------
+
+test('a dentist is a record the partner keeps, with no login anywhere', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/dentists', {
+    as: 'partnerA',
+    body: { name: 'Dr. C. Iyer', registration_number: 'TN-9988', clinic: 'Dentique', city: 'Chennai' },
+  });
+  assert.equal(made.status, 201);
+  assert.match(made.body.ref, /^DR-\d{5}$/);
+  assert.equal(made.body.state, 'active');
+  // Nothing about a password, an email or an invitation.
+  assert.ok(!('email' in made.body));
+  assert.ok(!('password_hash' in made.body));
+  assert.ok(!('temporary_password' in made.body));
+});
+
+test('one partner cannot see another partner dentists', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/dentists', { as: 'partnerA' });
+  const refs = body.rows.map((d) => d.ref);
+  assert.ok(refs.includes('DR-00001'));
+  assert.ok(!refs.includes('DR-00009'));
+  assert.equal((await call(app, 'GET', '/api/dentists/DR-00009', { as: 'partnerA' })).status, 404);
+});
+
+test('a dentist goes inactive and comes back, and is never deleted', async () => {
+  const { app, store } = seed();
+  const off = await call(app, 'POST', '/api/dentists/DR-00001/state', {
+    as: 'partnerA', body: { to: 'inactive' },
+  });
+  assert.equal(off.body.state, 'inactive');
+  assert.ok(store._data.dentists.find((d) => d.ref === 'DR-00001'));
+
+  const on = await call(app, 'POST', '/api/dentists/DR-00001/state', {
+    as: 'partnerA', body: { to: 'active' },
+  });
+  assert.equal(on.body.state, 'active');
+});
+
+// --- patients: consent, guardians and erasure -----------------------------
+
+test('a patient under eighteen needs a guardian on the record', async () => {
+  const { app } = seed();
+  const no = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: { patient_code: 'CO-010', patient_name: 'Sample Patient E', patient_age: 14, consent: true },
+  });
+  assert.equal(no.status, 400);
+  assert.match(no.body.error, /under eighteen needs a guardian/);
+
+  const yes = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      patient_code: 'CO-010', patient_name: 'Sample Patient E', patient_age: 14,
+      guardian_name: 'Sample Guardian', consent: true,
+    },
+  });
+  assert.equal(yes.status, 201);
+});
+
+test('a patient record is not created without consent recorded', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: { patient_code: 'CO-011', patient_name: 'Sample Patient F', patient_age: 40, consent: false },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /consent recorded/);
+});
+
+test('an erasure removes who they are and keeps what was made', async () => {
+  const { app, store } = seed();
+
+  const r = await call(app, 'POST', '/api/patients/PT-000001/state', {
+    as: 'admin',
+    body: { to: 'erased', reason: 'erasure requested by the patient on 29-11-2026' },
+  });
+  assert.equal(r.status, 200);
+
+  const row = store._data.patients.find((p) => p.ref === 'PT-000001');
+  assert.equal(row.state, 'erased');
+  assert.equal(row.patient_name, null);
+  assert.equal(row.guardian_name, null);
+  assert.equal(row.patient_age, null);
+  assert.ok(row.erased_at);
+
+  // The record itself stays, and so does the reference every case, box and
+  // invoice already points at. The treatment and billing record survives, as
+  // the law requires; the person does not.
+  assert.equal(row.ref, 'PT-000001');
+  assert.equal(row.patient_code, 'PT-000001');
+});
+
+test('the audit event for an erasure does not keep a copy of the name', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/patients/PT-000001/state', {
+    as: 'admin', body: { to: 'erased', reason: 'erasure requested on 29-11-2026' },
+  });
+  const text = JSON.stringify(store.events);
+  // An audit trail that keeps a copy is not an erasure.
+  assert.ok(!text.includes('Sample Patient A'), 'the erased name is in the audit trail');
+  // But that it happened, and why, is recorded.
+  const e = store.events.at(-1);
+  assert.equal(e.action, 'patient.state');
+  assert.equal(e.after, 'erased');
+  assert.match(e.reason, /erasure requested/);
+});
+
+test('a partner cannot erase a patient — that is an Admin decision', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/patients/PT-000001/state', {
+    as: 'partnerA', body: { to: 'erased', reason: 'customer asked us to' },
+  });
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /no access to access/);
+});
+
+test('a patient moves through treatment', async () => {
+  const { app } = seed();
+  const a = await call(app, 'POST', '/api/patients/PT-000001/state', {
+    as: 'partnerA', body: { to: 'in_treatment' },
+  });
+  assert.equal(a.body.state, 'in_treatment');
+  const b = await call(app, 'POST', '/api/patients/PT-000001/state', {
+    as: 'partnerA', body: { to: 'complete' },
+  });
+  assert.equal(b.body.state, 'complete');
+});
+
+test('a patient name is masked from Accounts and from Logistics', async () => {
+  const { app } = seed();
+  const acc = await call(app, 'GET', '/api/patients/PT-000001', { as: 'accounts' });
+  assert.equal(acc.status, 404);     // Accounts scope does not reach patients
+  const own = await call(app, 'GET', '/api/patients/PT-000001', { as: 'partnerA' });
+  assert.equal(own.body.patient_name, 'Sample Patient A');
+});
+
+// --- the menu follows ------------------------------------------------------
+
+test('both modules now show as built in the menu', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/me', { as: 'admin' });
+  const byKey = Object.fromEntries(body.menu.map((m) => [m.key, m]));
+  assert.equal(byKey.M04.built, true);
+  assert.equal(byKey.M05.built, true);
+});

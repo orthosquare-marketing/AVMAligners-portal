@@ -1,34 +1,101 @@
 name: CI
+
 on:
   push: { branches: [main] }
   pull_request:
+
 jobs:
-  e2e:
+  # The 279 checks run against an in-memory store, so this job needs no
+  # database and no services. It is the one that must never be slow, because
+  # it is the one people wait for.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build -w @avm/web
+
+  # And this one proves the same behaviour against a real MongoDB: real
+  # indexes, real append-only hooks, real tokens. The in-memory store is a
+  # stand-in, and a stand-in that is never checked against the real thing is
+  # how a difference between the tested path and the running path survives.
+  end-to-end:
     runs-on: ubuntu-latest
     services:
       mongo:
         image: mongo:7
-        ports: ["27017:27017"]
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\")'"
+          --health-interval 10s --health-timeout 5s --health-retries 10
     env:
+      MONGO_URL: mongodb://localhost:27017/avmaligners
+      REGISTER_DB: avmaligners_registers
       JWT_SECRET: ci-secret-ci-secret-ci-secret-ci-secret
-      INTERNAL_API_KEY: ci-internal-key-ci-internal-key
-      IDENTITY_URL: http://localhost:4001
-      MASTERS_URL: http://localhost:4002
-      ONBOARDING_URL: http://localhost:4003
-      SUPER_ADMIN_EMAIL: super@example.test
-      SUPER_ADMIN_PASSWORD: CiSuperAdmin12345
-      LOGIN_RATE_LIMIT: 1000
+      BCRYPT_COST: '4'
+      SIGN_IN_RATE_LIMIT: '1000'
+      RELEASE: ci
+      PORT: '4000'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build -w @avm/web
-      - name: Start services
+
+      - name: Check the cluster set-up
+        # On a plain local MongoDB there is no restricted user, so the
+        # database-level lock cannot be proven here. It is proven against
+        # Atlas by `npm run verify`, which is why that is a script and not
+        # part of this job.
+        run: node scripts/verify-atlas.mjs || true
+
+      - name: Create the first Super Admin
+        # `set -o pipefail` because the seed is piped through tee, and without
+        # it a seed that dies leaves the step green and the failure surfaces
+        # three steps later as something else entirely. That is exactly what
+        # happened the first time this job ran.
         run: |
-          MONGO_URL=mongodb://localhost:27017/avm_identity PORT=4001 node services/identity/src/server.js &
-          MONGO_URL=mongodb://localhost:27017/avm_masters PORT=4002 node services/masters/src/server.js &
-          MONGO_URL=mongodb://localhost:27017/avm_onboarding PORT=4003 node services/onboarding/src/server.js &
-          PORT=4000 node gateway/src/server.js &
-          for i in $(seq 1 30); do curl -sf localhost:4000/health | grep -q '"identity":"ok"' && break; sleep 1; done
-      - run: npm test
+          set -o pipefail
+          node scripts/seed.mjs super@example.test "CI Super Admin" | tee /tmp/seed.txt
+          TEMP=$(grep 'Temporary password:' /tmp/seed.txt | awk '{print $NF}')
+          test -n "$TEMP" || { echo 'The seed printed no temporary password.'; exit 1; }
+          echo "TEMP=$TEMP" >> "$GITHUB_ENV"
+
+      - name: Start the portal
+        run: |
+          npm start > /tmp/portal.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf localhost:4000/api/health | grep -q '"db":"up"' && break
+            sleep 1
+          done
+          curl -sf localhost:4000/api/health || { echo '--- the portal said:'; cat /tmp/portal.log; exit 1; }
+
+      - name: Change the temporary password
+        # -sf swallows the body of a failed request, which turned one wrong
+        # status into three rounds of guessing. Keep the body, print it, and
+        # print what the portal itself said.
+        run: |
+          say() { echo "--- the portal answered $1:"; cat /tmp/body.json; echo; echo '--- the portal log:'; cat /tmp/portal.log; }
+
+          CODE=$(curl -s -o /tmp/body.json -w '%{http_code}' -X POST localhost:4000/api/session/sign-in \
+            -H 'content-type: application/json' \
+            -d "{\"email\":\"super@example.test\",\"password\":\"$TEMP\"}")
+          test "$CODE" = 200 || { say "$CODE"; exit 1; }
+
+          TOKEN=$(node -e "console.log(require('/tmp/body.json').access_token)")
+
+          CODE=$(curl -s -o /tmp/body.json -w '%{http_code}' -X POST localhost:4000/api/session/password \
+            -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" \
+            -d "{\"current\":\"$TEMP\",\"next\":\"CiSuperAdmin12345\"}")
+          test "$CODE" = 200 || { say "$CODE"; exit 1; }
+
+      - name: End to end
+        env:
+          PORTAL: http://localhost:4000
+          SUPER_EMAIL: super@example.test
+          SUPER_PASSWORD: CiSuperAdmin12345
+        run: npm run e2e

@@ -1,0 +1,330 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { portal, call, SEED } from './harness.js';
+
+const seed = () => portal({
+  seed: {
+    ...SEED,
+    partners: [
+      { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
+        type: 'distributor', supply_type_default: 'full', territory: 'south',
+        state: 'live', created_at: new Date('2026-10-02'), created_by: 'u-06' },
+      { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
+        type: 'distributor', supply_type_default: 'full', territory: 'north',
+        state: 'live', created_at: new Date('2026-10-01'), created_by: 'u-06' },
+    ],
+    price_lists: [
+      { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',
+        supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
+        rates: [{ product: 'aligner', rate_paise: 1850000 }, { product: 'retainer', rate_paise: 325000 }],
+        created_at: new Date(), created_by: 'u-18' },
+    ],
+    plans: [
+      { _id: 'pl-ok', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
+        state: 'approved', approval_id: 'ap-1', setup_file: 's', upper_count: 18, lower_count: 16,
+        created_at: new Date(), created_by: 'u-10' },
+      { _id: 'pl-draft', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
+        state: 'draft', created_at: new Date(), created_by: 'u-10' },
+    ],
+    quality_results: [
+      { _id: 'q-1', set_id: 'S-1', result: 'pass', case_id: 'c-869', batch_id: 'bt-1',
+        at: new Date(), actor_id: 'u-15', actor_role: 'quality', created_by: 'u-15', release: 't' },
+    ],
+  },
+});
+
+const raise = (app) => call(app, 'POST', '/api/invoices', {
+  as: 'accounts',
+  body: {
+    case_id: 'c-869', plan_id: 'pl-ok', tax_rate: 18,
+    lines: [{ product: 'aligner', quantity: 1 }],
+  },
+});
+
+// --- invoices -------------------------------------------------------------
+
+test('an invoice is raised against an approved plan and not otherwise', async () => {
+  const { app } = seed();
+  const bad = await call(app, 'POST', '/api/invoices', {
+    as: 'accounts',
+    body: { case_id: 'c-884', plan_id: 'pl-draft', lines: [{ product: 'aligner', quantity: 1 }] },
+  });
+  assert.equal(bad.status, 409);
+  assert.match(bad.body.error, /raised when a plan is approved/);
+
+  const good = await raise(app);
+  assert.equal(good.status, 201);
+  assert.match(good.body.ref, /^INV-\d{4}-\d{4}$/);
+});
+
+test('the same plan is not invoiced twice', async () => {
+  const { app } = seed();
+  const first = await raise(app);
+  assert.equal(first.status, 201);
+  const second = await raise(app);
+  assert.equal(second.status, 409);
+  assert.match(second.body.error, new RegExp(`already been invoiced, on ${first.body.ref}`));
+});
+
+test('the line keeps the rate and the list it was billed from', async () => {
+  const { app, store } = seed();
+  const { body } = await raise(app);
+
+  const line = store._data.invoice_lines.at(-1);
+  assert.equal(line.rate_paise, 1850000);
+  assert.equal(line.price_list_id, 'prl-1');
+  assert.ok(line.price_list_in_force_from);
+  assert.equal(line.tax_paise, 333000);
+  assert.equal(line.amount_paise, 2183000);
+  assert.equal(body.total_paise, 2183000);
+
+  // Change the price list afterwards. The invoice does not move.
+  store._data.price_lists[0].rates[0].rate_paise = 9999999;
+  const again = await call(app, 'GET', `/api/invoices/${body.ref}`, { as: 'accounts' });
+  assert.equal(again.body.total_paise, 2183000);
+  assert.equal(again.body.lines[0].rate_paise, 1850000);
+});
+
+test('a product that is not on the price list is refused', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/invoices', {
+    as: 'accounts',
+    body: { case_id: 'c-869', plan_id: 'pl-ok', lines: [{ product: 'whitening', quantity: 1 }] },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /not on price list/);
+});
+
+test('no due date is invented while the payment terms are undecided', async () => {
+  const { app } = seed();
+  const { body } = await raise(app);
+  assert.equal(body.due_date, null);
+  assert.match(body.note, /payment_terms_days has not been decided/);
+});
+
+test('an invoice is not filed without an e-invoice number', async () => {
+  const { app } = seed();
+  const { body } = await raise(app);
+  const r = await call(app, 'POST', `/api/invoices/${body.ref}/state`, {
+    as: 'accounts', body: { to: 'filed' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /no e-invoice number/);
+});
+
+test('filing by hand is allowed and says why it is by hand', async () => {
+  const { app } = seed();
+  const { body } = await raise(app);
+  const r = await call(app, 'POST', `/api/invoices/${body.ref}/file`, {
+    as: 'accounts', body: { einvoice_number: '112026000441' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'filed');
+  assert.match(r.body.note, /decision D02/);
+});
+
+test('a cancelled invoice names its replacement', async () => {
+  const { app } = seed();
+  const { body } = await raise(app);
+  const thin = await call(app, 'POST', `/api/invoices/${body.ref}/state`, {
+    as: 'accounts', body: { to: 'cancelled', reason: 'wrong price list applied' },
+  });
+  assert.equal(thin.status, 409);
+  assert.match(thin.body.error, /names the invoice that replaces it/);
+
+  const full = await call(app, 'POST', `/api/invoices/${body.ref}/state`, {
+    as: 'accounts', body: { to: 'cancelled', reason: 'wrong price list applied', replacement_ref: 'INV-2026-0442' },
+  });
+  assert.equal(full.status, 200);
+  assert.equal(full.body.replaced_by, 'INV-2026-0442');
+});
+
+// --- payments -------------------------------------------------------------
+
+test('money received is matched and the invoice follows', async () => {
+  const { app, store } = seed();
+  const inv = (await raise(app)).body;
+  await call(app, 'POST', `/api/invoices/${inv.ref}/file`, {
+    as: 'accounts', body: { einvoice_number: '112026000441' },
+  });
+  await call(app, 'POST', `/api/invoices/${inv.ref}/state`, { as: 'accounts', body: { to: 'sent' } });
+
+  const r = await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: {
+      partner_id: 'p-coastal', method: 'neft', reference: 'NEFT99',
+      rupees: 21830, received_at: '2026-11-30', matched_to: [inv.ref],
+    },
+  });
+  assert.equal(r.status, 201);
+  assert.match(r.body.receipt_ref, /^RCP-\d{4}-\d{4}$/);
+  assert.equal(r.body.unapplied_paise, 0);
+
+  assert.equal(store._data.invoices.find((i) => i.ref === inv.ref).state, 'paid');
+  assert.equal(store._data.receipts.at(-1).amount_paise, 2183000);
+});
+
+test('part payment leaves the invoice part paid', async () => {
+  const { app, store } = seed();
+  const inv = (await raise(app)).body;
+  await call(app, 'POST', `/api/invoices/${inv.ref}/file`, {
+    as: 'accounts', body: { einvoice_number: '112026000442' },
+  });
+  await call(app, 'POST', `/api/invoices/${inv.ref}/state`, { as: 'accounts', body: { to: 'sent' } });
+
+  await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'upi', rupees: 10000, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+  const row = store._data.invoices.find((i) => i.ref === inv.ref);
+  assert.equal(row.state, 'part_paid');
+  assert.equal(row.paid_paise, 1000000);
+});
+
+test('money against an invoice that was never sent is recorded, not forced', async () => {
+  // It happens — a partner pays off a quotation. The money is recorded and
+  // the invoice stays where the lifecycle says it is, rather than being
+  // shoved into a state it cannot legally reach.
+  const { app, store } = seed();
+  const inv = (await raise(app)).body;
+  await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'upi', rupees: 10000, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+  const row = store._data.invoices.find((i) => i.ref === inv.ref);
+  assert.equal(row.state, 'raised');
+  assert.equal(row.paid_paise, 1000000);
+
+  // And the statement still reconciles, because it is worked out from the
+  // registers and does not care what state the invoice is in.
+  const { body } = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
+  assert.equal(body.closing_paise, body.billed_paise - body.received_paise);
+});
+
+test('money cannot be matched to more than an invoice is owed', async () => {
+  const { app } = seed();
+  const inv = (await raise(app)).body;
+  const r = await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'neft', rupees: 50000, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+  assert.equal(r.status, 201);
+  // The excess sits on the account rather than being forced onto the invoice.
+  assert.equal(r.body.unapplied_paise, 5000000 - 2183000);
+  assert.match(r.body.note, /unapplied/);
+});
+
+test('a wrong match is reversed by a new row, and the original stays', async () => {
+  const { app, store } = seed();
+  const inv = (await raise(app)).body;
+  const pay = await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'neft', rupees: 21830, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+  const original = pay.body.receipt_ref;
+
+  const r = await call(app, 'POST', `/api/payments/${original}/reverse`, {
+    as: 'accounts', body: { reason: 'matched to the wrong partner' },
+  });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.reversal_ref);
+  assert.notEqual(r.body.reversal_ref, original);
+
+  // Two rows in the register. The first is untouched.
+  const rows = store._data.receipts;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].receipt_ref, original);
+  assert.equal(rows[0].amount_paise, 2183000);
+  assert.equal(rows[1].reverses, original);
+  assert.equal(rows[1].amount_paise, -2183000);
+  assert.match(rows[1].correction_reason, /wrong partner/);
+
+  // And the invoice is owed again.
+  assert.equal(store._data.invoices.find((i) => i.ref === inv.ref).paid_paise, 0);
+});
+
+test('a reversal cannot be reversed twice', async () => {
+  const { app } = seed();
+  const inv = (await raise(app)).body;
+  const pay = await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'neft', rupees: 21830, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+  await call(app, 'POST', `/api/payments/${pay.body.receipt_ref}/reverse`, {
+    as: 'accounts', body: { reason: 'matched to the wrong partner' },
+  });
+  const again = await call(app, 'POST', `/api/payments/${pay.body.receipt_ref}/reverse`, {
+    as: 'accounts', body: { reason: 'trying again' },
+  });
+  assert.equal(again.status, 409);
+});
+
+// --- statements -----------------------------------------------------------
+
+test('a statement is worked out from the registers and reconciles', async () => {
+  const { app } = seed();
+  const inv = (await raise(app)).body;
+  await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'neft', rupees: 10000, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+
+  const { status, body } = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
+  assert.equal(status, 200);
+  assert.equal(body.worked_out_from, 'registers');
+  assert.equal(body.opening_paise, 0);
+  assert.equal(body.billed_paise, 2183000);
+  assert.equal(body.received_paise, 1000000);
+  // Opening + billed − received = closing. It cannot be anything else,
+  // because nothing is stored for it to disagree with.
+  assert.equal(body.closing_paise, body.opening_paise + body.billed_paise - body.received_paise);
+  assert.equal(body.closing_paise, 1183000);
+});
+
+test('a reversal shows on the statement rather than vanishing', async () => {
+  const { app } = seed();
+  const inv = (await raise(app)).body;
+  const pay = await call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: { partner_id: 'p-coastal', method: 'neft', rupees: 21830, received_at: '2026-11-30', matched_to: [inv.ref] },
+  });
+  await call(app, 'POST', `/api/payments/${pay.body.receipt_ref}/reverse`, {
+    as: 'accounts', body: { reason: 'matched to the wrong partner' },
+  });
+
+  const { body } = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
+  assert.equal(body.receipts.length, 2);
+  assert.ok(body.receipts.some((x) => x.reverses));
+  // Net nil received, and the invoice is owed in full again.
+  assert.equal(body.received_paise, 0);
+  assert.equal(body.closing_paise, 2183000);
+});
+
+test('a partner reads its own statement and no other', async () => {
+  const { app } = seed();
+  await raise(app);
+  const mine = await call(app, 'GET', '/api/statements/p-coastal', { as: 'partnerA' });
+  assert.equal(mine.status, 200);
+  assert.equal(mine.body.partner.ref, 'CP-0001');
+
+  const theirs = await call(app, 'GET', '/api/statements/p-northline', { as: 'partnerA' });
+  assert.equal(theirs.status, 404);
+});
+
+test('Logistics has no business with a statement', async () => {
+  const { app } = seed();
+  const r = await call(app, 'GET', '/api/statements/p-coastal', { as: 'logistics' });
+  assert.ok(r.status === 403 || r.status === 404);
+});
+
+test('an invoice line is in a register, so nothing can rewrite the billing', async () => {
+  const { app, store } = seed();
+  const inv = (await raise(app)).body;
+  // There is no route that edits an invoice line.
+  const r = await call(app, 'POST', `/api/invoice-lines/${inv.ref}`, {
+    as: 'accounts', body: { rate_paise: 1 },
+  });
+  assert.equal(r.status, 404);
+  assert.equal(store._data.invoice_lines[0].rate_paise, 1850000);
+});

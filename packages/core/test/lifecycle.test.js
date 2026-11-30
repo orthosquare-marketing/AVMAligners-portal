@@ -1,0 +1,279 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  canMove, move, nextStates, statesOf, LIFECYCLES, CODES,
+} from '../src/index.js';
+import { USERS, CASES, PLANS, PARTNERS, LOTS, MACHINES, INVOICES, BOXES, TICKETS, NOW } from './fixtures.js';
+
+// --- the table itself ------------------------------------------------------
+
+test('every move in every lifecycle names states that exist', () => {
+  for (const [entity, spec] of Object.entries(LIFECYCLES)) {
+    assert.ok(spec.states.includes(spec.start), `${entity}: start state is not in states`);
+    for (const m of spec.moves) {
+      assert.ok(spec.states.includes(m.to), `${entity}: unknown target ${m.to}`);
+      for (const f of m.from) {
+        assert.ok(spec.states.includes(f), `${entity}: unknown source ${f}`);
+      }
+    }
+  }
+});
+
+test('there is no delete anywhere — every ending is a state', () => {
+  for (const [entity, spec] of Object.entries(LIFECYCLES)) {
+    for (const m of spec.moves) {
+      assert.notEqual(m.to, 'deleted_record', `${entity} has a delete`);
+    }
+  }
+  // The one 'deleted' state in the system is a scan file after 180 days,
+  // which is a retention rule, not a user deleting a record.
+  assert.ok(statesOf('scan_file').includes('deleted'));
+  assert.ok(!statesOf('case').includes('deleted'));
+  assert.ok(!statesOf('invoice').includes('deleted'));
+});
+
+// --- the four refusals, in the order a person reads them -------------------
+
+test('a state the entity never has is refused', () => {
+  const r = canMove('case', CASES.ok, 'shipped', USERS.admin);
+  assert.equal(r.code, CODES.UNKNOWN_STATE);
+  assert.match(r.reason, /never in a state called shipped/);
+});
+
+test('a real state reached by no move is refused', () => {
+  const r = canMove('plan', PLANS.bareDraft, 'draft', USERS.planner);
+  assert.equal(r.code, CODES.NO_SUCH_MOVE);
+  assert.match(r.reason, /already draft/);
+});
+
+test('the right move from the wrong state names the states it does start from', () => {
+  const r = canMove('case', CASES.ok, 'in_production', USERS.prodHead);
+  assert.equal(r.code, CODES.WRONG_STATE);
+  assert.match(r.reason, /from approved, not from created/);
+});
+
+test('the right move by the wrong role names who does make it', () => {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.planner, {
+    password_reentered: true, approver_name: 'x', payload_fingerprint: 'y',
+  });
+  assert.equal(r.code, CODES.NOT_YOURS_TO_MOVE);
+  assert.match(r.reason, /is for orthodontist/);
+});
+
+// --- the rule the whole chain exists for -----------------------------------
+
+test('nothing is made for a case whose plan has no approval', () => {
+  const r = canMove('print_order', { state: 'scheduled' }, 'printing', USERS.operator, {
+    plan: PLANS.bareDraft, lots: [LOTS.inUse],
+  });
+  assert.ok(!r.ok);
+  assert.match(r.reason, /no medicolegal approval/);
+});
+
+test('a plan marked approved with no sealed approval is not trusted', () => {
+  const r = canMove('print_order', { state: 'scheduled' }, 'printing', USERS.operator, {
+    plan: PLANS.approvedUnsealed, lots: [LOTS.inUse],
+  });
+  assert.ok(!r.ok);
+  assert.match(r.reason, /carries no sealed approval/);
+});
+
+test('a properly approved plan lets production start', () => {
+  const r = canMove('print_order', { state: 'scheduled' }, 'printing', USERS.operator, {
+    plan: PLANS.approved, lots: [LOTS.inUse],
+  });
+  assert.ok(r.ok, r.reason);
+});
+
+// --- approval is personal --------------------------------------------------
+
+test('an approval without the password re-entered is refused', () => {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.orthodontist, {
+    approver_name: 'Dr A', payload_fingerprint: 'abc',
+  });
+  assert.ok(!r.ok);
+  assert.match(r.reason, /password re-entered/);
+});
+
+test('an approval without a fingerprint of what was approved is refused', () => {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.orthodontist, {
+    password_reentered: true, approver_name: 'Dr A',
+  });
+  assert.ok(!r.ok);
+  assert.match(r.reason, /fingerprint/);
+});
+
+test('a complete approval passes', () => {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.orthodontist, {
+    password_reentered: true, approver_name: 'Dr A', payload_fingerprint: 'abc',
+  });
+  assert.ok(r.ok, r.reason);
+});
+
+// --- the planted faults, one by one ---------------------------------------
+
+test('a case with no prescription cannot be marked records complete', () => {
+  const r = canMove('case', CASES.noRx, 'records_complete', USERS.partnerA);
+  assert.match(r.reason, /no prescription/);
+});
+
+test('a case with nothing uploaded cannot be marked records complete', () => {
+  const r = canMove('case', CASES.noRecords, 'records_complete', USERS.partnerB);
+  assert.match(r.reason, /No records have been uploaded/);
+});
+
+test('an onboarding missing its non-disclosure agreement cannot go live', () => {
+  const r = canMove('partner', PARTNERS.dentique, 'live', USERS.admin);
+  assert.match(r.reason, /cannot go live without: nda/);
+});
+
+test('an unreviewed onboarding cannot go live', () => {
+  const r = canMove('partner', PARTNERS.smilenest, 'live', USERS.admin);
+  assert.match(r.reason, /has not reviewed/);
+});
+
+test('a lot with no test certificate is not released into use', () => {
+  const r = canMove('material_lot', LOTS.refused, 'in_use', USERS.inventory);
+  assert.match(r.reason, /without its test certificate/);
+});
+
+test('a lot on hold cannot go into a batch', () => {
+  const r = canMove('batch', { state: 'open' }, 'printing', USERS.operator, {
+    lots: [LOTS.onHold], machine: MACHINES.trimmer1, now: NOW,
+  });
+  assert.match(r.reason, /LOT-2611-C is on_hold/);
+});
+
+test('a machine past its calibration date cannot be used', () => {
+  const r = canMove('batch', { state: 'open' }, 'printing', USERS.operator, {
+    lots: [LOTS.inUse], machine: MACHINES.trimmer2, now: NOW,
+  });
+  assert.match(r.reason, /past its calibration date/);
+});
+
+test('a box with no pack photograph is not closed', () => {
+  const r = canMove('box', BOXES.building, 'closed', USERS.dispatch, {
+    quality_results: [{ result: 'pass' }],
+  });
+  assert.match(r.reason, /photograph of what went into it/);
+});
+
+test('a box with failed sets is not closed, and the count is named', () => {
+  const r = canMove('box', { ...BOXES.building, pack_photo: 'ph' }, 'closed', USERS.dispatch, {
+    quality_results: [{ result: 'pass' }, { result: 'reject' }, { result: 'reject' }],
+  });
+  assert.match(r.reason, /2 sets did not pass quality/);
+});
+
+test('a box with no waybill is not handed over', () => {
+  const r = canMove('box', BOXES.closed, 'handed_over', USERS.dispatch);
+  assert.match(r.reason, /without a waybill/);
+});
+
+test('an invoice with no e-invoice number cannot be filed', () => {
+  const r = canMove('invoice', INVOICES.raised, 'filed', USERS.accounts);
+  assert.match(r.reason, /no e-invoice number/);
+});
+
+test('an invoice is not marked paid until it is fully matched', () => {
+  const short = canMove('invoice', INVOICES.sent, 'paid', USERS.accounts, { matched_paise: 1000000 });
+  assert.match(short.reason, /not fully paid: 1000000 of 1240000/);
+  const full = canMove('invoice', INVOICES.sent, 'paid', USERS.accounts, { matched_paise: 1240000 });
+  assert.ok(full.ok, full.reason);
+});
+
+test('a cancelled invoice names its replacement', () => {
+  const r = canMove('invoice', INVOICES.raised, 'cancelled', USERS.accounts, {
+    reason: 'wrong price list applied',
+  });
+  assert.match(r.reason, /names the invoice that replaces it/);
+});
+
+test('a ticket reopens within the window and not after it', () => {
+  assert.ok(canMove('ticket', TICKETS.closedRecently, 'reopened', USERS.partnerA, { now: NOW }).ok);
+  const late = canMove('ticket', TICKETS.closedLongAgo, 'reopened', USERS.support, { now: NOW });
+  assert.match(late.reason, /reopens within 7 days/);
+});
+
+test('a print order cannot be cancelled once sets are made', () => {
+  const r = canMove('print_order', { state: 'scheduled' }, 'cancelled', USERS.prodHead, {
+    reason: 'partner asked to stop', sets_made: 4,
+  });
+  assert.match(r.reason, /sets have already been made/);
+});
+
+test('a non-conformance closes only with evidence', () => {
+  const r = canMove('nonconformance', { state: 'checked', evidence: [] }, 'closed', USERS.quality);
+  assert.match(r.reason, /evidence that the action worked/);
+});
+
+// --- a change with no reason ----------------------------------------------
+
+test('a state change that needs a reason refuses a blank one', () => {
+  const r = canMove('partner', { ...PARTNERS.coastal, state: 'live' }, 'on_hold', USERS.admin, {
+    reason: 'x',
+  });
+  assert.match(r.reason, /at least five characters/);
+});
+
+// --- the patch the move produces ------------------------------------------
+
+test('a move returns a patch and an audit event, and writes nothing itself', () => {
+  const r = move('case', CASES.ok, 'records_complete', USERS.partnerA, { now: NOW });
+  assert.ok(r.ok);
+  assert.equal(r.patch.state, 'records_complete');
+  assert.equal(r.patch.state_changed_at, NOW);
+  assert.equal(r.patch.state_changed_by, 'u-07');
+  assert.equal(r.audit.before, 'created');
+  assert.equal(r.audit.after, 'records_complete');
+  // The readable reference, not the database id — that is what a person
+  // searches the trail with.
+  assert.equal(r.audit.id, 'AVM-2026-0884');
+  assert.equal(r.audit.entity_id, 'c-884');
+  // The fixture is untouched.
+  assert.equal(CASES.ok.state, 'created');
+});
+
+// --- what the interface draws ---------------------------------------------
+
+test('next states offers only what this user could do', () => {
+  const forPartner = nextStates('case', CASES.ok, USERS.partnerA, { now: NOW }).map((x) => x.to);
+  assert.ok(forPartner.includes('records_complete'));
+  assert.ok(!forPartner.includes('in_production'));
+
+  const forAccounts = nextStates('case', CASES.ok, USERS.accounts, { now: NOW });
+  assert.equal(forAccounts.length, 0, 'Accounts moves no case');
+});
+
+// --- the system owner -----------------------------------------------------
+
+test('Super Admin may make any move, because otherwise it can move nothing', () => {
+  // Every `by` list names the desk that owns the move, and none of them names
+  // super_admin. Without an explicit rule the one account that has to be able
+  // to unstick anything could not move a case out of 'created'.
+  assert.ok(canMove('case', CASES.ok, 'records_complete', USERS.super).ok);
+  assert.ok(canMove('partner', { ...PARTNERS.coastal, state: 'live' }, 'on_hold', USERS.super,
+    { reason: 'a reason long enough' }).ok);
+  assert.ok(canMove('batch', { state: 'open' }, 'printing', USERS.super, {
+    lots: [LOTS.inUse], machine: MACHINES.trimmer1, now: NOW,
+  }).ok);
+});
+
+test('Super Admin still cannot seal an approval', () => {
+  // Seniority does not buy the medicolegal approval. It is the orthodontist's
+  // and nobody else's, at any level.
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.super, {
+    password_reentered: true, approver_name: 'Super Admin', payload_fingerprint: 'x',
+  });
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.NOT_YOURS_TO_MOVE);
+  assert.match(r.reason, /is for orthodontist/);
+});
+
+test('the guards still apply to Super Admin', () => {
+  // Being able to make the move is not being able to skip the conditions.
+  const r = canMove('case', CASES.noRx, 'records_complete', USERS.super);
+  assert.ok(!r.ok);
+  assert.match(r.reason, /no prescription/);
+});

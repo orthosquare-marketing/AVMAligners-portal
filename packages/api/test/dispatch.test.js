@@ -1,0 +1,328 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { portal, call, SEED } from './harness.js';
+
+const seed = () => portal({
+  seed: {
+    ...SEED,
+    quality_results: [
+      { _id: 'q-1', set_id: 'S-1', result: 'pass', case_id: 'c-869', batch_id: 'bt-1',
+        at: new Date(), actor_id: 'u-15', actor_role: 'quality', created_by: 'u-15', release: 't' },
+      { _id: 'q-2', set_id: 'S-2', result: 'pass', case_id: 'c-869', batch_id: 'bt-1',
+        at: new Date(), actor_id: 'u-15', actor_role: 'quality', created_by: 'u-15', release: 't' },
+      // The case with a reject still in it.
+      { _id: 'q-3', set_id: 'S-9', result: 'reject', defect: 'sharp edge',
+        case_id: 'c-884', batch_id: 'bt-2',
+        at: new Date(), actor_id: 'u-15', actor_role: 'quality', created_by: 'u-15', release: 't' },
+    ],
+    documents: [
+      { _id: 'd-v2', number: 'WI-014', title: 'Trimming', version: '2', state: 'live',
+        station: 'trim-1', approved_by: 'u-13', training_records: [],
+        created_at: new Date('2026-06-01'), created_by: 'u-13' },
+      { _id: 'd-v3', number: 'WI-014', title: 'Trimming', version: '3', state: 'draft',
+        station: 'trim-1', training_records: [],
+        created_at: new Date('2026-11-20'), created_by: 'u-13' },
+    ],
+  },
+});
+
+const makeBox = (app, caseId = 'c-869') => call(app, 'POST', '/api/boxes', {
+  as: 'dispatch',
+  body: { case_id: caseId, set_from: 1, set_to: 18, packaging_type: 'standard' },
+});
+
+// --- boxes ----------------------------------------------------------------
+
+test('a box is not closed without a photograph of what went into it', async () => {
+  const { app } = seed();
+  const box = await makeBox(app);
+  assert.equal(box.status, 201);
+  assert.equal(box.body.state, 'building');
+
+  const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+    as: 'dispatch', body: { to: 'closed' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /photograph of what went into it/);
+});
+
+test('a box with a failed set is not closed, and the count is named', async () => {
+  const { app } = seed();
+  const box = await makeBox(app, 'c-884');
+  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
+    as: 'dispatch', body: { pack_photo: 'ph-1', weight_grams: 240 },
+  });
+  const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+    as: 'dispatch', body: { to: 'closed' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /1 set did not pass quality/);
+});
+
+test('a packed box whose sets all passed is closed', async () => {
+  const { app } = seed();
+  const box = await makeBox(app);
+  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
+    as: 'dispatch', body: { pack_photo: 'ph-1', weight_grams: 240 },
+  });
+  const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+    as: 'dispatch', body: { to: 'closed' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'closed');
+});
+
+test('a closed box is not repacked', async () => {
+  const { app } = seed();
+  const box = await makeBox(app);
+  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
+    as: 'dispatch', body: { pack_photo: 'ph-1' },
+  });
+  await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, { as: 'dispatch', body: { to: 'closed' } });
+  const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
+    as: 'dispatch', body: { pack_photo: 'ph-2' },
+  });
+  assert.equal(r.status, 409);
+});
+
+test('a partner sees its own boxes and no other', async () => {
+  const { app } = seed();
+  await makeBox(app);
+  const mine = await call(app, 'GET', '/api/boxes', { as: 'partnerA' });
+  assert.equal(mine.status, 200);
+  for (const b of mine.body.rows) assert.equal(b.partner_id, 'p-coastal');
+
+  const theirs = await call(app, 'GET', '/api/boxes', { as: 'partnerB' });
+  assert.equal(theirs.body.rows.length, 0);
+});
+
+// --- hand-over ------------------------------------------------------------
+
+async function closedBox(app) {
+  const box = await makeBox(app);
+  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
+    as: 'dispatch', body: { pack_photo: 'ph-1', weight_grams: 240 },
+  });
+  await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, { as: 'dispatch', body: { to: 'closed' } });
+  return box.body.ref;
+}
+
+test('only a closed box is handed over, and the hand-over is recorded', async () => {
+  const { app, store } = seed();
+
+  const open = await makeBox(app);
+  const early = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch',
+    body: { box_ref: open.body.ref, courier: 'Bluedart', waybill: 'BD00001' },
+  });
+  assert.equal(early.status, 409);
+  assert.match(early.body.error, /Only a closed box/);
+
+  const ref = await closedBox(app);
+  const r = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch',
+    body: { box_ref: ref, courier: 'Bluedart', waybill: 'BD00002', received_by: 'R. Kumar' },
+  });
+  assert.equal(r.status, 201);
+  assert.match(r.body.ref, /^CN-\d{6}$/);
+
+  const handover = store._data.hand_overs.at(-1);
+  assert.equal(handover.box_ref, ref);
+  assert.equal(handover.waybill, 'BD00002');
+  assert.equal(handover.received_by, 'R. Kumar');
+  assert.equal(handover.pack_photo, 'ph-1');
+  assert.equal(store._data.boxes.find((b) => b.ref === ref).state, 'handed_over');
+});
+
+test('the same waybill cannot be on two consignments', async () => {
+  const { app } = seed();
+  const a = await closedBox(app);
+  const b = await closedBox(app);
+  await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch', body: { box_ref: a, courier: 'Bluedart', waybill: 'BD00003' },
+  });
+  const clash = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch', body: { box_ref: b, courier: 'Bluedart', waybill: 'BD00003' },
+  });
+  assert.equal(clash.status, 409);
+  assert.match(clash.body.error, /already on another consignment/);
+});
+
+// --- tracking -------------------------------------------------------------
+
+test('courier scans are appended, and the latest does not erase the last', async () => {
+  const { app, store } = seed();
+  const ref = await closedBox(app);
+  const cn = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch', body: { box_ref: ref, courier: 'Bluedart', waybill: 'BD00004' },
+  });
+
+  for (const [status, at] of [['picked up', '2026-11-28'], ['in transit', '2026-11-29'], ['out for delivery', '2026-11-30']]) {
+    const r = await call(app, 'POST', `/api/consignments/${cn.body.ref}/event`, {
+      as: 'logistics', body: { status, location: 'Chennai', courier_at: at },
+    });
+    assert.equal(r.status, 201);
+  }
+  assert.equal(store._data.tracking_events.length, 3);
+
+  const read = await call(app, 'GET', `/api/consignments/${cn.body.ref}`, { as: 'logistics' });
+  assert.equal(read.body.events.length, 3);
+  assert.equal(read.body.events[0].status, 'picked up');
+});
+
+test('a status word is not proof — the proof of delivery is', async () => {
+  const { app, store } = seed();
+  const ref = await closedBox(app);
+  const cn = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch', body: { box_ref: ref, courier: 'Bluedart', waybill: 'BD00005' },
+  });
+
+  // A courier saying "delivered" is not the same as evidence of it.
+  await call(app, 'POST', `/api/consignments/${cn.body.ref}/event`, {
+    as: 'logistics', body: { status: 'delivered', courier_at: '2026-11-30' },
+  });
+  assert.equal(store._data.consignments.find((c) => c.ref === cn.body.ref).delivered_at, null);
+
+  await call(app, 'POST', `/api/consignments/${cn.body.ref}/event`, {
+    as: 'logistics',
+    body: { status: 'delivered', courier_at: '2026-11-30', proof_of_delivery: 'sig-9912' },
+  });
+  const row = store._data.consignments.find((c) => c.ref === cn.body.ref);
+  assert.ok(row.delivered_at);
+  assert.equal(row.proof_of_delivery, 'sig-9912');
+});
+
+test('a claim is recorded and says the window is undecided', async () => {
+  const { app } = seed();
+  const ref = await closedBox(app);
+  const cn = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch', body: { box_ref: ref, courier: 'Bluedart', waybill: 'BD00006' },
+  });
+  const r = await call(app, 'POST', `/api/consignments/${cn.body.ref}/claim`, {
+    as: 'logistics', body: { claim_ref: 'CLM-771', reason: 'box arrived crushed, two trays unusable' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.claim_ref, 'CLM-771');
+  assert.match(r.body.note, /courier_claim_window_days.*has not been decided/);
+});
+
+// --- tickets --------------------------------------------------------------
+
+test('a partner raises a ticket and it carries their partner', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/tickets', {
+    as: 'partnerA',
+    body: { type: 'product', subject: 'Sharp edges on the last box', body: 'Three trays, distal of 16.' },
+  });
+  assert.equal(r.status, 201);
+  assert.match(r.body.ref, /^TKT-\d{5}$/);
+  assert.equal(r.body.partner_id, 'p-coastal');
+  assert.equal(r.body.state, 'open');
+});
+
+test('a staff ticket carries no partner, so the two lists stay apart', async () => {
+  const { app } = seed();
+  const staff = await call(app, 'POST', '/api/tickets', {
+    as: 'support', body: { type: 'building', subject: 'Air conditioning out in trimming' },
+  });
+  assert.equal(staff.body.partner_id, null);
+
+  const partnerSees = await call(app, 'GET', '/api/tickets', { as: 'partnerA' });
+  assert.ok(!partnerSees.body.rows.some((t) => t.ref === staff.body.ref));
+});
+
+test('a ticket is not resolved without saying what was done', async () => {
+  const { app } = seed();
+  const t = await call(app, 'POST', '/api/tickets', {
+    as: 'partnerA', body: { type: 'product', subject: 'Sharp edges on the last box' },
+  });
+  await call(app, 'POST', `/api/tickets/${t.body.ref}/state`, { as: 'support', body: { to: 'acknowledged' } });
+
+  const bare = await call(app, 'POST', `/api/tickets/${t.body.ref}/state`, {
+    as: 'support', body: { to: 'resolved' },
+  });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /without saying what was done/);
+
+  const done = await call(app, 'POST', `/api/tickets/${t.body.ref}/state`, {
+    as: 'support',
+    body: { to: 'resolved', resolution: 'blade changed on Trimmer 1, replacement trays sent' },
+  });
+  assert.equal(done.status, 200);
+});
+
+test('a partner may reopen but may not close', async () => {
+  const { app } = seed();
+  const t = await call(app, 'POST', '/api/tickets', {
+    as: 'partnerA', body: { type: 'product', subject: 'Sharp edges on the last box' },
+  });
+  const close = await call(app, 'POST', `/api/tickets/${t.body.ref}/state`, {
+    as: 'partnerA', body: { to: 'acknowledged' },
+  });
+  assert.equal(close.status, 403);
+});
+
+// --- controlled documents -------------------------------------------------
+
+test('issuing a version withdraws the one it replaces, and both are recorded', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/documents/WI-014/3/issue', {
+    as: 'quality', body: { station: 'trim-1' },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'live');
+  assert.equal(r.body.withdrew, '2');
+
+  // Two rows in R11, in that order. "We replaced it" is not the same claim
+  // as "the old one was withdrawn on this date".
+  const issues = store._data.document_issues;
+  assert.equal(issues.length, 2);
+  assert.equal(issues[0].action, 'withdrawn');
+  assert.equal(issues[0].version, '2');
+  assert.equal(issues[1].action, 'reissued');
+  assert.equal(issues[1].version, '3');
+  assert.equal(issues[1].supersedes_version, '2');
+
+  // And version 2 is no longer live.
+  assert.equal(store._data.documents.find((d) => d._id === 'd-v2').state, 'superseded');
+});
+
+test('a withdrawn document is never issued again', async () => {
+  const { app, store } = seed();
+  store._data.documents.find((d) => d._id === 'd-v2').state = 'withdrawn';
+  const r = await call(app, 'POST', '/api/documents/WI-014/2/issue', { as: 'quality', body: {} });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /never issued again. Raise a new version/);
+});
+
+test('the same number and version cannot exist twice', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/documents', {
+    as: 'quality', body: { number: 'WI-014', title: 'Trimming', version: '3' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /already exists/);
+});
+
+test('what was live on a given day is answerable from the register', async () => {
+  const { app } = seed();
+  await call(app, 'POST', '/api/documents/WI-014/3/issue', { as: 'quality', body: { station: 'trim-1' } });
+
+  const { status, body } = await call(app, 'GET', '/api/documents/WI-014/history', { as: 'quality' });
+  assert.equal(status, 200);
+  assert.equal(body.answered_from, 'registers');
+  assert.equal(body.issues.length, 2);
+  assert.equal(body.issues.at(-1).version, '3');
+});
+
+test('training records are kept against the version', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/documents/WI-014/3/trained', {
+    as: 'quality', body: { user_id: 'u-14', on: '2026-11-21' },
+  });
+  const doc = store._data.documents.find((d) => d._id === 'd-v3');
+  assert.equal(doc.training_records.length, 1);
+  assert.equal(doc.training_records[0].user_id, 'u-14');
+  assert.equal(doc.training_records[0].recorded_by, 'u-15');
+});

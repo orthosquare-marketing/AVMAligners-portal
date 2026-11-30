@@ -1,0 +1,193 @@
+// The one seam between the rules and the database.
+//
+// Routes never touch mongoose. They take a store with six methods, and there
+// are two implementations: mongoStore, which is what runs, and memoryStore,
+// which is what the tests run against. That is the whole reason the route
+// tests need nothing installed and nothing listening on 27017.
+//
+// This is not an abstraction for its own sake. It is narrow on purpose — six
+// methods, no query builder, no chaining — because a seam wide enough to
+// express anything is a second database layer to maintain. Anything a route
+// cannot say in these six methods is a sign the route is doing too much.
+
+import mongoose from 'mongoose';
+import { isDenied } from '@avm/core';
+
+// A denied scope fragment must never reach a database. It carries a key no
+// document has, so it would match nothing anyway, but relying on that is
+// relying on a coincidence: we check and return empty.
+const blocked = (query) => isDenied(query);
+
+// Fields a schema marks `select: false`. The database leaves them out unless
+// they are asked for by name, and the stand-in below does the same, so code
+// that forgets to ask fails a test here rather than at a sign-in screen.
+// There is exactly one, and it is the password hash.
+const WITHHELD = ['password_hash'];
+
+const without = (doc) => {
+  if (!doc) return doc;
+  const out = { ...doc };
+  for (const f of WITHHELD) delete out[f];
+  return out;
+};
+
+export function mongoStore(models) {
+  const of = (collection) => {
+    const M = models[collection];
+    if (!M) throw new Error(`No model for ${collection}`);
+    return M;
+  };
+
+  // An id of the wrong shape names nothing, so a lookup by one finds nothing.
+  // Mongoose raises a CastError instead, which a route reads as a fault and
+  // answers "something went wrong" — when the honest answer is "no such
+  // record", which is what the route is already written to handle and what
+  // the in-memory store has always said.
+  const nothingFound = (e, empty) => {
+    if (e?.name === 'CastError') return empty;
+    throw e;
+  };
+
+  return {
+    name: 'mongo',
+
+    async find(collection, query, { sort = { created_at: -1 }, skip = 0, limit = 25 } = {}) {
+      if (blocked(query)) return { rows: [], total: 0 };
+      const M = of(collection);
+      try {
+        const [rows, total] = await Promise.all([
+          M.find(query).sort(sort).skip(skip).limit(limit).lean(),
+          M.countDocuments(query),
+        ]);
+        return { rows, total };
+      } catch (e) { return nothingFound(e, { rows: [], total: 0 }); }
+    },
+
+    // `secret: true` is how the sign-in path asks for the password hash,
+    // which the schema otherwise withholds. Nothing else passes it, and the
+    // hash never leaves auth.js.
+    async findOne(collection, query, { secret = false } = {}) {
+      if (blocked(query)) return null;
+      const q = of(collection).findOne(query);
+      if (secret) q.select(`+${WITHHELD.join(' +')}`);
+      try {
+        return await q.lean();
+      } catch (e) { return nothingFound(e, null); }
+    },
+
+    async insert(collection, doc) {
+      const created = await of(collection).create(doc);
+      return created.toObject();
+    },
+
+    async update(collection, query, patch) {
+      if (blocked(query)) return null;
+      try {
+        return await of(collection).findOneAndUpdate(query, { $set: patch }, { new: true }).lean();
+      } catch (e) { return nothingFound(e, null); }
+    },
+
+    // The reference counter. One atomic step, so two people creating a case
+    // in the same second cannot both be handed AVM-2026-0884.
+    async nextSeq(key) {
+      const doc = await of('sequences').findOneAndUpdate(
+        { key },
+        { $inc: { next: 1 }, $setOnInsert: { key } },
+        { new: true, upsert: true },
+      ).lean();
+      return doc.next;
+    },
+
+    connected() {
+      return mongoose.connection.readyState === 1;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The in-memory stand-in.
+//
+// It holds plain objects and understands the small part of the query language
+// the routes actually use: equality, $in, $or, $gte and $lte. Nothing more —
+// if a route needs more than this, the route is doing work that belongs in a
+// rule or an aggregation, and the test failing is the right outcome.
+// ---------------------------------------------------------------------------
+
+export function memoryStore(seed = {}) {
+  const data = {};
+  for (const [k, v] of Object.entries(seed)) data[k] = v.map((d) => ({ ...d }));
+  const seqs = {};
+
+  const rows = (c) => (data[c] ??= []);
+
+  const matchValue = (value, cond) => {
+    if (cond && typeof cond === 'object' && !Array.isArray(cond) && !(cond instanceof Date)) {
+      if ('$in' in cond) {
+        const want = cond.$in;
+        return Array.isArray(value)
+          ? value.some((v) => want.includes(v))
+          : want.includes(value);
+      }
+      if ('$ne' in cond) return value !== cond.$ne;
+      if ('$exists' in cond) return (value !== undefined) === cond.$exists;
+      if ('$gte' in cond && !(new Date(value) >= new Date(cond.$gte))) return false;
+      if ('$lte' in cond && !(new Date(value) <= new Date(cond.$lte))) return false;
+      if ('$gte' in cond || '$lte' in cond) return true;
+      throw new Error(`memoryStore does not understand ${JSON.stringify(cond)}`);
+    }
+    return Array.isArray(value) ? value.includes(cond) : value === cond;
+  };
+
+  const matches = (doc, query) =>
+    Object.entries(query).every(([key, cond]) => {
+      if (key === '$or') return cond.some((q) => matches(doc, q));
+      if (key === '_scope_denied') return false;
+      return matchValue(doc[key], cond);
+    });
+
+  return {
+    name: 'memory',
+    _data: data,
+
+    async find(collection, query, { sort, skip = 0, limit = 25 } = {}) {
+      if (blocked(query)) return { rows: [], total: 0 };
+      let found = rows(collection).filter((d) => matches(d, query));
+      if (sort) {
+        const [key, dir] = Object.entries(sort)[0];
+        found = [...found].sort((a, b) =>
+          (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * (dir < 0 ? -1 : 1));
+      }
+      return { rows: found.slice(skip, skip + limit).map(without), total: found.length };
+    },
+
+    async findOne(collection, query, { secret = false } = {}) {
+      if (blocked(query)) return null;
+      const d = rows(collection).find((x) => matches(x, query));
+      if (!d) return null;
+      return secret ? { ...d } : without(d);
+    },
+
+    async insert(collection, doc) {
+      const created = { _id: `${collection}-${rows(collection).length + 1}`, ...doc };
+      rows(collection).push(created);
+      return { ...created };
+    },
+
+    async update(collection, query, patch) {
+      if (blocked(query)) return null;
+      const d = rows(collection).find((x) => matches(x, query));
+      if (!d) return null;
+      Object.assign(d, patch);
+      return { ...d };
+    },
+
+    async nextSeq(key) {
+      seqs[key] = (seqs[key] ?? 0) + 1;
+      return seqs[key];
+    },
+
+    connected() {
+      return true;
+    },
+  };
+}

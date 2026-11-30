@@ -1,0 +1,462 @@
+// The operational collections.
+//
+// These change, which is what separates them from the registers. A case moves
+// through its states, a lot runs low, an invoice gets paid. What they never
+// do is disappear: the state enum comes from the spine, and no state in the
+// spine is "deleted".
+//
+// Indexes are declared with the field, not added later when the portal gets
+// slow. Every one of them exists because a specific screen runs that query:
+// the partner's case list, the orthodontist's approval queue, the floor's
+// batch board, Accounts' overdue list. An index nobody can name a screen for
+// is not here.
+
+import mongoose from 'mongoose';
+import {
+  STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
+  softState, paise,
+} from './common.js';
+
+const { Schema } = mongoose;
+
+function model(name, collection, fields, indexes = []) {
+  const schema = new Schema({ ...STAMP, ...fields }, { collection, versionKey: false });
+  schema.set('strict', 'throw');
+  for (const [spec, opts] of indexes) schema.index(spec, opts ?? {});
+  return mongoose.models[name] ?? mongoose.model(name, schema);
+}
+
+// --- access ---------------------------------------------------------------
+
+export const User = model('User', 'users', {
+  ...softState('user'),
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  // Never the password itself, never a temporary password, never a token.
+  // A temporary password is returned once in the response that creates the
+  // user and is not kept anywhere.
+  password_hash: { type: String, required: true, select: false },
+  role: { type: String, required: true, index: true },
+  level: { type: Number, required: true },
+  partner_id: { type: String, default: null, index: true },
+  territories: { type: [String], default: [] },
+  stations: { type: [String], default: [] },
+  last_signed_in_at: { type: Date, default: null },
+  // A temporary password is good for one sign-in. Until it is changed, the
+  // token carries a flag and the portal lets the person do nothing but change
+  // it.
+  must_change_password: { type: Boolean, default: false },
+  // Repeated wrong passwords lock the account for a while. Both of these are
+  // written on every sign-in attempt, so a schema without them means a
+  // lockout that quietly never happens.
+  failed_sign_ins: { type: Number, default: 0 },
+  locked_until: { type: Date, default: null },
+}, [
+  [{ role: 1, state: 1 }],                     // the user list, filtered
+]);
+
+// --- partners -------------------------------------------------------------
+
+export const Partner = model('Partner', 'partners', {
+  ...softState('partner'),
+  ...TERRITORY_SCOPE,
+  ref: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  // Distributor, channel partner and OEM partner are the same thing under
+  // three names. Branded or white label is a setting on the account, not a
+  // different kind of account.
+  type: { type: String, enum: ['distributor', 'channel_partner', 'oem'], required: true },
+  white_label: { type: Boolean, default: false },
+  brand_profile: { type: String, default: null },
+  city: { type: String, index: true },
+  gstin: { type: String, default: null },
+  agreement: { type: String, default: null },
+  nda: { type: String, default: null },
+  price_list_id: { type: String, default: null },
+  credit_limit_paise: paise(),
+  payment_terms_days: { type: Number, default: null },   // null until decided
+  reviewed_by: { type: String, default: null },
+  reviewed_at: { type: Date, default: null },
+  review_note: { type: String, default: null },
+  supply_type_default: { type: String, enum: ['full', 'phased'], default: 'full' },
+}, [
+  [{ territory: 1, state: 1 }],                // the sales head's partner list
+  [{ name: 'text', city: 'text' }],            // the search box
+]);
+
+export const Dentist = model('Dentist', 'dentists', {
+  ...softState('dentist'),
+  ...PARTNER_SCOPE,
+  // Every record in the portal is called by a reference a person can read
+  // aloud, and this one is allocated when the dentist is created.
+  ref: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  registration_number: { type: String },
+  clinic: { type: String },
+  city: { type: String },
+}, [
+  [{ partner_id: 1, state: 1 }],
+]);
+
+export const Patient = model('Patient', 'patients', {
+  ...softState('patient'),
+  ...PARTNER_SCOPE,
+  ref: { type: String, required: true, unique: true },
+  patient_code: { type: String, required: true },
+  // Required right up until a DPDP erasure, which is the one thing allowed to
+  // take it away. A flat `required: true` says the name is always there, and
+  // the law says it must be possible to remove — so the rule names the
+  // exception rather than leaving the erasure to get past it by luck.
+  patient_name: {
+    type: String,
+    required: function () { return !this.erased_at; },
+  },
+  patient_age: { type: Number },
+  guardian_name: { type: String, default: null },   // required under 18
+  consent: { type: Boolean, default: false },
+  consent_at: { type: Date, default: null },
+  // Set when a DPDP erasure is carried out. The identifying fields go; the
+  // treatment and billing record stays, as the law requires.
+  erased_at: { type: Date, default: null },
+}, [
+  [{ partner_id: 1, patient_code: 1 }, { unique: true }],
+]);
+
+// --- leads and sales ------------------------------------------------------
+
+export const Lead = model('Lead', 'leads', {
+  ...softState('lead'),
+  ...TERRITORY_SCOPE,
+  name: { type: String, required: true },
+  city: { type: String },
+  phone: { type: String },
+  source: { type: String, index: true },
+  campaign_tag: { type: String, index: true },
+  score: { type: Number, default: 0 },
+  contact_consent: { type: Boolean, default: false },
+  call_outcomes: { type: [Schema.Types.Mixed], default: [] },
+  next_follow_up: { type: Date, default: null, index: true },
+  accepted_by: { type: String, default: null },
+  lost_reason: { type: String, default: null },
+}, [
+  [{ state: 1, next_follow_up: 1 }],           // the call centre's day
+  [{ owner_id: 1, state: 1 }],                 // a sales member's list
+]);
+
+// --- cases and plans ------------------------------------------------------
+
+export const Case = model('Case', 'cases', {
+  ...softState('case'),
+  ...PARTNER_SCOPE,
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  patient_id: { type: String, required: true },
+  dentist_id: { type: String, required: true },
+  supply_type: { type: String, enum: ['full', 'phased'], required: true },
+  product: { type: String, required: true },
+  prescription: { type: String, default: null },
+  records: { type: [String], default: [] },
+  planner_id: { type: String, default: null, index: true },
+  cost_paise: paise(),
+  needed_by: { type: Date, default: null },
+}, [
+  [{ partner_id: 1, state: 1, created_at: -1 }],   // the partner's case list
+  [{ state: 1, needed_by: 1 }],                    // the planning queue
+]);
+
+export const Plan = model('Plan', 'plans', {
+  ...softState('plan'),
+  ...PARTNER_SCOPE,
+  ...TRACE,
+  version: { type: Number, required: true, default: 1 },
+  planner_id: { type: String, required: true, index: true },
+  setup_file: { type: String, default: null },
+  ipr_chart: { type: Schema.Types.Mixed, default: null },
+  attachments: { type: [Schema.Types.Mixed], default: [] },
+  staging: { type: Schema.Types.Mixed, default: null },
+  upper_count: { type: Number, default: null },
+  lower_count: { type: Number, default: null },
+  // Points at R02. A plan in state 'approved' with no approval_id is the
+  // fault the guards exist to catch, and it is never written by this system.
+  approval_id: { type: String, default: null },
+  approved_by: { type: String, default: null, index: true },
+  // When it was sealed. R02 is the record of the approval; this is the plan's
+  // own copy of the moment, so a queue can be sorted without reading the
+  // register.
+  approved_at: { type: Date, default: null },
+  superseded_by: { type: String, default: null },
+}, [
+  [{ state: 1, updated_at: 1 }],               // the orthodontist's queue
+  [{ case_id: 1, version: -1 }],
+]);
+
+// --- production -----------------------------------------------------------
+
+export const PrintOrder = model('PrintOrder', 'print_orders', {
+  ...softState('print_order'),
+  ...TRACE,
+  arch: { type: String, enum: ['upper', 'lower', 'both'], required: true },
+  set_from: { type: Number, required: true },
+  set_to: { type: Number, required: true },
+  type: { type: String, enum: ['new', 'refinement', 'remake'], required: true },
+  needed_by: { type: Date, index: true },
+  urgency: { type: String, enum: ['normal', 'urgent'], default: 'normal' },
+  sets_made: { type: Number, default: 0 },
+}, [
+  [{ state: 1, needed_by: 1 }],                // the production schedule
+]);
+
+export const Batch = model('Batch', 'batches', {
+  ...softState('batch'),
+  ...STATION_SCOPE,
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  machine_id: { type: String, required: true, index: true },
+  operator_id: { type: String, required: true, index: true },
+  started_at: { type: Date },
+  closed_at: { type: Date },
+  models_count: { type: Number, default: 0 },
+  reject_count: { type: Number, default: 0 },
+  // Which print order the batch is working through.
+  print_order_id: { type: String, default: null, index: true },
+}, [
+  [{ state: 1, started_at: -1 }],              // the floor board
+  [{ lot_ids: 1 }],                            // "which batches used this lot"
+]);
+
+export const Machine = model('Machine', 'machines', {
+  state: { type: String, enum: ['idle', 'running', 'service', 'retired'], default: 'idle', index: true },
+  state_changed_at: { type: Date, default: Date.now },
+  state_changed_by: { type: String },
+  state_reason: { type: String, default: null },
+  ...STATION_SCOPE,
+  ref: { type: String, required: true, unique: true },
+  type: { type: String, enum: ['printer', 'former', 'trimmer', 'cure'], required: true },
+  hours_run: { type: Number, default: 0 },
+  last_service: { type: Date, default: null },
+  next_service: { type: Date, default: null, index: true },
+  calibration_due: { type: Date, default: null, index: true },
+  // Traceability extended to the software version, as the architecture says.
+  // A tray made on firmware 2.1 and a tray made on 2.2 are not the same tray
+  // if 2.2 changed a cure time.
+  software_version: { type: String, default: null },
+});
+
+// --- stock and purchase ---------------------------------------------------
+
+export const MaterialLot = model('MaterialLot', 'material_lots', {
+  ...softState('material_lot'),
+  ref: { type: String, required: true, unique: true },
+  item: { type: String, required: true, index: true },
+  lot_number: { type: String, required: true },
+  supplier: { type: String, required: true },
+  received_at: { type: Date, required: true },
+  expiry: { type: Date, default: null, index: true },
+  quantity: { type: Number, required: true },
+  quantity_left: { type: Number, required: true },
+  unit: { type: String, required: true },
+  test_certificate: { type: String, default: null },
+  location: { type: String },
+}, [
+  [{ item: 1, state: 1, expiry: 1 }],          // issue the oldest first
+]);
+
+export const StockItem = model('StockItem', 'stock_items', {
+  code: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  unit: { type: String, required: true },
+  reorder_level: { type: Number, required: true },
+  on_hand: { type: Number, default: 0 },
+  location: { type: String },
+});
+
+export const PurchaseOrder = model('PurchaseOrder', 'purchase_orders', {
+  state: { type: String, enum: ['draft', 'approved', 'placed', 'part_received', 'received', 'cancelled'], default: 'draft', index: true },
+  state_changed_at: { type: Date, default: Date.now },
+  state_changed_by: { type: String },
+  state_reason: { type: String, default: null },
+  ref: { type: String, required: true, unique: true },
+  vendor_name: { type: String, required: true, index: true },
+  requisition_ref: { type: String, index: true },
+  lines: { type: [Schema.Types.Mixed], default: [] },
+  total_paise: paise(),
+  tax_paise: paise(),
+  delivery_date: { type: Date },
+  approved_by: { type: String, default: null },
+});
+
+// --- dispatch -------------------------------------------------------------
+
+export const Box = model('Box', 'boxes', {
+  ...softState('box'),
+  ...PARTNER_SCOPE,
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  set_from: { type: Number, required: true },
+  set_to: { type: Number, required: true },
+  packaging_type: { type: String, required: true },
+  pack_photo: { type: String, default: null },
+  weight_grams: { type: Number, default: null },
+  waybill: { type: String, default: null, index: true },
+}, [
+  [{ partner_id: 1, state: 1 }],               // the partner's box tracker
+  [{ state: 1, updated_at: -1 }],              // the dispatch bench
+]);
+
+export const Consignment = model('Consignment', 'consignments', {
+  ...PARTNER_SCOPE,
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  courier: { type: String, required: true, index: true },
+  waybill: { type: String, required: true, unique: true },
+  picked_up_at: { type: Date, default: null },
+  delivered_at: { type: Date, default: null },
+  proof_of_delivery: { type: String, default: null },
+  claim_ref: { type: String, default: null },
+}, [
+  [{ courier: 1, delivered_at: 1 }],           // the logistics follow-up list
+]);
+
+// --- money ----------------------------------------------------------------
+
+export const Invoice = model('Invoice', 'invoices', {
+  ...softState('invoice'),
+  ...PARTNER_SCOPE,
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  einvoice_number: { type: String, default: null },
+  total_paise: paise({ required: true }),
+  tax_paise: paise(),
+  paid_paise: paise(),
+  due_date: { type: Date, index: true },
+  cancelled_reason: { type: String, default: null },
+  replaced_by: { type: String, default: null },
+}, [
+  [{ partner_id: 1, state: 1, due_date: 1 }],  // the statement, and the chase list
+  [{ state: 1, due_date: 1 }],                 // the overdue screen
+]);
+
+export const Payment = model('Payment', 'payments', {
+  ...softState('payment'),
+  ...PARTNER_SCOPE,
+  method: { type: String, required: true },
+  reference: { type: String, index: true },
+  amount_paise: paise({ required: true }),
+  received_at: { type: Date, required: true, index: true },
+  matched_to: { type: [String], default: [] },
+  receipt_ref: { type: String, default: null },
+}, [
+  [{ partner_id: 1, state: 1 }],
+]);
+
+export const PriceList = model('PriceList', 'price_lists', {
+  state: { type: String, enum: ['draft', 'live', 'superseded'], default: 'draft', index: true },
+  state_changed_at: { type: Date, default: Date.now },
+  state_changed_by: { type: String },
+  state_reason: { type: String, default: null },
+  name: { type: String, required: true },
+  customer_type: { type: String, required: true },
+  supply_type: { type: String, required: true },
+  in_force_from: { type: Date, required: true, index: true },
+  rates: { type: [Schema.Types.Mixed], default: [] },
+  acknowledged_by: { type: [String], default: [] },
+  approved_by: { type: String, default: null },
+  // Named on the list it replaced, so an old invoice can always be traced to
+  // the list that was in force when it was raised.
+  superseded_by: { type: String, default: null },
+}, [
+  [{ customer_type: 1, supply_type: 1, state: 1, in_force_from: -1 }],
+]);
+
+// A territory is a label scope uses, with a target against it.
+export const Territory = model('Territory', 'territories', {
+  name: { type: String, required: true, unique: true },
+  owner_id: { type: String, default: null, index: true },
+  target_paise: paise(),
+  period: { type: String, required: true, index: true },
+});
+
+// --- support --------------------------------------------------------------
+
+export const Ticket = model('Ticket', 'tickets', {
+  ...softState('ticket'),
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  partner_id: { type: String, default: null, index: true },   // null for a staff ticket
+  type: { type: String, required: true, index: true },
+  raised_by: { type: String, required: true },
+  subject: { type: String, required: true },
+  body: { type: String },
+  owner_id: { type: String, default: null, index: true },
+  respond_by: { type: Date, default: null, index: true },
+  resolution: { type: String, default: null },
+  closed_at: { type: Date, default: null },
+}, [
+  [{ state: 1, respond_by: 1 }],               // the support queue by response target
+]);
+
+export const NonConformance = model('NonConformance', 'nonconformances', {
+  ...softState('nonconformance'),
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  what_happened: { type: String, required: true },
+  containment: { type: String, default: null },
+  cause: { type: String, default: null },
+  action: { type: String, default: null },
+  owner_id: { type: String, default: null, index: true },
+  due_date: { type: Date, default: null, index: true },
+  evidence: { type: [String], default: [] },
+});
+
+export const ControlledDocument = model('ControlledDocument', 'documents', {
+  state: { type: String, enum: ['draft', 'approved', 'live', 'superseded', 'withdrawn'], default: 'draft', index: true },
+  state_changed_at: { type: Date, default: Date.now },
+  state_changed_by: { type: String },
+  state_reason: { type: String, default: null },
+  number: { type: String, required: true },
+  title: { type: String, required: true },
+  version: { type: String, required: true },
+  approved_by: { type: String, default: null },
+  // The station the live version is issued to.
+  station: { type: String, default: null, index: true },
+  review_date: { type: Date, default: null, index: true },
+  training_records: { type: [Schema.Types.Mixed], default: [] },
+}, [
+  [{ number: 1, version: 1 }, { unique: true }],
+]);
+
+// --- the reference counter ------------------------------------------------
+// One document per series. A reference is allocated with a single atomic
+// findOneAndUpdate, so two people creating a case at the same moment cannot
+// be handed AVM-2026-0884 twice.
+
+// --- sessions -------------------------------------------------------------
+// Only the hash of a refresh token, never the token. A stolen database gives
+// nobody a working session. Each token works once: refreshing revokes the
+// one used and issues a new one.
+
+export const RefreshToken = model('RefreshToken', 'refresh_tokens', {
+  user_id: { type: String, required: true, index: true },
+  token_hash: { type: String, required: true, unique: true },
+  // Indexed below as a TTL index. Asking for a plain index here as well means
+  // two different definitions of expires_at_1, and whichever is built second
+  // is refused — which used to stop the whole process from starting.
+  expires_at: { type: Date, required: true },
+  revoked_at: { type: Date, default: null },
+}, [
+  // MongoDB removes expired sessions on its own, so nothing has to remember
+  // to tidy them up.
+  [{ expires_at: 1 }, { expireAfterSeconds: 0 }],
+]);
+
+export const Sequence = model('Sequence', 'sequences', {
+  key: { type: String, required: true, unique: true },
+  next: { type: Number, required: true, default: 1 },
+});
+
+export const ALL_RECORDS = {
+  User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, Batch,
+  Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
+  Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
+  Territory, RefreshToken, Sequence,
+};

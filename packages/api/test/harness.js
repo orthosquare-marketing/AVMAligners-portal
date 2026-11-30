@@ -1,0 +1,262 @@
+// A whole portal, in memory, in forty lines.
+//
+// No MongoDB, no JWT secret, no environment file, no ports to free up. The
+// app is the real app, the routes are the real routes and the rules are the
+// real rules; only the store and the token check are stood in for. That is
+// what lets a refusal be demonstrated end to end — request in, status and
+// sentence out — in a test that runs on a laptop with nothing installed.
+
+import { AuditEvent, ALL_RECORDS, ALL_REGISTERS, REGISTER_COLLECTIONS } from '@avm/schema';
+import { createApi } from '../src/app.js';
+import { memoryStore } from '../src/store.js';
+import { caseRoutes } from '../src/routes/cases.js';
+import { sessionRoutes } from '../src/routes/session.js';
+import { userRoutes, roleRoutes, auditRoutes } from '../src/routes/users.js';
+import { partnerRoutes } from '../src/routes/partners.js';
+import { printOrderRoutes, batchRoutes, machineRoutes } from '../src/routes/production.js';
+import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../src/routes/quality.js';
+import { lotRoutes, stockItemRoutes, purchaseRoutes } from '../src/routes/stock.js';
+import { boxRoutes, consignmentRoutes } from '../src/routes/dispatch.js';
+import { invoiceRoutes, paymentRoutes, statementRoutes } from '../src/routes/money.js';
+import { ticketRoutes, documentRoutes } from '../src/routes/support.js';
+import { planRoutes } from '../src/routes/plans.js';
+import { priceListRoutes, leadRoutes, territoryRoutes } from '../src/routes/commercial.js';
+import { dentistRoutes, patientRoutes } from '../src/routes/people.js';
+import { verifyAccess } from '../src/auth.js';
+
+// A real secret, only ever used by the tests, and bcrypt turned down so the
+// suite finishes in seconds rather than minutes.
+process.env.JWT_SECRET ??= 'test-secret-that-is-long-enough-to-pass-the-check';
+process.env.BCRYPT_COST ??= '4';
+
+export const USERS = {
+  // All eighteen logins. A missing one answers 401, and a test that accepts
+  // "any refusal" then passes for the wrong reason — which is how a hole
+  // stays hidden.
+  super:        { sub: 'u-01', name: 'Super Admin', role: 'super_admin', level: 100 },
+  admin:        { sub: 'u-02', name: 'Admin', role: 'admin', level: 90 },
+  management:   { sub: 'u-03', name: 'Management', role: 'management', level: 85 },
+  bizdev:       { sub: 'u-04', name: 'Call Centre', role: 'bizdev', level: 40 },
+  salesHead:    { sub: 'u-05', name: 'Namrata D.', role: 'sales_head', level: 60, territories: ['west', 'south', 'north'] },
+  salesMember:  { sub: 'u-06', name: 'Sales Member', role: 'sales_member', level: 40 },
+  partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },
+  partnerB:     { sub: 'u-08', name: 'Northline Dental', role: 'partner', level: 20, partner_id: 'p-northline' },
+  orthodontist: { sub: 'u-09', name: 'Dr. A', role: 'orthodontist', level: 60 },
+  planner:      { sub: 'u-10', name: 'Planner', role: 'planner', level: 45 },
+  purchase:     { sub: 'u-11', name: 'Purchase', role: 'purchase', level: 45 },
+  inventory:    { sub: 'u-12', name: 'Inventory', role: 'inventory', level: 45 },
+  prodHead:     { sub: 'u-13', name: 'Manthan G.', role: 'production_head', level: 60 },
+  operator:     { sub: 'u-14', name: 'Operator', role: 'operator', level: 35, stations: ['trim-1'] },
+  quality:      { sub: 'u-15', name: 'Quality Check', role: 'quality', level: 55 },
+  dispatch:     { sub: 'u-16', name: 'Dispatch', role: 'dispatch', level: 45 },
+  logistics:    { sub: 'u-17', name: 'Logistics', role: 'logistics', level: 45 },
+  accounts:     { sub: 'u-18', name: 'Accounts', role: 'accounts', level: 55 },
+  support:      { sub: 'u-19', name: 'Support', role: 'support', level: 45 },
+};
+
+export const SEED = {
+  cases: [
+    {
+      _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',
+      patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      prescription: 'rx-884', records: ['scan-u', 'scan-l'],
+      patient_name: 'Sample Patient A', cost_paise: 1850000, machine_id: 'm-t1',
+      created_at: new Date('2026-11-20'), created_by: 'u-07',
+    },
+    // The planted fault: no prescription, so it cannot be marked complete.
+    {
+      _id: 'c-901', ref: 'AVM-2026-0901', partner_id: 'p-coastal', state: 'created',
+      patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      prescription: null, records: ['scan-u', 'scan-l'],
+      created_at: new Date('2026-11-21'), created_by: 'u-07',
+    },
+    // Another partner's case. Nothing Coastal does may ever reach it.
+    {
+      _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline', state: 'in_planning',
+      patient_id: 'pt-3', dentist_id: 'd-9', supply_type: 'phased', product: 'aligner',
+      prescription: 'rx-877', records: ['scan-u'], plan_id: 'pl-9',
+      created_at: new Date('2026-11-19'), created_by: 'u-08',
+    },
+    {
+      _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal', state: 'approved',
+      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      prescription: 'rx-869', records: ['scan-u', 'scan-l'], plan_id: 'pl-3',
+      created_at: new Date('2026-11-18'), created_by: 'u-07',
+    },
+  ],
+  plans: [
+    { _id: 'pl-3', case_id: 'c-869', state: 'approved', approval_id: 'ap-1', approved_by: 'u-09' },
+    // Marked approved, carrying no sealed approval.
+    { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
+  ],
+  quality_results: [],
+  audit_events: [],
+  approvals: [],
+  station_scans: [],
+  material_issues: [],
+  goods_receipts: [],
+  hand_overs: [],
+  tracking_events: [],
+  invoice_lines: [],
+  receipts: [],
+  document_issues: [],
+  boxes: [],
+  consignments: [],
+  invoices: [],
+  payments: [],
+  tickets: [],
+  print_orders: [],
+  batches: [],
+  machines: [],
+  material_lots: [],
+  stock_items: [],
+  purchase_orders: [],
+  nonconformances: [],
+  documents: [],
+  price_lists: [],
+  leads: [],
+  territories: [],
+  sequences: [],
+};
+
+// The model that owns each collection the routes write to, by the name they
+// ask the store for. Every record model is keyed by its own collection name,
+// and the registers come from the one mapping the server uses.
+const OWNS = {
+  ...Object.fromEntries(Object.values(ALL_RECORDS).map((M) => [M.collection.name, M])),
+  ...Object.fromEntries(
+    Object.entries(REGISTER_COLLECTIONS).map(([name, key]) => [name, ALL_REGISTERS[key]]),
+  ),
+};
+
+/**
+ * Build a row as the real model, so a field the schema does not have, or a
+ * validator it does not pass, fails here.
+ *
+ * The memory store keeps whatever it is handed. That is what makes these
+ * tests run with nothing installed, and it is also how three separate
+ * mismatches between what a route writes and what the schema declares passed
+ * every check and only showed up against a real database — one of them taking
+ * down every audited request in the portal. No database is needed to catch
+ * them: strict mode and the validators both fire when the document is built.
+ */
+function mustBeWritable(collection, doc) {
+  const M = OWNS[collection];
+  if (!M) return;
+  let made;
+  try {
+    made = new M(doc);
+  } catch (e) {
+    throw new Error(`${collection} would refuse this row — ${e.message}`);
+  }
+  const bad = made.validateSync();
+  // A partial write — a patch — is not expected to carry every required
+  // field, so only complain about the fields the row does carry.
+  if (bad) {
+    const real = Object.entries(bad.errors)
+      .filter(([path]) => doc[path] !== undefined)
+      .map(([path, e]) => `${path}: ${e.message}`);
+    if (real.length) throw new Error(`${collection} would refuse this row — ${real.join('; ')}`);
+  }
+}
+
+export function portal({ seed = SEED } = {}) {
+  const store = memoryStore(seed);
+
+  for (const method of ['insert', 'update']) {
+    const inner = store[method].bind(store);
+    store[method] = async (collection, a, b) => {
+      mustBeWritable(collection, method === 'insert' ? a : b);
+      return inner(collection, a, b);
+    };
+  }
+
+  // Every audit event the requests wrote, so a test can assert the trail
+  // exists rather than taking it on trust.
+  store.events = [];
+  store.audit = async (e) => {
+    // The memory store keeps whatever it is handed, so an audit payload the
+    // real register would refuse used to pass every check here and throw on
+    // the first real write — which took down every audited request, meaning
+    // every create, update and approval in the portal. So each event is built
+    // as a real R01 row here. No database is needed: strict mode and the
+    // validators both fire when the document is constructed.
+    new AuditEvent(e).validateSync();
+    store.events.push(e);
+    // Written where the audit route reads it, so the screen and the tests
+    // see the same rows the app actually produces.
+    await store.insert('audit_events', e);
+  };
+
+  const app = createApi({
+    store,
+    release: '0.1.0-test',
+    // Stood in for the signature check. The claims themselves are the real
+    // shape the real token carries.
+    // A name from USERS stands in for a signed token, so the route tests say
+    // what they mean. A real JWT is verified properly, which is how the
+    // sign-in tests exercise the actual token path.
+    verifyToken: (token) => {
+      if (USERS[token]) return USERS[token];
+      return verifyAccess(token);
+    },
+  });
+
+  app.use('/api/session', sessionRoutes({ rateLimited: false }));
+  app.use('/api/users', userRoutes());
+  app.use('/api/roles', roleRoutes());
+  app.use('/api/audit', auditRoutes());
+  app.use('/api/partners', partnerRoutes());
+  app.use('/api/dentists', dentistRoutes());
+  app.use('/api/patients', patientRoutes());
+  app.use('/api/cases', caseRoutes());
+  app.use('/api/plans', planRoutes());
+  app.use('/api/price-lists', priceListRoutes());
+  app.use('/api/leads', leadRoutes());
+  app.use('/api/territories', territoryRoutes());
+  app.use('/api/print-orders', printOrderRoutes());
+  app.use('/api/batches', batchRoutes());
+  app.use('/api/machines', machineRoutes());
+  app.use('/api/quality', qualityRoutes());
+  app.use('/api/nonconformances', nonConformanceRoutes());
+  app.use('/api/trace', traceRoutes());
+  app.use('/api/lots', lotRoutes());
+  app.use('/api/stock', stockItemRoutes());
+  app.use('/api/purchase-orders', purchaseRoutes());
+  app.use('/api/boxes', boxRoutes());
+  app.use('/api/consignments', consignmentRoutes());
+  app.use('/api/invoices', invoiceRoutes());
+  app.use('/api/payments', paymentRoutes());
+  app.use('/api/statements', statementRoutes());
+  app.use('/api/tickets', ticketRoutes());
+  app.use('/api/documents', documentRoutes());
+
+
+  app.finish();
+
+  return { app, store };
+}
+
+/** A request against the app with no server and no socket. */
+export async function call(app, method, url, { as, body } = {}) {
+  const { createServer } = await import('node:http');
+  const server = createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const { port } = server.address();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        ...(as ? { authorization: `Bearer ${as}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let json;
+    try { json = JSON.parse(text); } catch { json = { raw: text }; }
+    return { status: res.status, body: json };
+  } finally {
+    server.close();
+  }
+}

@@ -1,0 +1,231 @@
+// Guards: the conditions a move has to meet.
+//
+// Each guard is a pure function of (record, context) returning the usual
+// { ok, code, reason }. It reads nothing, writes nothing and calls nothing.
+// That is what makes every refusal in this system demonstrable in a test with
+// no database: give the guard a record with the fault and read the sentence
+// it produces.
+//
+// A guard that needs a setting nobody has decided refuses with UNDECIDED and
+// names the setting. It does not guess.
+
+import { SETTINGS } from '../constants.js';
+import { allow, deny, CODES } from './result.js';
+
+const g = (reason) => deny(CODES.GUARD, reason);
+
+export const GUARDS = {
+  // --- universal -----------------------------------------------------------
+
+  reason_given: (rec, ctx) =>
+    ctx?.reason && String(ctx.reason).trim().length >= 5
+      ? allow()
+      : g('This change needs a reason of at least five characters, and it is kept with the record.'),
+
+  // --- leads ---------------------------------------------------------------
+
+  lead_has_outcome: (rec) =>
+    rec?.call_outcomes?.length
+      ? allow()
+      : g('A lead cannot be qualified before anybody has spoken to it.'),
+
+  lead_accepted: (rec) =>
+    rec?.accepted_by
+      ? allow()
+      : g('The sales owner has not accepted this lead yet, so it cannot be handed over.'),
+
+  // --- partners ------------------------------------------------------------
+
+  onboarding_reviewed: (rec) =>
+    rec?.reviewed_by
+      ? allow()
+      : g('The sales head has not reviewed this onboarding.'),
+
+  documents_complete: (rec) => {
+    const need = ['gstin', 'agreement', 'nda'];
+    const missing = need.filter((k) => !rec?.[k]);
+    return missing.length === 0
+      ? allow()
+      : g(`This account cannot go live without: ${missing.join(', ')}.`);
+  },
+
+  // --- cases and plans -----------------------------------------------------
+
+  records_present: (rec) =>
+    rec?.records?.length
+      ? allow()
+      : g('No records have been uploaded for this case.'),
+
+  prescription_present: (rec) =>
+    rec?.prescription
+      ? allow()
+      : g('This case has no prescription, so nobody can plan it.'),
+
+  setup_present: (rec) =>
+    rec?.setup_file
+      ? allow()
+      : g('A plan cannot go for approval without a setup.'),
+
+  counts_present: (rec) =>
+    Number.isInteger(rec?.upper_count) && Number.isInteger(rec?.lower_count)
+      ? allow()
+      : g('A plan cannot go for approval without the set counts for both arches.'),
+
+  // The rule nothing works around: no set is made for a case with no
+  // approval. It is checked at the plan, at the print order and at the batch,
+  // because a single check is a single thing to forget.
+  plan_approved: (rec, ctx) => {
+    const plan = ctx?.plan ?? rec;
+    if (plan?.state !== 'approved') {
+      return g('Nothing is made for this case: its plan has no medicolegal approval.');
+    }
+    if (!plan?.approval_id) {
+      return g('This plan is marked approved but carries no sealed approval, which cannot be trusted.');
+    }
+    return allow();
+  },
+
+  // An approval is personal. The password is re-entered at that moment, and
+  // what was approved is fingerprinted so a later edit is detectable.
+  sealed_approval: (rec, ctx) => {
+    if (SETTINGS.approval_needs_password && !ctx?.password_reentered) {
+      return g('An approval needs the password re-entered at the moment of approving.');
+    }
+    if (!ctx?.approver_name) {
+      return g('An approval records the name of the person approving.');
+    }
+    if (!ctx?.payload_fingerprint) {
+      return g('An approval records a fingerprint of exactly what was approved.');
+    }
+    return allow();
+  },
+
+  // --- production and quality ---------------------------------------------
+
+  material_available: (rec, ctx) => {
+    const lots = ctx?.lots ?? [];
+    if (!lots.length) return g('No material lot has been issued against this batch.');
+    const bad = lots.filter((l) => l.state !== 'in_use' && l.state !== 'low');
+    if (bad.length) {
+      return g(`Lot ${bad[0].ref ?? bad[0]._id} is ${bad[0].state} and cannot go into a batch.`);
+    }
+    return allow();
+  },
+
+  machine_fit: (rec, ctx) => {
+    const m = ctx?.machine;
+    if (!m) return g('No machine has been named for this batch.');
+    if (m.state !== 'running' && m.state !== 'idle') {
+      return g(`Machine ${m.ref ?? m._id} is ${m.state} and cannot be used.`);
+    }
+    if (m.calibration_due && ctx?.now && new Date(m.calibration_due) < new Date(ctx.now)) {
+      return g(`Machine ${m.ref ?? m._id} is past its calibration date.`);
+    }
+    return allow();
+  },
+
+  lot_released: (rec) =>
+    rec?.test_certificate
+      ? allow()
+      : g('A lot is not released into use without its test certificate.'),
+
+  quality_passed: (rec, ctx) => {
+    const results = ctx?.quality_results ?? [];
+    if (!results.length) return g('Quality Check has not looked at this yet.');
+    const failed = results.filter((r) => r.result !== 'pass');
+    if (failed.length) {
+      return g(`${failed.length} set${failed.length === 1 ? '' : 's'} did not pass quality.`);
+    }
+    return allow();
+  },
+
+  nothing_made: (rec, ctx) =>
+    (ctx?.sets_made ?? 0) === 0
+      ? allow()
+      : g('This order cannot be cancelled: sets have already been made against it.'),
+
+  evidence_present: (rec) =>
+    rec?.evidence?.length
+      ? allow()
+      : g('A non-conformance closes only with evidence that the action worked.'),
+
+  // --- dispatch ------------------------------------------------------------
+
+  pack_photo_present: (rec) =>
+    rec?.pack_photo
+      ? allow()
+      : g('A box is not closed without a photograph of what went into it.'),
+
+  waybill_present: (rec) =>
+    rec?.waybill
+      ? allow()
+      : g('A box is not handed over without a waybill number.'),
+
+  proof_present: (rec) =>
+    rec?.proof_of_delivery
+      ? allow()
+      : g('A consignment is not marked delivered without proof of delivery.'),
+
+  // --- money ---------------------------------------------------------------
+
+  einvoice_number: (rec) =>
+    rec?.einvoice_number
+      ? allow()
+      : g('This invoice has no e-invoice number yet.'),
+
+  fully_matched: (rec, ctx) => {
+    const paid = ctx?.matched_paise ?? 0;
+    const due = rec?.total_paise ?? 0;
+    return paid >= due
+      ? allow()
+      : g(`This invoice is not fully paid: ${paid} of ${due} paise matched.`);
+  },
+
+  replacement_named: (rec, ctx) =>
+    ctx?.replacement_ref
+      ? allow()
+      : g('A cancelled invoice names the invoice that replaces it.'),
+
+  // --- money, continued ----------------------------------------------------
+
+  has_rates: (rec) =>
+    rec?.rates?.length
+      ? allow()
+      : g('A price list with no rates cannot go live.'),
+
+  // --- support -------------------------------------------------------------
+
+  within_reopen_window: (rec, ctx) => {
+    const days = SETTINGS.ticket_reopen_days;
+    if (days === null) return deny(CODES.UNDECIDED, 'ticket_reopen_days has not been decided.');
+    if (!rec?.closed_at || !ctx?.now) return g('This ticket has no closing date.');
+    const span = (new Date(ctx.now) - new Date(rec.closed_at)) / 86400000;
+    return span <= days
+      ? allow()
+      : g(`A ticket reopens within ${days} days of closing. This one closed ${Math.floor(span)} days ago.`);
+  },
+
+  // --- users ---------------------------------------------------------------
+
+  level_below: (rec, ctx) =>
+    ctx?.level_ok
+      ? allow()
+      : deny(CODES.LEVEL, 'Nobody manages a user at or above their own level.'),
+};
+
+/**
+ * Run a named list of guards, in order, and return the first refusal.
+ * Order matters: the cheapest and most obvious refusal should come first, so
+ * the sentence a person reads is the one that actually helps them.
+ */
+export function runGuards(names = [], record, context = {}) {
+  for (const name of names) {
+    const guard = GUARDS[name];
+    if (!guard) {
+      return deny(CODES.GUARD, `There is no guard called ${name}.`);
+    }
+    const r = guard(record, context);
+    if (!r.ok) return r;
+  }
+  return allow();
+}

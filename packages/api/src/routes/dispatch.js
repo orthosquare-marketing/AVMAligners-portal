@@ -1,0 +1,347 @@
+// Boxes, packing and consignments.
+//
+// Where our custody ends. A box leaves the building with a photograph of what
+// went into it and a waybill, and from that moment the record of where it is
+// comes from the courier rather than from us — which is why tracking events
+// are a register and not a field. The same consignment collects many of them,
+// and none may overwrite the last.
+
+import { Router } from 'express';
+import { z } from 'zod';
+
+import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
+import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { list, get } from '../handlers.js';
+
+const validate = (schema) => (req, res, next) => {
+  const r = schema.safeParse(req.body);
+  if (!r.success) return next(r.error);
+  req.body = r.data;
+  next();
+};
+
+// ---------------------------------------------------------------------------
+// M20 · Boxes and packing
+// ---------------------------------------------------------------------------
+
+export function boxRoutes() {
+  const r = Router();
+  r.use(needsModule('M20'), withScope('boxes'));
+
+  r.get('/', authorize('dispatch', 'read'),
+    list({ filterable: ['state', 'partner_id'], sort: { updated_at: -1 } }));
+
+  r.get('/:ref', authorize('dispatch', 'read'), get());
+
+  r.post('/', authorize('dispatch', 'create'),
+    validate(z.object({
+      case_id: z.string().min(1),
+      set_from: z.number().int().min(1),
+      set_to: z.number().int().min(1),
+      packaging_type: z.string().min(1),
+    })),
+    async (req, res, next) => {
+      try {
+        const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
+        if (!theCase) return res.status(400).json({ error: 'No such case.' });
+
+        const seq = await req.db.nextSeq(seqKey('box'));
+        const now = new Date();
+
+        const created = await req.db.insert('boxes', {
+          ref: makeRef('box', seq),
+          partner_id: theCase.partner_id,
+          case_id: String(theCase._id),
+          set_from: req.body.set_from,
+          set_to: req.body.set_to,
+          packaging_type: req.body.packaging_type,
+          pack_photo: null,
+          weight_grams: null,
+          waybill: null,
+          state: 'building',
+          state_changed_at: now,
+          state_changed_by: req.user.id,
+          created_at: now,
+          created_by: req.user.id,
+          updated_at: now,
+          updated_by: req.user.id,
+        });
+
+        await req.audit('box.create', 'box', created.ref, { after: created.ref });
+        res.status(201).json(req.redact(created));
+      } catch (e) { next(e); }
+    });
+
+  /** The pack photograph and the weight. A box is not closed without the
+   *  photograph: it is the only evidence of what was actually in it when a
+   *  partner says a tray is missing. */
+  r.post('/:ref/pack', authorize('dispatch', 'update'),
+    validate(z.object({
+      pack_photo: z.string().min(1),
+      weight_grams: z.number().int().positive().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('boxes', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+        if (found.state !== 'building') {
+          return res.status(409).json({ error: 'This box is already closed.', code: 'WRONG_STATE' });
+        }
+        const updated = await req.db.update('boxes', { _id: found._id }, {
+          pack_photo: req.body.pack_photo,
+          weight_grams: req.body.weight_grams ?? found.weight_grams,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('box.pack', 'box', found.ref, {});
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  r.post('/:ref/state', authorize('dispatch', 'update'),
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('boxes', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        // Quality has to have passed every set in the box, which is read from
+        // R04 rather than from a flag somebody could have set.
+        const { rows: quality } = await req.db.find(
+          'quality_results', { case_id: found.case_id }, { limit: 1000 });
+
+        const out = move('box', found, req.body.to, req.user, {
+          reason: req.body.reason,
+          quality_results: quality,
+        });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const updated = await req.db.update('boxes', { _id: found._id }, {
+          ...out.patch, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit(out.audit.action, 'box', found.ref, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// M21 · Consignments
+// ---------------------------------------------------------------------------
+
+export function consignmentRoutes() {
+  const r = Router();
+  r.use(needsModule('M21'), withScope('consignments'));
+
+  r.get('/', authorize('dispatch', 'read'),
+    list({ filterable: ['courier', 'partner_id'], sort: { created_at: -1 } }));
+
+  r.get('/:ref', authorize('dispatch', 'read'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('consignments', req.scoped({ ref: req.params.ref }));
+      if (!found) return notYours(res);
+
+      // The history comes from R08, oldest first, because that is the story
+      // of where the box went and it is not ours to edit.
+      const { rows: events } = await req.db.find(
+        'tracking_events', { waybill: found.waybill }, { limit: 500, sort: { courier_at: 1 } });
+
+      res.json({ ...req.redact(found), events: events.map((e) => req.redact(e)) });
+    } catch (e) { next(e); }
+  });
+
+  /**
+   * The hand-over. Writes R07, which is the moment our custody ends.
+   *
+   * The courier is named from a list we have an account with. That list is
+   * decision D03 — aggregator or direct accounts — and until it is taken the
+   * route accepts any name and says so, rather than inventing a shortlist
+   * that would have to be unpicked later.
+   */
+  r.post('/', authorize('dispatch', 'approve'),
+    validate(z.object({
+      box_ref: z.string().min(1),
+      courier: z.string().min(2),
+      waybill: z.string().min(3),
+      manifest_ref: z.string().nullish(),
+      received_by: z.string().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const box = await req.db.findOne('boxes', req.scoped({ ref: req.body.box_ref }));
+        if (!box) return res.status(400).json({ error: 'No such box.' });
+        if (box.state !== 'closed') {
+          return res.status(409).json({
+            error: 'Only a closed box is handed over.', code: 'WRONG_STATE',
+          });
+        }
+
+        const clash = await req.db.findOne('consignments', { waybill: req.body.waybill });
+        if (clash) {
+          return res.status(409).json({ error: 'That waybill is already on another consignment.' });
+        }
+
+        const now = new Date();
+        const seq = await req.db.nextSeq(seqKey('consignment'));
+
+        const created = await req.db.insert('consignments', {
+          ref: makeRef('consignment', seq),
+          partner_id: box.partner_id,
+          case_id: box.case_id,
+          box_id: String(box._id),
+          courier: req.body.courier,
+          waybill: req.body.waybill,
+          picked_up_at: now,
+          delivered_at: null,
+          proof_of_delivery: null,
+          claim_ref: null,
+          created_at: now,
+          created_by: req.user.id,
+          updated_at: now,
+          updated_by: req.user.id,
+        });
+
+        await req.db.insert('hand_overs', {
+          at: now,
+          box_ref: box.ref,
+          courier: req.body.courier,
+          waybill: req.body.waybill,
+          manifest_ref: req.body.manifest_ref ?? null,
+          weight_grams: box.weight_grams ?? null,
+          packaging_type: box.packaging_type,
+          pack_photo: box.pack_photo,
+          received_by: req.body.received_by ?? null,
+          box_id: String(box._id),
+          case_id: box.case_id,
+          consignment_id: String(created._id),
+          actor_id: req.user.id,
+          actor_role: req.user.role,
+          actor_name: req.user.name,
+          created_by: req.user.id,
+          release: req.release,
+        });
+
+        await req.db.update('boxes', { _id: box._id }, {
+          state: 'handed_over',
+          state_changed_at: now,
+          state_changed_by: req.user.id,
+          waybill: req.body.waybill,
+          consignment_id: String(created._id),
+          updated_at: now,
+          updated_by: req.user.id,
+        });
+
+        await req.audit('box.handed_over', 'box', box.ref, { after: req.body.waybill });
+        res.status(201).json(req.redact(created));
+      } catch (e) { next(e); }
+    });
+
+  /** A courier scan. Appended to R08 and never replaced, because the next
+   *  scan does not make the last one untrue. */
+  r.post('/:ref/event', authorize('dispatch', 'update'),
+    validate(z.object({
+      status: z.string().min(2),
+      location: z.string().nullish(),
+      courier_at: z.coerce.date(),
+      proof_of_delivery: z.string().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('consignments', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const event = await req.db.insert('tracking_events', {
+          at: new Date(),
+          waybill: found.waybill,
+          courier: found.courier,
+          status: req.body.status,
+          location: req.body.location ?? null,
+          courier_at: req.body.courier_at,
+          proof_of_delivery: req.body.proof_of_delivery ?? null,
+          consignment_id: String(found._id),
+          box_id: found.box_id,
+          case_id: found.case_id,
+          actor_id: req.user.id,
+          actor_role: req.user.role,
+          actor_name: req.user.name,
+          created_by: req.user.id,
+          release: req.release,
+        });
+
+        // Proof of delivery is what marks it delivered. A status word from a
+        // courier API is not proof; the signature or photograph is.
+        if (req.body.proof_of_delivery) {
+          await req.db.update('consignments', { _id: found._id }, {
+            delivered_at: req.body.courier_at,
+            proof_of_delivery: req.body.proof_of_delivery,
+            updated_at: new Date(),
+            updated_by: req.user.id,
+          });
+          const box = await req.db.findOne('boxes', { _id: found.box_id });
+          if (box && box.state === 'in_transit') {
+            await req.db.update('boxes', { _id: box._id }, {
+              state: 'delivered',
+              state_changed_at: req.body.courier_at,
+              state_changed_by: req.user.id,
+              updated_at: new Date(),
+              updated_by: req.user.id,
+            });
+          }
+        }
+
+        await req.audit('tracking.event', 'consignment', found.ref, { after: req.body.status });
+        res.status(201).json(req.redact(event));
+      } catch (e) { next(e); }
+    });
+
+  /** A claim against the courier for a box lost or damaged in transit. */
+  r.post('/:ref/claim', authorize('dispatch', 'update'),
+    validate(z.object({ claim_ref: z.string().min(1), reason: z.string().min(5) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('consignments', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const days = SETTINGS.courier_claim_window_days;
+        if (days === null) {
+          // The number has not been decided, so the portal does not pretend
+          // to know whether this claim is in time. It records it and says so.
+          await req.audit('consignment.claim', 'consignment', found.ref, {
+            after: req.body.claim_ref, reason: req.body.reason,
+          });
+          const updated = await req.db.update('consignments', { _id: found._id }, {
+            claim_ref: req.body.claim_ref, updated_at: new Date(), updated_by: req.user.id,
+          });
+          return res.json({
+            ...req.redact(updated),
+            note: 'Recorded. The claim window (courier_claim_window_days) has not been decided, so the portal cannot say whether this is in time.',
+          });
+        }
+
+        const span = (Date.now() - new Date(found.picked_up_at).getTime()) / 86400000;
+        if (span > days) {
+          return res.status(409).json({
+            error: `A claim is made within ${days} days of hand-over. This one was handed over ${Math.floor(span)} days ago.`,
+            code: 'GUARD',
+          });
+        }
+
+        const updated = await req.db.update('consignments', { _id: found._id }, {
+          claim_ref: req.body.claim_ref, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit('consignment.claim', 'consignment', found.ref, {
+          after: req.body.claim_ref, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}
