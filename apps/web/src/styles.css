@@ -8,21 +8,24 @@
   --red: #df2028;
   --red-pale: #fdf1f1;
 
-  --ink: #1a1a23;
-  --ink-soft: #5a5a6e;
-  --ink-faint: #8e8ea3;
-  --line: #e3e3ec;
-  --bg: #f7f7fb;
+  --ink: #1a1a2e;
+  --ink-soft: #4a4f66;
+  --ink-faint: #6a6f86;
+  --line: #ebecf0;
+  --bg: #f4f5fa;
   --white: #fff;
 
-  --radius: 6px;
+  /* 14 for a panel, 8 for a control. Matched to the International Desk, so
+     the two portals read as one house. */
+  --radius: 14px;
+  --radius-control: 8px;
   --gap: 16px;
   /* The height of the phone's top bar, including whatever the handset keeps
      for itself at the top. The drawer and the scrim both start below it. */
   --topbar: calc(60px + env(safe-area-inset-top, 0px));
 
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  font-size: 15px;
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
   color: var(--ink);
 }
 
@@ -47,11 +50,11 @@ a { color: var(--indigo); }
 
 .signin form {
   width: 100%;
-  max-width: 360px;
+  max-width: 380px;
   background: var(--white);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 28px;
+  padding: 28px 26px;
 }
 
 .brand {
@@ -72,25 +75,30 @@ a { color: var(--indigo); }
 
 label {
   display: block;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--ink-faint);
   margin: 18px 0 6px;
 }
 
+/* A filled field rather than an outlined one: the fill says "type here"
+   before the border does, which is how the International Desk reads. */
 input {
   width: 100%;
-  padding: 9px 11px;
+  padding: 10px 12px;
   font: inherit;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--white);
+  border-radius: var(--radius-control);
+  background: var(--bg);
 }
 
 input:focus {
   outline: 2px solid var(--indigo);
   outline-offset: -1px;
   border-color: var(--indigo);
+  background: var(--white);
 }
 
 button {
@@ -98,7 +106,7 @@ button {
   font-weight: 600;
   padding: 9px 16px;
   border: 1px solid var(--indigo);
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   background: var(--indigo);
   color: var(--white);
   cursor: pointer;
@@ -128,7 +136,7 @@ button.plain:hover:not(:disabled) { background: var(--bg); }
   background: var(--red-pale);
   border: 1px solid #f3c9cb;
   border-left: 3px solid var(--red);
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   color: #8e1419;
   font-size: 14px;
 }
@@ -193,7 +201,7 @@ button.plain:hover:not(:disabled) { background: var(--bg); }
 .item.gap:hover { background: var(--bg); }
 
 .phase {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--ink-faint);
   background: var(--bg);
@@ -270,6 +278,24 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
   color: var(--indigo);
   white-space: nowrap;
 }
+
+/* --- the mark ----------------------------------------------------------- */
+
+.logo { display: block; width: 100%; max-width: 230px; height: auto; }
+
+.signin .logo { margin: 0 auto 22px; max-width: 220px; }
+
+/* In the shell the mark stands in for the wordmark, small and square. */
+.mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  flex: none;
+}
+
+.side .brand, .topbar .brand { display: flex; align-items: center; gap: 10px; }
+.side .brand .mark { margin: 0; }
+.brand .words { min-width: 0; }
 
 .empty { padding: 34px; text-align: center; color: var(--ink-faint); }
 

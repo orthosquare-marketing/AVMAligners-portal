@@ -109,9 +109,10 @@ function SignIn({ onSignedIn }) {
   return (
     <div className="signin">
       <form onSubmit={submit}>
+        <img className="logo" src="/logo.png" alt="AVMAligners — Invisible &amp; Sleek" />
         <div className="brand">
-          AVMAligners
-          <small>AVMSmiles · aligner operations</small>
+          Aligner operations
+          <small>AVMSmiles · sign in to continue</small>
         </div>
 
         <label htmlFor="email">Email</label>
@@ -169,8 +170,11 @@ function Shell({ me, screen, onScreen, onSignOut }) {
           {menuOpen ? '✕' : '☰'}
         </button>
         <div className="brand">
-          AVMAligners
-          <small>{current?.name ?? me.release}</small>
+          <img className="mark" src="/icon-192.png" alt="" />
+          <span className="words">
+            AVMAligners
+            <small>{current?.name ?? me.release}</small>
+          </span>
         </div>
       </header>
 
@@ -185,8 +189,11 @@ function Shell({ me, screen, onScreen, onSignOut }) {
 
       <aside className="side">
         <div className="brand">
-          AVMAligners
-          <small>{me.release}</small>
+          <img className="mark" src="/icon-192.png" alt="" />
+          <span className="words">
+            AVMAligners
+            <small>{me.release}</small>
+          </span>
         </div>
 
         <nav>
