@@ -86,6 +86,13 @@ const NEVER = [
   'reset_token', 'otp', 'secret', 'api_key',
 ];
 
+/** A plain `{}` — not a Date, an ObjectId, a Buffer or anything else that
+ *  carries its meaning in its own class rather than in its fields. */
+function isPlainObject(v) {
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
 function mayRead(role, cls) {
   return CLASSES[cls]?.includes(role) === true;
 }
@@ -98,7 +105,13 @@ function mayRead(role, cls) {
 export function redact(user, record) {
   if (!record || typeof record !== 'object') return record;
   if (Array.isArray(record)) return record.map((r) => redact(user, r));
-  if (record instanceof Date) return record;
+  // Anything that is not a plain object is a value, not a shape to walk
+  // into: a date, an id, a buffer, a decimal. Walking into one copies its
+  // internals and loses the thing itself — an ObjectId came back as its
+  // byte buffer, which turned every id in every response into something no
+  // caller could use. The in-memory store uses plain strings for ids, so
+  // nothing here saw it until a real database did.
+  if (!isPlainObject(record)) return record;
 
   const role = byKey[user?.role] ? user.role : null;
   const out = {};
@@ -112,7 +125,9 @@ export function redact(user, record) {
       continue;
     }
 
-    out[key] = value && typeof value === 'object' ? redact(user, value) : value;
+    out[key] = value && typeof value === 'object' && (Array.isArray(value) || isPlainObject(value))
+      ? redact(user, value)
+      : value;
   }
 
   return out;

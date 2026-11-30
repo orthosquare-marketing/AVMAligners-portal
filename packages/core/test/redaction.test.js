@@ -182,3 +182,40 @@ test('every reference kind has a counter key that matches its shape', async () =
       `${kind} (${spec.shape}) has key ${key}`);
   }
 });
+
+// --- values that are not shapes -------------------------------------------
+
+test('an id, a buffer or any other value class comes back as itself', () => {
+  // The bug this guards: redaction walked into anything object-shaped, so a
+  // MongoDB ObjectId came back as its internal byte buffer and every id in
+  // every response became unusable. The in-memory store uses plain strings
+  // for ids, so the whole suite passed while the real database was broken.
+  //
+  // Stood in for here by any object whose meaning is in its class rather
+  // than its fields, which is exactly what an ObjectId is.
+  class Id {
+    constructor(hex) { this.buffer = Buffer.from(hex, 'hex'); }
+    toJSON() { return this.buffer.toString('hex'); }
+  }
+  const id = new Id('6b0dccb755cdd460d83e1081');
+
+  const out = redact(USERS.super, { _id: id, nested: { owner_id: id }, list: [{ _id: id }] });
+
+  assert.equal(out._id, id, 'the id itself, not a copy of its insides');
+  assert.equal(out.nested.owner_id, id, 'nested too');
+  assert.equal(out.list[0]._id, id, 'and inside arrays');
+  assert.equal(JSON.stringify(out._id), '"6b0dccb755cdd460d83e1081"');
+
+  const buf = Buffer.from('hello');
+  assert.equal(redact(USERS.super, { blob: buf }).blob, buf);
+});
+
+test('a date is still a date, and plain objects are still walked', () => {
+  const when = new Date('2026-11-26T00:00:00Z');
+  const out = redact(USERS.partnerA, { when, inner: { cost_paise: 100, ref: 'AVM-2026-0884' } });
+  assert.equal(out.when, when);
+  // The walking still happens where it should: the partner's masking works
+  // one level down.
+  assert.equal(out.inner.cost_paise, MASK);
+  assert.equal(out.inner.ref, 'AVM-2026-0884');
+});
