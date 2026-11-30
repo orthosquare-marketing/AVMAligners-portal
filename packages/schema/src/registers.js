@@ -1,0 +1,282 @@
+// The twelve registers.
+//
+// These are the collections an ISO 13485 auditor reads. Each is written once
+// and never changed: the hooks refuse it at the model, and the database user
+// that the services connect as holds no update or delete rights on any of
+// them. Two locks, because one lock is an intention.
+//
+// Every register carries `corrects`, which is how a mistake is fixed: a new
+// row naming the row it corrects. The wrong row stays where it is.
+//
+// Certification clauses these serve are named against each one, so that when
+// somebody asks "why can't we just edit this", the answer is a clause number
+// and not an opinion.
+
+import mongoose from 'mongoose';
+import { REGISTERS } from '@avm/core';
+import { STAMP, TRACE, appendOnly, paise } from './common.js';
+
+const { Schema } = mongoose;
+
+// What every register has, whatever it records.
+const base = () => ({
+  ...STAMP,
+  at: { type: Date, default: Date.now, required: true, index: true },
+  actor_id: { type: String, required: true, index: true },
+  actor_role: { type: String, required: true },
+  actor_name: { type: String },
+  // A correction names the row it corrects, with a reason. Both are required
+  // together: a correction with no reason is just a second version.
+  // Both halves or neither. The validators sit on the fields rather than in
+  // a pre('validate') hook, because a hook is skipped by validateSync() and a
+  // rule that only applies on some code paths is not a rule.
+  corrects: {
+    type: String, default: null, index: true,
+    validate: {
+      validator(v) { return !this.correction_reason || !!v; },
+      message: 'A correction reason needs the row it corrects.',
+    },
+  },
+  correction_reason: {
+    type: String, default: null,
+    validate: {
+      validator(v) { return !this.corrects || !!v; },
+      message: 'A correction names the row it corrects and why.',
+    },
+  },
+});
+
+function register(name, collection, fields, { trace = true } = {}) {
+  const schema = new Schema(
+    { ...base(), ...(trace ? TRACE : {}), ...fields },
+    { collection, versionKey: false, minimize: false },
+  );
+
+  appendOnly(schema, collection);
+  return mongoose.models[name] ?? mongoose.model(name, schema);
+}
+
+// --- R01 · Audit events ----------------------------------------------------
+// Who did what, when, with before and after where it matters.
+// ISO 13485 4.2.5 · DPDP Act 2023 s.8
+
+export const AuditEvent = register('AuditEvent', 'r01_audit_events', {
+  action: { type: String, required: true, index: true },
+  entity: { type: String, required: true, index: true },
+  entity_id: { type: String, index: true },
+  entity_ref: { type: String, index: true },
+  before: { type: Schema.Types.Mixed },
+  after: { type: Schema.Types.Mixed },
+  ip: { type: String },
+  // Which release was running. IEC 62304 wants to know which version of the
+  // software produced a record, and after the fact is too late to ask.
+  release: { type: String, required: true, index: true },
+});
+
+// --- R02 · Approvals -------------------------------------------------------
+// Sealed medicolegal approvals. The one register that, if it cannot be
+// trusted, makes every tray in the building unsellable.
+// ISO 13485 7.3.7 · 7.5.6
+
+export const Approval = register('Approval', 'r02_approvals', {
+  case_ref: { type: String, required: true, index: true },
+  plan_id: { type: String, required: true, index: true },
+  plan_version: { type: Number, required: true },
+  approver_name: { type: String, required: true },
+  approver_registration: { type: String },         // the dental council number
+  // A fingerprint of exactly what was approved. If a count or a setup changes
+  // afterwards, the fingerprint no longer matches and the approval is visibly
+  // stale rather than quietly covering something it never saw.
+  payload_fingerprint: { type: String, required: true },
+  upper_count: { type: Number, required: true },
+  lower_count: { type: Number, required: true },
+  password_reentered: { type: Boolean, required: true },
+  note: { type: String },
+  release: { type: String, required: true },
+});
+
+// --- R03 · Station scans ---------------------------------------------------
+// Every set through every station, with machine, operator and time.
+// ISO 13485 7.5.1 · 7.5.9 (traceability)
+
+export const StationScan = register('StationScan', 'r03_station_scans', {
+  set_id: { type: String, required: true, index: true },
+  station: { type: String, required: true, index: true },
+  machine_id: { type: String, required: true, index: true },
+  machine_software_version: { type: String },      // traceability down to firmware
+  started_at: { type: Date },
+  finished_at: { type: Date },
+  // The document version that was on the floor at that moment. This is the
+  // one most systems miss, and it is the one that makes a recall provable:
+  // which instruction were the operators actually following.
+  work_instruction: { type: String },
+  work_instruction_version: { type: String },
+  release: { type: String, required: true },
+});
+
+// --- R04 · Quality results -------------------------------------------------
+// Pass or reject per set, with the inspector and the reason.
+// ISO 13485 8.2.6 · 8.3.2
+
+export const QualityResult = register('QualityResult', 'r04_quality_results', {
+  set_id: { type: String, required: true, index: true },
+  result: { type: String, enum: ['pass', 'reject', 'rework'], required: true, index: true },
+  defect: { type: String },
+  reason: { type: String },
+  nonconformance_ref: { type: String, index: true },
+  release: { type: String, required: true },
+});
+
+// --- R05 · Material issues -------------------------------------------------
+// Which lot went into which batch. One row, one question answered: what is
+// in this tray.
+// ISO 13485 7.5.9
+
+export const MaterialIssue = register('MaterialIssue', 'r05_material_issues', {
+  lot_id: { type: String, required: true, index: true },
+  lot_ref: { type: String, required: true, index: true },
+  item: { type: String, required: true },
+  quantity: { type: Number, required: true },
+  unit: { type: String, required: true },
+  issued_to_batch: { type: String, required: true, index: true },
+  release: { type: String, required: true },
+});
+
+// --- R06 · Goods receipts --------------------------------------------------
+// What actually arrived, with lot numbers and test certificates.
+// ISO 13485 7.4.3
+
+export const GoodsReceipt = register('GoodsReceipt', 'r06_goods_receipts', {
+  purchase_order_ref: { type: String, required: true, index: true },
+  vendor_name: { type: String, required: true },
+  item: { type: String, required: true },
+  lot_ref: { type: String, required: true, index: true },
+  quantity: { type: Number, required: true },
+  unit: { type: String, required: true },
+  condition: { type: String, enum: ['good', 'damaged', 'short', 'rejected'], required: true },
+  test_certificate: { type: String, default: null },
+  expiry: { type: Date },
+  release: { type: String, required: true },
+});
+
+// --- R07 · Hand-overs -----------------------------------------------------
+// Box to courier, with waybill and manifest. Where our custody ends.
+
+export const HandOver = register('HandOver', 'r07_hand_overs', {
+  box_ref: { type: String, required: true, index: true },
+  courier: { type: String, required: true },
+  waybill: { type: String, required: true, index: true },
+  manifest_ref: { type: String, index: true },
+  weight_grams: { type: Number },
+  packaging_type: { type: String },
+  pack_photo: { type: String },
+  received_by: { type: String },
+  release: { type: String, required: true },
+});
+
+// --- R08 · Tracking events ------------------------------------------------
+// Courier scans and proof of delivery. Written by the courier poller, which
+// is why it is a register and not a field on the consignment: the same
+// consignment collects many of these and none of them may be overwritten
+// when the next one arrives.
+
+export const TrackingEvent = register('TrackingEvent', 'r08_tracking_events', {
+  waybill: { type: String, required: true, index: true },
+  courier: { type: String, required: true },
+  status: { type: String, required: true },
+  location: { type: String },
+  courier_at: { type: Date, required: true },
+  proof_of_delivery: { type: String },
+  release: { type: String, required: true },
+});
+
+// --- R09 · Invoice lines --------------------------------------------------
+// Each line as billed, with the price list that was in force. A price list
+// changing next month must not change what last month's invoice says, which
+// is why the rate is copied here and not looked up.
+
+export const InvoiceLine = register('InvoiceLine', 'r09_invoice_lines', {
+  invoice_ref: { type: String, required: true, index: true },
+  partner_id: { type: String, required: true, index: true },
+  case_ref: { type: String, index: true },
+  product: { type: String, required: true },
+  description: { type: String },
+  quantity: { type: Number, required: true },
+  rate_paise: paise({ required: true }),
+  discount_paise: paise(),
+  tax_rate: { type: Number, required: true },
+  tax_paise: paise({ required: true }),
+  amount_paise: paise({ required: true }),
+  price_list_id: { type: String, required: true },
+  price_list_in_force_from: { type: Date, required: true },
+  release: { type: String, required: true },
+});
+
+// --- R10 · Receipts -------------------------------------------------------
+// Money received, matched against invoices. A wrong match is reversed with a
+// new row, never edited.
+
+export const Receipt = register('Receipt', 'r10_receipts', {
+  receipt_ref: { type: String, required: true, index: true },
+  partner_id: { type: String, required: true, index: true },
+  method: { type: String, enum: ['neft', 'rtgs', 'upi', 'cheque', 'cash', 'razorpay', 'adjustment'], required: true },
+  bank_reference: { type: String },
+  amount_paise: paise({ required: true }),
+  matched_to: { type: [String], default: [] },     // invoice refs
+  reverses: { type: String, default: null, index: true },
+  release: { type: String, required: true },
+});
+
+// --- R11 · Document issues ------------------------------------------------
+// Which version of a work instruction was on the floor, and when. The clause
+// that most paper systems fail: a superseded instruction must be provably
+// withdrawn, not just replaced in a folder.
+// ISO 13485 4.2.4
+
+export const DocumentIssue = register('DocumentIssue', 'r11_document_issues', {
+  document_number: { type: String, required: true, index: true },
+  title: { type: String, required: true },
+  version: { type: String, required: true },
+  action: { type: String, enum: ['issued', 'withdrawn', 'reissued'], required: true },
+  issued_to_station: { type: String, index: true },
+  approved_by: { type: String, required: true },
+  supersedes_version: { type: String, default: null },
+  release: { type: String, required: true },
+});
+
+// --- R12 · Release log ----------------------------------------------------
+// Every software version released. IEC 62304 asks what was running when a
+// record was made; every other register carries a `release`, and this is
+// what those point at.
+// IEC 62304 5.8 · ISO 13485 4.1.6 (validation of software)
+
+export const ReleaseLog = register('ReleaseLog', 'r12_release_log', {
+  version: { type: String, required: true, unique: true, index: true },
+  commit: { type: String, required: true },
+  released_at: { type: Date, required: true },
+  released_by: { type: String, required: true },
+  changes: { type: [String], default: [] },
+  validation_evidence: { type: String },           // where the test run is kept
+  rollback_of: { type: String, default: null },
+}, { trace: false });
+
+// ---------------------------------------------------------------------------
+
+export const ALL_REGISTERS = {
+  R01: AuditEvent,
+  R02: Approval,
+  R03: StationScan,
+  R04: QualityResult,
+  R05: MaterialIssue,
+  R06: GoodsReceipt,
+  R07: HandOver,
+  R08: TrackingEvent,
+  R09: InvoiceLine,
+  R10: Receipt,
+  R11: DocumentIssue,
+  R12: ReleaseLog,
+};
+
+/** The spine declares twelve registers. This is the list of them. If the two
+ *  ever disagree, one of them is a lie — so a test checks. */
+export const REGISTER_KEYS = REGISTERS.map((r) => r.key);

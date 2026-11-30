@@ -180,6 +180,30 @@ export const LIFECYCLES = {
     ],
   },
 
+  // A dentist is a record, not a user. It exists so a case has a treating
+  // dentist on it. It never has a login.
+  dentist: {
+    start: 'active',
+    states: ['active', 'inactive'],
+    moves: [
+      { from: ['active'], to: 'inactive', by: ['partner', 'admin'] },
+      { from: ['inactive'], to: 'active', by: ['partner', 'admin'] },
+    ],
+  },
+
+  // A patient is a record too, entered by the partner. 'erased' is a DPDP
+  // erasure request carried out: the identifying fields go, the treatment and
+  // billing records stay as the law requires.
+  patient: {
+    start: 'active',
+    states: ['active', 'in_treatment', 'complete', 'erased'],
+    moves: [
+      { from: ['active'], to: 'in_treatment', by: ['partner'] },
+      { from: ['in_treatment'], to: 'complete', by: ['partner'] },
+      { from: ['active', 'in_treatment', 'complete'], to: 'erased', by: ['admin'], needs: ['reason_given'] },
+    ],
+  },
+
   case: {
     start: 'created',
     states: ['created', 'records_complete', 'in_planning', 'approved',

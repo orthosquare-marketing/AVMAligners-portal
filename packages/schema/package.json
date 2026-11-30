@@ -1,0 +1,13 @@
+{
+  "name": "@avm/schema",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The models. Append-only registers, soft state, scope and trace keys.",
+  "main": "src/index.js",
+  "dependencies": {
+    "@avm/core": "*",
+    "mongoose": "^8.24.10"
+  },
+  "scripts": { "test": "node --test \"test/*.test.js\"" }
+}
