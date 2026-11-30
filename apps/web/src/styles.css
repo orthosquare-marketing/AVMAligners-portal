@@ -17,6 +17,9 @@
 
   --radius: 6px;
   --gap: 16px;
+  /* The height of the phone's top bar, including whatever the handset keeps
+     for itself at the top. The drawer and the scrim both start below it. */
+  --topbar: calc(60px + env(safe-area-inset-top, 0px));
 
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   font-size: 15px;
@@ -285,8 +288,102 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .mt { margin-top: 18px; }
 
-@media (max-width: 760px) {
-  .shell { grid-template-columns: 1fr; }
-  .side { border-right: 0; border-bottom: 1px solid var(--line); }
-  main { padding: 20px 16px; }
+/* The top bar and the scrim exist only on a phone. On a desk the sidebar is
+   always there and neither is wanted. */
+.topbar, .scrim { display: none; }
+
+/* --- on a phone --------------------------------------------------------- */
+
+@media (max-width: 860px) {
+  /* One column, and the column is the work. The menu is a drawer over it
+     rather than a wall of twenty-five items above it. */
+  /* `auto 1fr`, not the default. The shell is a full-height grid, so with
+     short content the spare height is shared between the rows and the bar
+     grows a dead band under itself. Only the work should take the slack. */
+  .shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+    /* Above the drawer, so the ✕ that closes it is never underneath it, and
+       so the line saying where you are stays on screen either way. */
+    z-index: 50;
+    height: var(--topbar);
+    padding: 10px 14px;
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    background: var(--white);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .topbar .brand { font-size: 17px; }
+  /* The bar says where you are, which is the thing the drawer stops showing
+     the moment it closes. */
+  .topbar .brand small { font-size: 12px; }
+
+  .burger {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    font-size: 17px;
+    line-height: 1;
+  }
+
+  .side {
+    position: fixed;
+    top: var(--topbar);
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    width: min(84vw, 300px);
+    padding-top: 8px;
+    border-right: 1px solid var(--line);
+    box-shadow: 0 0 40px rgba(26, 26, 35, 0.18);
+    transform: translateX(-100%);
+    transition: transform 0.18s ease-out;
+    overscroll-behavior: contain;
+  }
+
+  .menu-open .side { transform: translateX(0); }
+
+  /* The bar already carries the name, so the drawer does not repeat it. */
+  .side .brand { display: none; }
+
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: var(--topbar) 0 0;
+    z-index: 35;
+    background: rgba(26, 26, 35, 0.4);
+  }
+
+  .scrim[hidden] { display: none; }
+
+  /* A finger is not a mouse pointer. */
+  .item { padding: 11px 20px; }
+  .who button { padding: 9px 14px; }
+
+  main {
+    padding: 18px 16px;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+
+  h1 { font-size: 19px; }
+
+  /* A table is the one thing allowed to be wider than the screen, and it
+     scrolls inside its own card rather than dragging the page sideways. */
+  .card { overflow-x: auto; }
+  table { min-width: 520px; }
+
+  /* Buttons in a row go full width rather than squeezing to nothing. */
+  .row > button { flex: 1 1 auto; }
 }
+
+/* Nothing may push the page wider than the screen. */
+body { overflow-x: hidden; }

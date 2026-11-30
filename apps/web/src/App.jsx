@@ -148,8 +148,41 @@ function Shell({ me, screen, onScreen, onSignOut }) {
 
   const current = screen ?? me.menu.find((m) => m.built) ?? me.menu[0];
 
+  // On a phone the menu is a drawer. Twenty-five modules in a column is a
+  // fine way to find things on a desk and a wall of text on a handset, where
+  // the screen has to belong to the work and not to the list of work.
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Picking something is the end of using the menu, so it closes itself.
+  const go = (m) => { onScreen(m); setMenuOpen(false); };
+
   return (
-    <div className="shell">
+    <div className={`shell${menuOpen ? ' menu-open' : ''}`}>
+      <header className="topbar">
+        <button
+          className="plain burger"
+          type="button"
+          aria-label={menuOpen ? 'Close the menu' : 'Open the menu'}
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((x) => !x)}
+        >
+          {menuOpen ? '✕' : '☰'}
+        </button>
+        <div className="brand">
+          AVMAligners
+          <small>{current?.name ?? me.release}</small>
+        </div>
+      </header>
+
+      {/* Tapping away from an open drawer closes it, which is what every
+          phone does and what a thumb reaches for first. */}
+      <div
+        className="scrim"
+        hidden={!menuOpen}
+        onClick={() => setMenuOpen(false)}
+        aria-hidden="true"
+      />
+
       <aside className="side">
         <div className="brand">
           AVMAligners
@@ -165,7 +198,7 @@ function Shell({ me, screen, onScreen, onSignOut }) {
                   key={m.key}
                   type="button"
                   className={`item${m.key === current?.key ? ' on' : ''}${m.built ? '' : ' gap'}`}
-                  onClick={() => onScreen(m)}
+                  onClick={() => go(m)}
                 >
                   <span>{m.name}</span>
                   {!m.built && <span className="phase">Phase {m.phase}</span>}
