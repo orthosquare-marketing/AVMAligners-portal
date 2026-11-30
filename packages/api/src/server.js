@@ -76,8 +76,21 @@ export async function start() {
   // Build the indexes before taking traffic. A portal that is fast on the
   // first day and slow in March is usually a portal whose indexes were never
   // built, because nothing fails without them.
-  for (const M of Object.values(MODELS)) await M.createIndexes();
-  for (const M of Object.values(REGISTERS)) await M.createIndexes();
+  // An index that already exists under different options is a thing to tell
+  // somebody about and then drop by hand; it is not a reason to refuse to
+  // start, because the portal works without that one index and a portal that
+  // will not start is a portal nobody can use.
+  const buildIndexes = async (M) => {
+    try {
+      await M.createIndexes();
+    } catch (e) {
+      if (e?.code === 85 || e?.code === 86) {
+        console.warn(`index on ${M.collection.name} left as it is: ${e.message}`);
+      } else throw e;
+    }
+  };
+  for (const M of Object.values(MODELS)) await buildIndexes(M);
+  for (const M of Object.values(REGISTERS)) await buildIndexes(M);
 
   const store = mongoStore({
     ...MODELS,

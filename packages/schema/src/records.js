@@ -410,7 +410,10 @@ export const ControlledDocument = model('ControlledDocument', 'documents', {
 export const RefreshToken = model('RefreshToken', 'refresh_tokens', {
   user_id: { type: String, required: true, index: true },
   token_hash: { type: String, required: true, unique: true },
-  expires_at: { type: Date, required: true, index: true },
+  // Indexed below as a TTL index. Asking for a plain index here as well means
+  // two different definitions of expires_at_1, and whichever is built second
+  // is refused — which used to stop the whole process from starting.
+  expires_at: { type: Date, required: true },
   revoked_at: { type: Date, default: null },
 }, [
   // MongoDB removes expired sessions on its own, so nothing has to remember

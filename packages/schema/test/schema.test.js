@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { REGISTERS, LIFECYCLES } from '@avm/core';
 import { ALL_REGISTERS, REGISTER_KEYS, AuditEvent, Approval, Receipt, InvoiceLine } from '../src/registers.js';
-import { ALL_RECORDS, Case, Invoice, User, Partner, Machine } from '../src/records.js';
+import { ALL_RECORDS, Case, Invoice, User, Partner, Machine, Batch } from '../src/records.js';
 import { AppendOnlyError, STAMP, TRACE, softState } from '../src/common.js';
 
 // These run with no database. Mongoose middleware fires before the driver is
@@ -174,8 +174,27 @@ test('a partner-owned record always carries an indexed partner id', () => {
 });
 
 test('the trace keys are indexed, so the whole chain is one query', () => {
-  for (const key of ['case_id', 'batch_id', 'box_id', 'consignment_id', 'lot_ids']) {
+  for (const key of ['case_id', 'batch_id', 'box_id', 'consignment_id']) {
     assert.ok(TRACE[key].index, `${key} is not indexed`);
+  }
+  // lot_ids is declared once, with the rest of the batch indexes, rather than
+  // on the field: asking for the same index in both places is an error the
+  // database only raises when it is asked to build them.
+  const declared = Batch.schema.indexes().map(([spec]) => Object.keys(spec).join(','));
+  assert.ok(declared.includes('lot_ids'), 'lot_ids is not indexed');
+});
+
+test('no collection asks for the same index twice', () => {
+  // Two definitions of one index differ in their options, so the database
+  // refuses the second — and it refuses it at start-up, which is how a portal
+  // that passes every test here fails to boot.
+  for (const [name, Model] of [...Object.entries(ALL_RECORDS), ...Object.entries(ALL_REGISTERS)]) {
+    const seen = new Set();
+    for (const [spec] of Model.schema.indexes()) {
+      const key = Object.entries(spec).map(([k, v]) => `${k}:${v}`).join(',');
+      assert.ok(!seen.has(key), `${name} declares the index ${key} twice`);
+      seen.add(key);
+    }
   }
 });
 

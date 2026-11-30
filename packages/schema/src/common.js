@@ -71,7 +71,10 @@ export const STATION_SCOPE = {
 export const TRACE = {
   case_id: { type: String, index: true },
   plan_id: { type: String, index: true },
-  lot_ids: { type: [String], index: true, default: undefined },
+  // No `index: true` here: the index on lot_ids is declared once, with the
+  // rest of the trace indexes. Declaring it in both places asks MongoDB to
+  // build the same index twice and the second request is an error.
+  lot_ids: { type: [String], default: undefined },
   set_ids: { type: [String], default: undefined },
   batch_id: { type: String, index: true },
   box_id: { type: String, index: true },
