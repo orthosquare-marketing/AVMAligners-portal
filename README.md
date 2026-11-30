@@ -74,9 +74,23 @@ documents.
 
 ## To run it for real
 
+```
+cp .env.example .env     # put the avmaligners_app password in MONGO_URL
+npm run verify           # check the cluster is set up correctly
+npm start
+```
+
 MongoDB Atlas, project **AVMAligners Portal**, cluster `avmaligners`, AWS
-Mumbai (ap-south-1). Copy `.env.example` to `.env` and fill it in. The database
-user needs two grants: `readWrite` on `avmaligners`, and the custom role
-`registerAppendOnly` on `avmaligners_registers`.
+Mumbai (ap-south-1). The `avmaligners_app` database user holds two grants:
+`readWrite` on `avmaligners`, and the custom role `registerAppendOnly` on
+`avmaligners_registers` — insert, find and createIndex, with no update and no
+delete.
+
+`npm run verify` writes a row to the audit register and then tries to change it
+two ways: through the model, and straight through the driver. Both must refuse.
+The first proves the application's lock; only the second proves the database's,
+which is the difference between one lock and two. Every other check in this
+repository can be run on a laptop; that one can only be run against the real
+cluster, which is why it is a script rather than a test.
 
 No secret belongs in this repository, and none is in it.

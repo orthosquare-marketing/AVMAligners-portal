@@ -17,9 +17,14 @@
     "dev:web": "npm run dev -w @avm/web",
     "test": "npm run test:core && node scripts/e2e.mjs",
     "test:core": "node --test \"packages/core/test/*.test.js\" \"packages/schema/test/*.test.js\" \"packages/api/test/*.test.js\"",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "verify": "node scripts/verify-atlas.mjs",
+    "start": "node packages/api/src/server.js"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10"
   }
 }
