@@ -1,0 +1,87 @@
+// The four steps, as middleware.
+//
+// Every route in this portal does the same four things in the same order:
+//
+//   1. may they            — a capability against an area
+//   2. which records       — scope, inside the query
+//   3. the change          — a lifecycle move with its guards
+//   4. what goes back      — redacted for this reader
+//
+// CLAUDE.md states the rule as authenticate → requirePermission → ownership
+// scope in the query, with out-of-scope records returning 404. These are that
+// rule, made into three functions a route cannot forget to call, because the
+// route has nothing to query with until step 2 has run.
+
+import { can, scopedQuery, moduleReady, isDenied } from '@avm/core';
+
+/**
+ * Step 1. Refuses with the rule's own sentence, so what the user reads is
+ * what the rule says and not a second wording invented in the route.
+ */
+export const authorize = (area, verb) => (req, res, next) => {
+  if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+  const r = can(req.user, area, verb);
+  if (!r.ok) return res.status(403).json({ error: r.reason, code: r.code });
+  next();
+};
+
+/**
+ * A module in the plan but not in the code. The partner gets a named gap with
+ * its phase, not a page that looks broken.
+ */
+export const needsModule = (key) => (req, res, next) => {
+  const r = moduleReady(key);
+  if (!r.ok) return res.status(501).json({ error: r.reason, code: r.code });
+  next();
+};
+
+/**
+ * Step 2. Attaches req.scoped(filter), which is the only way a route is
+ * meant to build a query. Scope goes on last, so a filter arriving in the
+ * query string cannot widen it.
+ */
+export const withScope = (collection) => (req, res, next) => {
+  // Not signed in is a different answer from signed in with no business here.
+  // Telling an anonymous caller "not found" would have them hunting for a
+  // typo in the URL when what they need is to sign in.
+  if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+
+  const probe = scopedQuery(req.user, collection, {});
+  if (isDenied(probe)) {
+    // Not "forbidden": as far as this user is concerned there is nothing here
+    // to be forbidden from. Saying 403 would confirm the collection exists.
+    return res.status(404).json({ error: 'Not found.' });
+  }
+  req.collection = collection;
+  req.scoped = (filter = {}) => scopedQuery(req.user, collection, filter);
+  next();
+};
+
+/**
+ * Out of scope reads as absent. A record that exists but is not this user's
+ * must not answer differently from one that does not exist, or the difference
+ * itself tells them it exists.
+ */
+export function notYours(res) {
+  return res.status(404).json({ error: 'Not found.' });
+}
+
+/**
+ * Who the caller is, for the rules and for the audit trail. The claims the
+ * token carries are a role, a level and a scope — never a list of what the
+ * user may do. A permission list inside a token is a copy of the rules that
+ * goes stale the moment the rules change, and it cannot be withdrawn until
+ * the token expires.
+ */
+export function userFromClaims(c) {
+  return {
+    id: c.sub,
+    name: c.name,
+    email: c.email,
+    role: c.role,
+    level: c.level,
+    partner_id: c.partner_id ?? null,
+    territories: c.territories ?? [],
+    stations: c.stations ?? [],
+  };
+}

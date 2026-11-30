@@ -125,7 +125,7 @@ export const MODULES = [
   { key: 'M07', name: 'Enquiries and leads',      area: 'leads',      phase: 2, built: false },
   { key: 'M08', name: 'Onboarding and approval',  area: 'partners',   phase: 2, built: false },
   { key: 'M09', name: 'Territories and targets',  area: 'sales',      phase: 2, built: false },
-  { key: 'M10', name: 'Cases and records',        area: 'cases',      phase: 2, built: false },
+  { key: 'M10', name: 'Cases and records',        area: 'cases',      phase: 2, built: true  },
   { key: 'M11', name: 'Treatment plans',          area: 'approval',   phase: 2, built: false },
   { key: 'M12', name: 'Medicolegal approval',     area: 'approval',   phase: 2, built: false },
   { key: 'M13', name: 'Print orders',             area: 'production', phase: 3, built: false },

@@ -3,7 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "description": "AVM Aligners Portal - modular, API-based aligner case, production and dispatch system",
-  "workspaces": ["packages/*", "services/*", "gateway", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "gateway",
+    "apps/*"
+  ],
   "scripts": {
     "dev:identity": "npm run dev -w @avm/identity",
     "dev:masters": "npm run dev -w @avm/masters",
@@ -11,8 +16,10 @@
     "dev:gateway": "npm run dev -w @avm/gateway",
     "dev:web": "npm run dev -w @avm/web",
     "test": "npm run test:core && node scripts/e2e.mjs",
-    "test:core": "node --test \"packages/core/test/*.test.js\" \"packages/schema/test/*.test.js\"",
+    "test:core": "node --test \"packages/core/test/*.test.js\" \"packages/schema/test/*.test.js\" \"packages/api/test/*.test.js\"",
     "e2e": "node scripts/e2e.mjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }
