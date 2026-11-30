@@ -16,7 +16,8 @@
     "test:core": "node --test \"packages/core/test/*.test.js\" \"packages/schema/test/*.test.js\" \"packages/api/test/*.test.js\" \"apps/web/test/*.test.js\"",
     "e2e": "node scripts/e2e.mjs",
     "verify": "node scripts/verify-atlas.mjs",
-    "seed": "node scripts/seed.mjs"
+    "seed": "node scripts/seed.mjs",
+    "demo": "node scripts/demo-data.mjs"
   },
   "engines": {
     "node": ">=20"

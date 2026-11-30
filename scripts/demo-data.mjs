@@ -1,0 +1,637 @@
+// A portal with something in it.
+//
+//   node scripts/demo-data.mjs --yes        put the sample data in
+//   node scripts/demo-data.mjs --remove     take it out again
+//
+// Everything here is invented. Not one of these patients, dentists, partners
+// or lot numbers belongs to anybody — the names are deliberately obvious, the
+// cities are real only because a city is not personal, and every record is
+// stamped `created_by: 'demo'` so that it can be found and removed in one go.
+//
+// Two things to know before running it.
+//
+// The registers are append-only, at the model and at the database user. The
+// sample data writes real register rows — approvals, station scans, quality
+// results, invoice lines, receipts — because a case with no trail behind it
+// would not show you what this portal actually does. Those rows cannot be
+// deleted afterwards. --remove takes out the operational records; the
+// register entries stay, marked demo, for ever.
+//
+// So: run this against a demo database, not the one that will hold real
+// cases. MONGO_URL decides which, and the database name is in the URL.
+
+import 'dotenv/config';
+import mongoose from 'mongoose';
+
+import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
+import { makeRef } from '@avm/core';
+
+const MARK = 'demo';
+const args = process.argv.slice(2);
+const removing = args.includes('--remove');
+const confirmed = args.includes('--yes') || removing;
+
+if (!confirmed) {
+  console.error(`
+  This puts sample data into the database that MONGO_URL points at.
+
+  Register rows it writes — approvals, scans, quality results, invoice
+  lines, receipts — are append-only and can never be deleted, not even by
+  --remove. Point MONGO_URL at a demo database, not a live one.
+
+  Run it again with --yes when you have.
+`);
+  process.exit(1);
+}
+
+const uri = process.env.MONGO_URL;
+if (!uri || uri.includes('<db_password>')) {
+  console.error('MONGO_URL is not set, or still has <db_password> in it.');
+  process.exit(1);
+}
+
+mongoose.set('strictQuery', true);
+await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
+const REG = registersOn(mongoose.connection);
+
+const dbName = mongoose.connection.name;
+console.log(`\n  ${removing ? 'Removing from' : 'Writing to'} ${dbName}, registers in ${REGISTER_DB}\n`);
+
+// ---------------------------------------------------------------------------
+
+if (removing) {
+  let gone = 0;
+  for (const M of Object.values(ALL_RECORDS)) {
+    // Users are never touched: the demo never creates one, and deleting a
+    // login because it shares a marker would be a nasty surprise.
+    if (M.collection.name === 'users') continue;
+    const out = await M.deleteMany({ created_by: MARK });
+    if (out.deletedCount) console.log(`  ${String(out.deletedCount).padStart(4)}  ${M.collection.name}`);
+    gone += out.deletedCount;
+  }
+  console.log(`\n  ${gone} records removed.`);
+  console.log('  Register rows stay: they are append-only and always were.\n');
+  await mongoose.disconnect();
+  process.exit(0);
+}
+
+// --- the cast --------------------------------------------------------------
+
+const day = (back) => new Date(Date.now() - back * 24 * 60 * 60 * 1000);
+const stamp = (at = day(30)) => ({
+  created_at: at, created_by: MARK, updated_at: at, updated_by: MARK,
+});
+const lived = (state, at = day(30)) => ({
+  state, state_changed_at: at, state_changed_by: MARK,
+});
+const pick = (list, i) => list[i % list.length];
+const rupees = (n) => n * 100;
+
+const made = {};
+const add = async (M, docs) => {
+  const out = await M.insertMany(docs);
+  made[M.collection.name] = (made[M.collection.name] ?? 0) + out.length;
+  return out;
+};
+
+// --- sales ----------------------------------------------------------------
+
+const territories = await add(ALL_RECORDS.Territory, [
+  { name: 'West', owner_id: 'demo-sales-west', target_paise: rupees(4000000), period: '2026-Q4', ...stamp() },
+  { name: 'South', owner_id: 'demo-sales-south', target_paise: rupees(3200000), period: '2026-Q4', ...stamp() },
+  { name: 'North', owner_id: 'demo-sales-north', target_paise: rupees(2500000), period: '2026-Q4', ...stamp() },
+]);
+
+await add(ALL_RECORDS.PriceList, [
+  {
+    name: 'Channel partner — full supply 2026', customer_type: 'channel_partner',
+    supply_type: 'full', in_force_from: day(120),
+    rates: [{ product: 'aligner', rate_paise: rupees(18500) }],
+    ...lived('live', day(120)), ...stamp(day(120)),
+  },
+  {
+    name: 'Channel partner — phased supply 2026', customer_type: 'channel_partner',
+    supply_type: 'phased', in_force_from: day(120),
+    rates: [{ product: 'aligner', rate_paise: rupees(17400) }],
+    ...lived('live', day(120)), ...stamp(day(120)),
+  },
+]);
+
+// --- partners, dentists, patients -----------------------------------------
+
+const partnerSeed = [
+  ['Coastal Dental Supplies', 'Mumbai', 'West', 'distributor', 'full'],
+  ['Northline Dental', 'Delhi', 'North', 'channel_partner', 'phased'],
+  ['Dentique Clinics', 'Bengaluru', 'South', 'channel_partner', 'full'],
+  ['SmileNest Dental', 'Chennai', 'South', 'oem', 'phased'],
+];
+
+const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, type, supply], i) => ({
+  ref: makeRef('partner', i + 1),
+  name, city, territory, type,
+  white_label: type === 'oem',
+  supply_type_default: supply,
+  credit_limit_paise: rupees(500000),
+  gstin: `27DEMO${1000 + i}A1Z5`,
+  reviewed_by: MARK,
+  reviewed_at: day(100),
+  ...lived('active', day(110)), ...stamp(day(110)),
+})));
+
+const dentistNames = [
+  'Dr. Meera Iyer', 'Dr. Rohan Desai', 'Dr. Anjali Rao', 'Dr. Kabir Shah',
+  'Dr. Sneha Pillai', 'Dr. Arjun Menon', 'Dr. Farah Qureshi', 'Dr. Vikram Joshi',
+  'Dr. Leela Nair',
+];
+
+const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
+  const partner = pick(partners, i);
+  return {
+    ref: makeRef('dentist', i + 1),
+    partner_id: String(partner._id),
+    name,
+    registration_number: `DEMO-DC-${4000 + i}`,
+    clinic: `${partner.name} — ${['Andheri', 'Bandra', 'Koramangala', 'Adyar', 'Rohini'][i % 5]}`,
+    city: partner.city,
+    ...lived('active', day(100)), ...stamp(day(100)),
+  };
+}));
+
+const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i) => {
+  const dentist = pick(dentists, i);
+  return {
+    ref: makeRef('patient', i + 1),
+    partner_id: dentist.partner_id,
+    patient_code: `P-${String(i + 1).padStart(4, '0')}`,
+    patient_name: `Sample Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
+    patient_age: 18 + ((i * 7) % 30),
+    consent: true,
+    consent_at: day(90 - i),
+    ...lived('active', day(90 - i)), ...stamp(day(90 - i)),
+  };
+}));
+
+// --- cases, through the lifecycle -----------------------------------------
+
+// Spread across the states a case really passes through, weighted the way a
+// real board looks: a few new, most in the middle, some finished.
+const caseStates = [
+  'created', 'created', 'records_complete', 'records_complete',
+  'in_planning', 'in_planning', 'in_planning',
+  'approved', 'approved', 'approved',
+  'in_production', 'in_production', 'in_production',
+  'dispatched', 'dispatched',
+  'in_treatment', 'in_treatment', 'in_treatment',
+  'closed', 'cancelled',
+];
+
+const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
+  const dentist = dentists.find((d) => d.partner_id === patient.partner_id) ?? dentists[0];
+  const partner = partners.find((p) => String(p._id) === patient.partner_id);
+  const state = caseStates[i];
+  const at = day(80 - i * 3);
+  return {
+    ref: makeRef('case', i + 1, { year: 2026 }),
+    partner_id: patient.partner_id,
+    patient_id: String(patient._id),
+    dentist_id: String(dentist._id),
+    supply_type: partner?.supply_type_default ?? 'full',
+    product: 'aligner',
+    prescription: `rx-${i + 1}`,
+    records: state === 'created' ? [] : ['scan-upper', 'scan-lower', 'photos'],
+    planner_id: ['created', 'records_complete'].includes(state) ? null : 'demo-planner',
+    cost_paise: rupees(18500 + (i % 4) * 1200),
+    needed_by: day(-(10 + (i % 20))),
+    case_id: null,
+    ...lived(state, at), ...stamp(at),
+  };
+}));
+
+const past = (state) => !['created', 'records_complete'].includes(state);
+const planned = cases.filter((c) => past(c.state));
+
+const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
+  const sealed = !['in_planning'].includes(c.state);
+  const at = new Date(c.created_at.getTime() + 3 * 86400000);
+  return {
+    version: 1,
+    partner_id: c.partner_id,
+    case_id: String(c._id),
+    planner_id: 'demo-planner',
+    setup_file: `setup-${c.ref}.zip`,
+    upper_count: 14 + (i % 10),
+    lower_count: 12 + (i % 8),
+    approval_id: null,            // filled below, from the register row
+    approved_by: sealed ? 'demo-orthodontist' : null,
+    approved_at: sealed ? at : null,
+    ...lived(sealed ? 'approved' : 'in_review', at), ...stamp(at),
+  };
+}));
+
+// --- the registers --------------------------------------------------------
+//
+// A sealed approval is written to R02 first and the plan then points at it,
+// which is the order the real route uses and the only order that cannot
+// leave a plan marked approved with nothing behind it.
+
+const sealedPlans = plans.filter((p) => p.state === 'approved');
+
+for (const plan of sealedPlans) {
+  const c = cases.find((x) => String(x._id) === plan.case_id);
+  const row = await REG.R02.create({
+    at: plan.approved_at,
+    case_id: plan.case_id,
+    plan_id: String(plan._id),
+    case_ref: c?.ref,
+    plan_version: 1,
+    approver_name: 'Dr. A (demo)',
+    approver_registration: 'DEMO-DC-0001',
+    payload_fingerprint: `demo-${plan._id}`,
+    actor_id: MARK,
+    actor_role: 'orthodontist',
+    actor_name: 'Dr. A (demo)',
+    created_by: MARK,
+    release: 'demo',
+  });
+  await ALL_RECORDS.Plan.updateOne({ _id: plan._id }, { $set: { approval_id: String(row._id) } });
+}
+made['r02_approvals'] = sealedPlans.length;
+
+// --- production -----------------------------------------------------------
+
+const machines = await add(ALL_RECORDS.Machine, [
+  ['PR-01', 'printer', 'print-1'], ['PR-02', 'printer', 'print-2'],
+  ['TR-01', 'trimmer', 'trim-1'], ['TH-01', 'thermoformer', 'form-1'],
+].map(([ref, type, station], i) => ({
+  ref, type, station,
+  hours_run: 400 + i * 120,
+  software_version: `4.${2 + i}.0`,
+  calibration_due: day(-(20 + i * 10)),
+  last_service: day(60 + i * 10),
+  ...lived('active', day(200)), ...stamp(day(200)),
+})));
+
+const inProduction = cases.filter((c) => ['in_production', 'dispatched', 'in_treatment', 'closed'].includes(c.state));
+
+const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) => {
+  const plan = plans.find((p) => p.case_id === String(c._id));
+  const at = new Date(c.created_at.getTime() + 6 * 86400000);
+  return {
+    ref: makeRef('print_order', i + 1, { year: 2026 }),
+    case_id: String(c._id),
+    plan_id: plan ? String(plan._id) : null,
+    arch: 'both',
+    set_from: 1,
+    set_to: 10 + (i % 6),
+    type: 'new',
+    urgency: i % 5 === 0 ? 'urgent' : 'normal',
+    needed_by: day(-(5 + i)),
+    sets_made: 10 + (i % 6),
+    ...lived(c.state === 'in_production' ? 'printing' : 'complete', at), ...stamp(at),
+  };
+}));
+
+const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) => {
+  const at = new Date(o.created_at.getTime() + 86400000);
+  return {
+    ref: makeRef('batch', 1123 + i),
+    machine_id: String(pick(machines, i)._id),
+    operator_id: 'demo-operator',
+    station: pick(['print-1', 'print-2', 'trim-1', 'form-1'], i),
+    print_order_id: String(o._id),
+    case_id: o.case_id,
+    started_at: at,
+    closed_at: new Date(at.getTime() + 5 * 3600000),
+    models_count: 10 + i,
+    reject_count: i % 3 === 0 ? 1 : 0,
+    ...lived(i < 4 ? 'closed' : 'building', at), ...stamp(at),
+  };
+}));
+
+// Station scans and quality results: the trail a tray is traced by.
+for (const [i, b] of batches.entries()) {
+  for (const station of ['print-1', 'trim-1', 'form-1']) {
+    await REG.R03.create({
+      at: new Date(b.started_at.getTime() + 3600000),
+      batch_id: String(b._id),
+      case_id: b.case_id,
+      set_id: `${b.ref}-S${i + 1}`,
+      station,
+      machine_id: String(b.machine_id),
+      machine_software_version: '4.2.0',
+      started_at: b.started_at,
+      actor_id: MARK, actor_role: 'operator', actor_name: 'Operator (demo)',
+      created_by: MARK, release: 'demo',
+    });
+  }
+  await REG.R04.create({
+    at: new Date(b.started_at.getTime() + 7200000),
+    batch_id: String(b._id),
+    case_id: b.case_id,
+    set_id: `${b.ref}-S${i + 1}`,
+    result: i % 4 === 0 ? 'reject' : 'pass',
+    defect: i % 4 === 0 ? 'edge roughness' : null,
+    reason: i % 4 === 0 ? 'Trim edge above tolerance on upper 3' : null,
+    actor_id: MARK, actor_role: 'quality', actor_name: 'Quality Check (demo)',
+    created_by: MARK, release: 'demo',
+  });
+}
+made['r03_station_scans'] = batches.length * 3;
+made['r04_quality_results'] = batches.length;
+
+// --- stock ----------------------------------------------------------------
+
+await add(ALL_RECORDS.StockItem, [
+  ['RES-01', 'Clear aligner resin', 'litre', 20, 46],
+  ['SHT-01', 'Thermoform sheet 0.75mm', 'sheet', 500, 1800],
+  ['BOX-01', 'Retail box', 'piece', 200, 140],
+  ['POU-01', 'Aligner pouch', 'piece', 1000, 640],
+].map(([code, name, unit, reorder, on_hand]) => ({
+  code, name, unit, reorder_level: reorder, on_hand, location: 'Stores A',
+  ...stamp(day(150)),
+})));
+
+const purchaseOrders = await add(ALL_RECORDS.PurchaseOrder, [
+  ['Polymer Supplies India', 2],
+  ['Sheet Tech', 1],
+].map(([vendor, lines], i) => ({
+  ref: makeRef('purchase_order', i + 1, { year: 2026 }),
+  vendor_name: vendor,
+  lines: Array.from({ length: lines }, (_, j) => ({
+    item: j === 0 ? 'Clear aligner resin' : 'Thermoform sheet 0.75mm',
+    quantity: 20 + j * 100, unit: j === 0 ? 'litre' : 'sheet',
+    rate_paise: rupees(j === 0 ? 4200 : 180),
+    amount_paise: rupees((j === 0 ? 4200 : 180) * (20 + j * 100)),
+  })),
+  tax_paise: rupees(9000),
+  total_paise: rupees(100000 + i * 20000),
+  delivery_date: day(20 - i * 5),
+  ...lived(i === 0 ? 'part_received' : 'approved', day(40 - i * 10)), ...stamp(day(40 - i * 10)),
+})));
+
+const lots = await add(ALL_RECORDS.MaterialLot, [
+  ['Clear aligner resin', 'RSN-2026-114', 'Polymer Supplies India', 20, 'litre', 'in_use'],
+  ['Clear aligner resin', 'RSN-2026-121', 'Polymer Supplies India', 20, 'litre', 'received'],
+  ['Thermoform sheet 0.75mm', 'SHT-2026-088', 'Sheet Tech', 500, 'sheet', 'in_use'],
+  ['Thermoform sheet 0.75mm', 'SHT-2026-090', 'Sheet Tech', 500, 'sheet', 'exhausted'],
+].map(([item, lot_number, supplier, quantity, unit, state], i) => ({
+  ref: makeRef('lot', i + 1, { date: day(35 - i * 5) }),
+  item, lot_number, supplier, quantity, unit,
+  quantity_left: state === 'exhausted' ? 0 : Math.round(quantity * 0.6),
+  received_at: day(35 - i * 5),
+  expiry: day(-(200 + i * 30)),
+  test_certificate: i === 1 ? null : `TC-${lot_number}`,
+  location: 'Stores A',
+  ...lived(state, day(35 - i * 5)), ...stamp(day(35 - i * 5)),
+})));
+
+for (const [i, lot] of lots.entries()) {
+  await REG.R06.create({
+    at: lot.received_at,
+    purchase_order_ref: pick(purchaseOrders, i).ref,
+    vendor_name: lot.supplier,
+    item: lot.item,
+    lot_ref: lot.ref,
+    lot_ids: [String(lot._id)],
+    quantity: lot.quantity,
+    unit: lot.unit,
+    condition: 'good',
+    test_certificate: lot.test_certificate,
+    expiry: lot.expiry,
+    actor_id: MARK, actor_role: 'inventory', actor_name: 'Inventory (demo)',
+    created_by: MARK, release: 'demo',
+  });
+}
+made['r06_goods_receipts'] = lots.length;
+
+// --- dispatch -------------------------------------------------------------
+
+const shipped = cases.filter((c) => ['dispatched', 'in_treatment', 'closed'].includes(c.state));
+
+const boxes = await add(ALL_RECORDS.Box, shipped.map((c, i) => {
+  const at = new Date(c.created_at.getTime() + 12 * 86400000);
+  return {
+    ref: makeRef('box', 449 + i),
+    partner_id: c.partner_id,
+    case_id: String(c._id),
+    set_from: 1,
+    set_to: 10,
+    packaging_type: 'retail',
+    weight_grams: 240 + i * 10,
+    ...lived(c.state === 'dispatched' ? 'dispatched' : 'delivered', at), ...stamp(at),
+  };
+}));
+
+const consignments = await add(ALL_RECORDS.Consignment, partners.map((p, i) => {
+  const mine = boxes.filter((b) => b.partner_id === String(p._id));
+  if (!mine.length) return null;
+  const at = new Date(Date.now() - (12 - i) * 86400000);
+  return {
+    ref: makeRef('consignment', 1234 + i),
+    partner_id: String(p._id),
+    courier: pick(['Bluedart', 'Delhivery', 'DTDC'], i),
+    waybill: `DEMO${900000 + i}`,
+    picked_up_at: at,
+    delivered_at: i < 2 ? new Date(at.getTime() + 2 * 86400000) : null,
+    proof_of_delivery: i < 2 ? `pod-${i}.jpg` : null,
+    ...stamp(at),
+  };
+}).filter(Boolean));
+
+for (const con of consignments) {
+  for (const [n, status] of [[0, 'picked_up'], [1, 'in_transit'], [2, con.delivered_at ? 'delivered' : 'in_transit']]) {
+    await REG.R08.create({
+      at: new Date(con.picked_up_at.getTime() + n * 86400000),
+      consignment_id: String(con._id),
+      waybill: con.waybill,
+      courier: con.courier,
+      status,
+      location: pick(['Mumbai hub', 'Delhi hub', 'Bengaluru hub'], n),
+      actor_id: MARK, actor_role: 'logistics', actor_name: 'Logistics (demo)',
+      created_by: MARK, release: 'demo',
+    });
+  }
+}
+made['r08_tracking_events'] = consignments.length * 3;
+
+// --- money ----------------------------------------------------------------
+
+const invoices = await add(ALL_RECORDS.Invoice, shipped.map((c, i) => {
+  const at = new Date(c.created_at.getTime() + 14 * 86400000);
+  const total = c.cost_paise ?? rupees(18500);
+  const paid = i % 3 === 0 ? 0 : (i % 3 === 1 ? Math.round(total / 2) : total);
+  return {
+    ref: makeRef('invoice', 441 + i, { year: 2026 }),
+    partner_id: c.partner_id,
+    case_id: String(c._id),
+    total_paise: total,
+    tax_paise: Math.round(total * 0.18),
+    paid_paise: paid,
+    einvoice_number: null,
+    due_date: new Date(at.getTime() + 30 * 86400000),
+    ...lived(paid === 0 ? 'sent' : paid === total ? 'paid' : 'part_paid', at), ...stamp(at),
+  };
+}));
+
+for (const inv of invoices) {
+  await REG.R09.create({
+    at: inv.created_at,
+    invoice_ref: inv.ref,
+    partner_id: inv.partner_id,
+    case_id: inv.case_id,
+    description: 'Aligner set — full supply',
+    quantity: 1,
+    rate_paise: inv.total_paise,
+    amount_paise: inv.total_paise,
+    tax_paise: inv.tax_paise,
+    actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
+    created_by: MARK, release: 'demo',
+  });
+}
+made['r09_invoice_lines'] = invoices.length;
+
+const payments = await add(ALL_RECORDS.Payment, invoices.filter((i) => i.paid_paise > 0).map((inv, i) => {
+  const at = new Date(inv.created_at.getTime() + 10 * 86400000);
+  return {
+    partner_id: inv.partner_id,
+    method: pick(['neft', 'upi', 'cheque'], i),
+    reference: `DEMO-PAY-${7000 + i}`,
+    amount_paise: inv.paid_paise,
+    received_at: at,
+    matched_to: [inv.ref],
+    receipt_ref: makeRef('receipt', i + 1, { year: 2026 }),
+    ...lived('matched', at), ...stamp(at),
+  };
+}));
+
+for (const pay of payments) {
+  await REG.R10.create({
+    at: pay.received_at,
+    receipt_ref: pay.receipt_ref,
+    partner_id: pay.partner_id,
+    amount_paise: pay.amount_paise,
+    method: pay.method,
+    reference: pay.reference,
+    matched_to: pay.matched_to,
+    actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
+    created_by: MARK, release: 'demo',
+  });
+}
+made['r10_receipts'] = payments.length;
+
+// --- leads, tickets, quality, documents -----------------------------------
+
+await add(ALL_RECORDS.Lead, [
+  ['Harmony Dental', 'Pune', 'West', 'referral', 'won'],
+  ['BrightSmile Clinic', 'Nagpur', 'West', 'webinar', 'qualified'],
+  ['CityCare Dental', 'Jaipur', 'North', 'website', 'contacted'],
+  ['Perfect32', 'Hyderabad', 'South', 'webinar', 'new'],
+  ['OraCare', 'Kochi', 'South', 'referral', 'new'],
+  ['DentPro', 'Indore', 'West', 'website', 'lost'],
+].map(([name, city, territory, source, state], i) => ({
+  name, city, territory, source,
+  phone: `+91 90000 0${String(1000 + i).slice(-4)}`,
+  campaign_tag: 'demo-q4',
+  score: 40 + i * 8,
+  contact_consent: true,
+  next_follow_up: day(-(3 + i)),
+  lost_reason: state === 'lost' ? 'Went with another supplier' : null,
+  ...lived(state, day(25 - i * 2)), ...stamp(day(25 - i * 2)),
+})));
+
+await add(ALL_RECORDS.Ticket, [
+  ['product', 'Tray 7 upper does not seat fully', 'open'],
+  ['billing', 'Invoice shows the old rate', 'with_owner'],
+  ['it', 'Cannot upload a scan over 200MB', 'resolved'],
+  ['equipment', 'Trimmer TR-01 making noise', 'open'],
+  ['product', 'Box arrived with a cracked pouch', 'closed'],
+].map(([type, subject, state], i) => ({
+  ref: makeRef('ticket', 231 + i),
+  partner_id: i % 2 === 0 ? String(pick(partners, i)._id) : null,
+  type,
+  raised_by: MARK,
+  subject,
+  body: 'Raised as part of the sample data, so that the queue is not empty.',
+  owner_id: state === 'open' ? null : 'demo-support',
+  respond_by: day(-(2 + i)),
+  resolution: ['resolved', 'closed'].includes(state) ? 'Replaced and re-dispatched.' : null,
+  closed_at: state === 'closed' ? day(5) : null,
+  ...lived(state, day(15 - i * 2)), ...stamp(day(15 - i * 2)),
+})));
+
+await add(ALL_RECORDS.NonConformance, [
+  ['Edge roughness on upper trays, batch BT-1123', 'contained'],
+  ['Thermoform sheet lot short by 40 pieces', 'cause_found'],
+].map(([what, state], i) => ({
+  ref: makeRef('nonconformance', 7 + i),
+  what_happened: what,
+  containment: 'Batch quarantined and re-trimmed.',
+  cause: state === 'cause_found' ? 'Supplier packing count not verified at receipt.' : null,
+  action: state === 'cause_found' ? 'Count verified against the docket at goods receipt.' : null,
+  owner_id: 'demo-quality',
+  due_date: day(-(10 + i * 5)),
+  evidence: ['photo-1.jpg'],
+  ...lived(state, day(18 - i * 4)), ...stamp(day(18 - i * 4)),
+})));
+
+const documents = await add(ALL_RECORDS.ControlledDocument, [
+  ['WI-012', 'Printing work instruction', '3', 'print-1', 'live'],
+  ['WI-014', 'Trimming work instruction', '2', 'trim-1', 'live'],
+  ['WI-014', 'Trimming work instruction', '1', 'trim-1', 'superseded'],
+  ['SOP-004', 'Goods receipt and lot release', '2', null, 'live'],
+  ['SOP-009', 'Dispatch and hand-over', '1', null, 'draft'],
+].map(([number, title, version, station, state], i) => ({
+  number, title, version, station,
+  approved_by: state === 'draft' ? null : MARK,
+  review_date: day(-(120 + i * 30)),
+  training_records: state === 'live' ? [{ user_id: 'demo-operator', on: day(60), recorded_by: MARK }] : [],
+  ...lived(state, day(70 - i * 5)), ...stamp(day(70 - i * 5)),
+})));
+
+for (const doc of documents.filter((d) => d.state === 'live')) {
+  await REG.R11.create({
+    at: doc.created_at,
+    document_number: doc.number,
+    title: doc.title,
+    version: doc.version,
+    action: 'issued',
+    issued_to_station: doc.station,
+    approved_by: MARK,
+    supersedes_version: doc.number === 'WI-014' ? '1' : null,
+    actor_id: MARK, actor_role: 'quality', actor_name: 'Quality Check (demo)',
+    created_by: MARK, release: 'demo',
+  });
+}
+
+// --- the trail ------------------------------------------------------------
+
+// One audit row per case, so the audit screen is not empty and every case
+// can be traced back to something.
+for (const c of cases) {
+  await REG.R01.create({
+    at: c.created_at,
+    action: 'case.create',
+    entity: 'case',
+    entity_ref: c.ref,
+    entity_id: String(c._id),
+    case_id: String(c._id),
+    after: c.state,
+    actor_id: MARK, actor_role: 'partner', actor_name: 'Sample partner',
+    created_by: MARK, release: 'demo',
+  });
+}
+made['r01_audit_events'] = cases.length;
+
+// ---------------------------------------------------------------------------
+
+console.log('  Written:\n');
+for (const [name, n] of Object.entries(made).sort()) {
+  console.log(`  ${String(n).padStart(4)}  ${name}`);
+}
+console.log(`
+  Every operational record is stamped created_by: "${MARK}" and comes out
+  again with --remove. The register rows do not: they are append-only, which
+  is the point of them.
+`);
+
+await mongoose.disconnect();
