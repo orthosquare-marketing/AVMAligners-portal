@@ -142,6 +142,19 @@ export function createApi({
       if (err?.code === 11000) {
         return res.status(409).json({ error: 'A record with these details already exists.' });
       }
+      // The database refused the row because the request was short of
+      // something, which is the caller's business and not a fault. Say which
+      // fields, the way a failed zod check does.
+      if (err?.name === 'ValidationError' && err.errors) {
+        return res.status(400).json({
+          error: 'Some of that is not right.',
+          details: Object.entries(err.errors).map(([field, e]) => ({ field, message: e.message })),
+        });
+      }
+      // A reference that cannot name anything. Not an error — nothing to find.
+      if (err?.name === 'CastError') {
+        return res.status(400).json({ error: 'That reference is not valid.' });
+      }
       const status = err?.status ?? 500;
       if (status >= 500) console.error(err);
       res.status(status).json({

@@ -38,17 +38,29 @@ export function mongoStore(models) {
     return M;
   };
 
+  // An id of the wrong shape names nothing, so a lookup by one finds nothing.
+  // Mongoose raises a CastError instead, which a route reads as a fault and
+  // answers "something went wrong" — when the honest answer is "no such
+  // record", which is what the route is already written to handle and what
+  // the in-memory store has always said.
+  const nothingFound = (e, empty) => {
+    if (e?.name === 'CastError') return empty;
+    throw e;
+  };
+
   return {
     name: 'mongo',
 
     async find(collection, query, { sort = { created_at: -1 }, skip = 0, limit = 25 } = {}) {
       if (blocked(query)) return { rows: [], total: 0 };
       const M = of(collection);
-      const [rows, total] = await Promise.all([
-        M.find(query).sort(sort).skip(skip).limit(limit).lean(),
-        M.countDocuments(query),
-      ]);
-      return { rows, total };
+      try {
+        const [rows, total] = await Promise.all([
+          M.find(query).sort(sort).skip(skip).limit(limit).lean(),
+          M.countDocuments(query),
+        ]);
+        return { rows, total };
+      } catch (e) { return nothingFound(e, { rows: [], total: 0 }); }
     },
 
     // `secret: true` is how the sign-in path asks for the password hash,
@@ -58,7 +70,9 @@ export function mongoStore(models) {
       if (blocked(query)) return null;
       const q = of(collection).findOne(query);
       if (secret) q.select(`+${WITHHELD.join(' +')}`);
-      return q.lean();
+      try {
+        return await q.lean();
+      } catch (e) { return nothingFound(e, null); }
     },
 
     async insert(collection, doc) {
@@ -68,7 +82,9 @@ export function mongoStore(models) {
 
     async update(collection, query, patch) {
       if (blocked(query)) return null;
-      return of(collection).findOneAndUpdate(query, { $set: patch }, { new: true }).lean();
+      try {
+        return await of(collection).findOneAndUpdate(query, { $set: patch }, { new: true }).lean();
+      } catch (e) { return nothingFound(e, null); }
     },
 
     // The reference counter. One atomic step, so two people creating a case
