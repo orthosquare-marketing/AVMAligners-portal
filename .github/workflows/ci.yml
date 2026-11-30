@@ -54,18 +54,25 @@ jobs:
         run: node scripts/verify-atlas.mjs || true
 
       - name: Create the first Super Admin
+        # `set -o pipefail` because the seed is piped through tee, and without
+        # it a seed that dies leaves the step green and the failure surfaces
+        # three steps later as something else entirely. That is exactly what
+        # happened the first time this job ran.
         run: |
+          set -o pipefail
           node scripts/seed.mjs super@example.test "CI Super Admin" | tee /tmp/seed.txt
-          echo "TEMP=$(grep 'Temporary password:' /tmp/seed.txt | awk '{print $NF}')" >> "$GITHUB_ENV"
+          TEMP=$(grep 'Temporary password:' /tmp/seed.txt | awk '{print $NF}')
+          test -n "$TEMP" || { echo 'The seed printed no temporary password.'; exit 1; }
+          echo "TEMP=$TEMP" >> "$GITHUB_ENV"
 
       - name: Start the portal
         run: |
-          npm start &
+          npm start > /tmp/portal.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf localhost:4000/api/health | grep -q '"db":"up"' && break
             sleep 1
           done
-          curl -sf localhost:4000/api/health
+          curl -sf localhost:4000/api/health || { echo '--- the portal said:'; cat /tmp/portal.log; exit 1; }
 
       - name: Change the temporary password
         run: |

@@ -42,6 +42,15 @@ export const User = model('User', 'users', {
   territories: { type: [String], default: [] },
   stations: { type: [String], default: [] },
   last_signed_in_at: { type: Date, default: null },
+  // A temporary password is good for one sign-in. Until it is changed, the
+  // token carries a flag and the portal lets the person do nothing but change
+  // it.
+  must_change_password: { type: Boolean, default: false },
+  // Repeated wrong passwords lock the account for a while. Both of these are
+  // written on every sign-in attempt, so a schema without them means a
+  // lockout that quietly never happens.
+  failed_sign_ins: { type: Number, default: 0 },
+  locked_until: { type: Date, default: null },
 }, [
   [{ role: 1, state: 1 }],                     // the user list, filtered
 ]);

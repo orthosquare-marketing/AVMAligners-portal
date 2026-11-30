@@ -173,6 +173,16 @@ test('a partner-owned record always carries an indexed partner id', () => {
   }
 });
 
+test('the user schema holds every field signing in writes', () => {
+  // The in-memory store keeps whatever it is handed, so a field the sign-in
+  // path writes but the schema does not declare works in every test here and
+  // throws the first time a real database sees it — or worse, is dropped, and
+  // the lockout nobody can see quietly stops working.
+  for (const field of ['must_change_password', 'failed_sign_ins', 'locked_until', 'last_signed_in_at']) {
+    assert.ok(User.schema.path(field), `users has no ${field}`);
+  }
+});
+
 test('the trace keys are indexed, so the whole chain is one query', () => {
   for (const key of ['case_id', 'batch_id', 'box_id', 'consignment_id']) {
     assert.ok(TRACE[key].index, `${key} is not indexed`);
