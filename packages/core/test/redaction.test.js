@@ -1,0 +1,152 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  redact, maskedFields, readersOf, classOf, MASK,
+  UNDECIDED, SETTINGS, makeRef, parseRef,
+} from '../src/index.js';
+import { USERS, CASES, BOXES } from './fixtures.js';
+
+// --- masks, not drops ------------------------------------------------------
+
+test('a partner sees its own case but not our cost', () => {
+  const out = redact(USERS.partnerA, CASES.ok);
+  assert.equal(out.ref, 'AVM-2026-0884');
+  assert.equal(out.patient_name, 'Sample Patient A');
+  assert.equal(out.cost_paise, MASK);
+});
+
+test('the field is masked, never missing, so the screen keeps its shape', () => {
+  const out = redact(USERS.partnerA, CASES.ok);
+  assert.ok('cost_paise' in out, 'the key must still be there');
+  assert.equal(Object.keys(out).length, Object.keys(CASES.ok).length);
+});
+
+test('a partner does not see which machine made its box', () => {
+  const out = redact(USERS.partnerA, BOXES.building);
+  assert.equal(out.machine_id, MASK);
+  assert.equal(out.ref, 'BX-0449');
+});
+
+test('Accounts sees the money and not the clinical content', () => {
+  const rec = {
+    ref: 'AVM-2026-0884', total_paise: 1850000,
+    prescription: 'rx-884', clinical_note: 'n', patient_name: 'Sample Patient A',
+  };
+  const out = redact(USERS.accounts, rec);
+  assert.equal(out.total_paise, 1850000);
+  assert.equal(out.prescription, MASK);
+  assert.equal(out.clinical_note, MASK);
+  assert.equal(out.patient_name, MASK);
+});
+
+test('Logistics sees the box and nothing clinical or commercial', () => {
+  const out = redact(USERS.logistics, { ref: 'BX-0453', prescription: 'rx', discount_pct: 12 });
+  assert.equal(out.prescription, MASK);
+  assert.equal(out.discount_pct, MASK);
+});
+
+test('the coarse area grid is not what decides a field', () => {
+  // A partner has Read in production, and Accounts has Read in cases. Neither
+  // of those may carry the factory or the clinic into view. This is the bug
+  // the first version of this rule had.
+  assert.ok(!readersOf('factory').includes('partner'));
+  assert.ok(!readersOf('clinical').includes('accounts'));
+  assert.ok(!readersOf('our_money').includes('partner'));
+  assert.ok(!readersOf('commercial').includes('logistics'));
+  // And every classified field belongs to a class that exists.
+  for (const f of ['cost_paise', 'machine_id', 'prescription', 'patient_name', 'discount_pct']) {
+    assert.ok(readersOf(classOf(f)).length > 0, `${f} has no readers`);
+  }
+});
+
+test('Super Admin sees everything unmasked', () => {
+  assert.equal(maskedFields(USERS.super).length, 0);
+  const out = redact(USERS.super, CASES.ok);
+  assert.equal(out.cost_paise, 1850000);
+});
+
+// --- things nobody reads back ---------------------------------------------
+
+test('a password, a hash, a temporary password and a token are removed, not masked', () => {
+  const rec = {
+    name: 'A', password: 'p', password_hash: 'h', temp_password: 't',
+    token: 'tk', refresh_token: 'rt', api_key: 'k',
+  };
+  for (const u of [USERS.super, USERS.admin, USERS.partnerA]) {
+    const out = redact(u, rec);
+    assert.equal(out.name, 'A');
+    for (const gone of ['password', 'password_hash', 'temp_password', 'token', 'refresh_token', 'api_key']) {
+      assert.ok(!(gone in out), `${gone} came back for ${u.role}`);
+    }
+  }
+});
+
+test('redaction reaches into nested objects and arrays', () => {
+  const out = redact(USERS.partnerA, {
+    ref: 'AVM-2026-0884',
+    lines: [{ ref: 'a', cost_paise: 10 }, { ref: 'b', cost_paise: 20 }],
+    meta: { vendor_name: 'Someone', note: 'ok' },
+  });
+  assert.equal(out.lines[0].cost_paise, MASK);
+  assert.equal(out.lines[1].cost_paise, MASK);
+  assert.equal(out.meta.vendor_name, MASK);
+  assert.equal(out.meta.note, 'ok');
+});
+
+// --- settings that have not been decided ----------------------------------
+
+test('an undecided setting is null, never a quiet default', () => {
+  assert.deepEqual(UNDECIDED.sort(), [
+    'courier_claim_window_days',
+    'credit_limit_default',
+    'discount_limit_sales_head',
+    'lot_expiry_warning_days',
+    'overdue_grace_days',
+    'payment_terms_days',
+    'quality_sample_rate',
+  ]);
+  for (const k of UNDECIDED) assert.equal(SETTINGS[k], null);
+});
+
+test('money is held in paise and dates are shown the Indian way', () => {
+  assert.equal(SETTINGS.money_unit, 'paise');
+  assert.equal(SETTINGS.currency, 'INR');
+  assert.equal(SETTINGS.date_format, 'DD-MM-YYYY');
+  assert.equal(SETTINGS.region, 'india');
+  assert.equal(SETTINGS.brand, 'AVMSmiles');
+  assert.equal(SETTINGS.product, 'AVMAligners');
+});
+
+// --- references a person can read aloud -----------------------------------
+
+test('a case reference carries the year and reads back', () => {
+  const ref = makeRef('case', 884, { year: 2026 });
+  assert.equal(ref, 'AVM-2026-0884');
+  assert.deepEqual(parseRef('  avm-2026-0884 '), { kind: 'case', ref: 'AVM-2026-0884' });
+});
+
+test('a lot is named for the day it arrived plus a letter', () => {
+  const d = new Date('2026-11-26T00:00:00Z');
+  assert.equal(makeRef('lot', 1, { date: d }), 'LOT-2611-A');
+  assert.equal(makeRef('lot', 2, { date: d }), 'LOT-2611-B');
+  assert.equal(makeRef('lot', 27, { date: d }), 'LOT-2611-AA');
+});
+
+test('every reference shape round-trips', () => {
+  const cases = [
+    ['case', 1], ['batch', 1123], ['box', 449], ['invoice', 441],
+    ['receipt', 12], ['ticket', 231], ['nonconformance', 7],
+    ['purchase_order', 88], ['requisition', 9], ['consignment', 1234],
+  ];
+  for (const [kind, seq] of cases) {
+    const ref = makeRef(kind, seq, { year: 2026 });
+    assert.deepEqual(parseRef(ref), { kind, ref }, `${kind} did not read back: ${ref}`);
+  }
+});
+
+test('something that is not a reference is not mistaken for one', () => {
+  for (const s of ['', 'hello', 'AVM-26-884', '12345', null]) {
+    assert.equal(parseRef(s), null, `${s} parsed as a reference`);
+  }
+});

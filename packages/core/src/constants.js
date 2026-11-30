@@ -1,0 +1,429 @@
+// The spine.
+//
+// Everything the portal is made of is declared here, in one file, as data:
+// the logins, what each may reach, the modules and whether they are built,
+// the states every record may be in, the evidence registers, and the
+// decisions that have not been taken yet.
+//
+// Rules are pure functions that read this file (see ./rules/). Nothing
+// anywhere tests a role by name. Nothing anywhere hard-codes a state string.
+// When the business changes, this file changes and the rest follows.
+//
+// Source: handover pack v2.0, 24-11-2026.
+
+// ---------------------------------------------------------------------------
+// 1. Logins
+// ---------------------------------------------------------------------------
+// Fifteen roles, eighteen logins: Sales, Planning and Production each have two.
+// There is no dentist, clinic-staff or patient login. A dentist and a patient
+// are records, entered by the partner. A channel partner has one login and no
+// staff logins; distributor, channel partner and OEM partner are the same
+// thing under three names.
+//
+// level  — a user may create or change only a user whose level is below their
+//          own. Equal does not count: an Admin cannot touch another Admin.
+// scope  — which ownership rule applies (see ./rules/scope.js).
+
+export const LOGINS = [
+  { key: 'super_admin',   no: '01', name: 'Super Admin',               level: 100, scope: 'all' },
+  { key: 'admin',         no: '02', name: 'Admin',                     level: 90,  scope: 'all' },
+  { key: 'management',    no: '03', name: 'Management',                level: 85,  scope: 'all' },
+  { key: 'bizdev',        no: '04', name: 'Business Development',      level: 40,  scope: 'own_enquiries' },
+  { key: 'sales_head',    no: '05', name: 'Sales Team — Head',         level: 60,  scope: 'territory' },
+  { key: 'sales_member',  no: '06', name: 'Sales Team — Member',       level: 40,  scope: 'own_records' },
+  { key: 'partner',       no: '07', name: 'Channel Partner',           level: 20,  scope: 'partner' },
+  { key: 'orthodontist',  no: '08', name: 'Planning Team — Orthodontist', level: 60, scope: 'approval_queue' },
+  { key: 'planner',       no: '09', name: 'Planning Team — Planner',   level: 45,  scope: 'planning_queue' },
+  { key: 'purchase',      no: '10', name: 'Purchase',                  level: 45,  scope: 'stage' },
+  { key: 'inventory',     no: '11', name: 'Inventory',                 level: 45,  scope: 'stage' },
+  { key: 'production_head', no: '12', name: 'Production — Head',       level: 60,  scope: 'stage' },
+  { key: 'operator',      no: '13', name: 'Production — Operator',     level: 35,  scope: 'station' },
+  { key: 'quality',       no: '14', name: 'Quality Check',             level: 55,  scope: 'stage' },
+  { key: 'dispatch',      no: '15', name: 'Dispatch',                  level: 45,  scope: 'stage' },
+  { key: 'logistics',     no: '16', name: 'Logistics',                 level: 45,  scope: 'stage' },
+  { key: 'accounts',      no: '17', name: 'Accounts',                  level: 55,  scope: 'money' },
+  { key: 'support',       no: '18', name: 'Support / Facility',        level: 45,  scope: 'tickets' },
+];
+
+// ---------------------------------------------------------------------------
+// 2. Areas, and what each login may do in each
+// ---------------------------------------------------------------------------
+// An area is a span of work, not a screen. Access is tested as a capability
+// against an area: never "is this user Accounts", always "may this user
+// approve in money".
+//
+//   FULL  — create, change and approve
+//   WRITE — create and change, not approve
+//   READ  — see only
+//   NONE  — no access at all
+
+export const ACCESS = { NONE: 0, READ: 1, WRITE: 2, FULL: 3 };
+
+export const AREAS = [
+  'access', 'partners', 'leads', 'sales', 'cases', 'approval',
+  'production', 'quality', 'stock', 'dispatch', 'money', 'support',
+];
+
+// One row per login, one letter per area, in AREAS order.
+//   F = FULL   W = WRITE   R = READ   - = NONE
+const GRID = {
+  super_admin:     'FFFFFFFFFFFF',
+  admin:           'FFRRRRRRRRFF',
+  management:      'RRRRRRRRRRRR',
+  bizdev:          '-RFW--------',
+  sales_head:      '-FFFR-R--RRR',
+  sales_member:    '-WWFR-----R-',
+  partner:         '-R--FRR--RRW',
+  orthodontist:    '----RF------',
+  planner:         '----WR------',
+  purchase:        '------R-F-R-',
+  inventory:       '------R-FR--',
+  production_head: '----RRFRRRRR',
+  operator:        '------W-R---',
+  quality:         '------RFRR-R',
+  dispatch:        '------RRRF--',
+  logistics:       '------R--FRR',
+  accounts:        '-R--R----RFR',
+  support:         '-R--R-----RF',
+};
+
+const LETTER = { F: ACCESS.FULL, W: ACCESS.WRITE, R: ACCESS.READ, '-': ACCESS.NONE };
+
+export const ACCESS_GRID = Object.fromEntries(
+  Object.entries(GRID).map(([role, row]) => [
+    role,
+    Object.fromEntries(AREAS.map((area, i) => [area, LETTER[row[i]]])),
+  ]),
+);
+
+// ---------------------------------------------------------------------------
+// 3. Reserved permissions
+// ---------------------------------------------------------------------------
+// These belong to Super Admin alone and cannot be granted to another role,
+// not even by a Super Admin. The grant path itself refuses.
+
+export const RESERVED = ['roles:update', 'settings:update', 'records:delete'];
+
+// ---------------------------------------------------------------------------
+// 4. Modules
+// ---------------------------------------------------------------------------
+// Every module the portal will have, whether or not it exists yet. A module
+// with built: false is visible in the product as a named, dated gap, not
+// hidden until someone writes it. This is what makes the roadmap honest:
+// a partner signing in can see what is coming, and nobody has to maintain a
+// separate plan.
+//
+// phase — the build order. Phase 1 is the walking skeleton.
+
+export const MODULES = [
+  { key: 'M01', name: 'Sign-in and users',        area: 'access',     phase: 1, built: true  },
+  { key: 'M02', name: 'Roles and permissions',    area: 'access',     phase: 1, built: true  },
+  { key: 'M03', name: 'Audit trail',              area: 'access',     phase: 1, built: true  },
+  { key: 'M04', name: 'Dentists and patients',    area: 'cases',      phase: 1, built: false },
+  { key: 'M05', name: 'Channel partner accounts', area: 'partners',   phase: 1, built: false },
+  { key: 'M06', name: 'Price lists',              area: 'money',      phase: 2, built: false },
+  { key: 'M07', name: 'Enquiries and leads',      area: 'leads',      phase: 2, built: false },
+  { key: 'M08', name: 'Onboarding and approval',  area: 'partners',   phase: 2, built: false },
+  { key: 'M09', name: 'Territories and targets',  area: 'sales',      phase: 2, built: false },
+  { key: 'M10', name: 'Cases and records',        area: 'cases',      phase: 2, built: false },
+  { key: 'M11', name: 'Treatment plans',          area: 'approval',   phase: 2, built: false },
+  { key: 'M12', name: 'Medicolegal approval',     area: 'approval',   phase: 2, built: false },
+  { key: 'M13', name: 'Print orders',             area: 'production', phase: 3, built: false },
+  { key: 'M14', name: 'Batches and stations',     area: 'production', phase: 3, built: false },
+  { key: 'M15', name: 'Machines and calibration', area: 'production', phase: 3, built: false },
+  { key: 'M16', name: 'Quality check',            area: 'quality',    phase: 3, built: false },
+  { key: 'M17', name: 'Non-conformance',          area: 'quality',    phase: 3, built: false },
+  { key: 'M18', name: 'Stock and material lots',  area: 'stock',      phase: 3, built: false },
+  { key: 'M19', name: 'Purchase',                 area: 'stock',      phase: 3, built: false },
+  { key: 'M20', name: 'Boxes and packing',        area: 'dispatch',   phase: 4, built: false },
+  { key: 'M21', name: 'Consignments',             area: 'dispatch',   phase: 4, built: false },
+  { key: 'M22', name: 'Invoices and payments',    area: 'money',      phase: 4, built: false },
+  { key: 'M23', name: 'Statements',               area: 'money',      phase: 4, built: false },
+  { key: 'M24', name: 'Tickets',                  area: 'support',    phase: 4, built: false },
+  { key: 'M25', name: 'Controlled documents',     area: 'quality',    phase: 4, built: false },
+];
+
+// ---------------------------------------------------------------------------
+// 5. Lifecycles
+// ---------------------------------------------------------------------------
+// There is no delete. A cancelled case, a scrapped set and a retired machine
+// are states. Every record carries state, state_changed_at, state_changed_by
+// and state_reason.
+//
+// from  — the states a move may start in
+// to    — the state it ends in
+// by    — the logins that may make the move (a capability test still applies)
+// needs — a guard that must pass first (see ./rules/guards.js)
+
+export const LIFECYCLES = {
+  lead: {
+    start: 'new',
+    states: ['new', 'contacted', 'qualified', 'with_sales', 'won', 'lost'],
+    moves: [
+      { from: ['new'], to: 'contacted', by: ['bizdev'] },
+      { from: ['contacted'], to: 'qualified', by: ['bizdev'], needs: ['lead_has_outcome'] },
+      { from: ['qualified'], to: 'with_sales', by: ['bizdev', 'sales_head'], needs: ['lead_accepted'] },
+      { from: ['with_sales'], to: 'won', by: ['sales_head', 'sales_member'] },
+      { from: ['new', 'contacted', 'qualified', 'with_sales'], to: 'lost', by: ['bizdev', 'sales_head', 'sales_member'], needs: ['reason_given'] },
+    ],
+  },
+
+  partner: {
+    start: 'in_onboarding',
+    states: ['in_onboarding', 'live', 'on_hold', 'dormant', 'closed'],
+    moves: [
+      { from: ['in_onboarding'], to: 'live', by: ['admin'], needs: ['onboarding_reviewed', 'documents_complete'] },
+      { from: ['live'], to: 'on_hold', by: ['admin', 'accounts'], needs: ['reason_given'] },
+      { from: ['on_hold'], to: 'live', by: ['admin'], needs: ['reason_given'] },
+      { from: ['live', 'on_hold'], to: 'dormant', by: ['admin'] },
+      { from: ['live', 'on_hold', 'dormant'], to: 'closed', by: ['admin'], needs: ['reason_given'] },
+    ],
+  },
+
+  case: {
+    start: 'created',
+    states: ['created', 'records_complete', 'in_planning', 'approved',
+             'in_production', 'dispatched', 'in_treatment', 'closed', 'cancelled'],
+    moves: [
+      { from: ['created'], to: 'records_complete', by: ['partner'], needs: ['records_present', 'prescription_present'] },
+      { from: ['records_complete'], to: 'in_planning', by: ['planner', 'admin'] },
+      { from: ['in_planning'], to: 'approved', by: ['orthodontist'], needs: ['plan_approved'] },
+      { from: ['approved'], to: 'in_production', by: ['production_head'], needs: ['plan_approved'] },
+      { from: ['in_production'], to: 'dispatched', by: ['dispatch'], needs: ['quality_passed'] },
+      { from: ['dispatched'], to: 'in_treatment', by: ['partner', 'logistics'] },
+      { from: ['in_treatment'], to: 'closed', by: ['partner', 'admin'] },
+      { from: ['created', 'records_complete', 'in_planning'], to: 'cancelled', by: ['admin', 'partner'], needs: ['reason_given'] },
+    ],
+  },
+
+  plan: {
+    start: 'draft',
+    states: ['draft', 'second_review', 'waiting_approval', 'approved', 'superseded'],
+    moves: [
+      { from: ['draft'], to: 'second_review', by: ['planner'] },
+      { from: ['draft', 'second_review'], to: 'waiting_approval', by: ['planner'], needs: ['setup_present', 'counts_present'] },
+      { from: ['waiting_approval'], to: 'approved', by: ['orthodontist'], needs: ['sealed_approval'] },
+      { from: ['waiting_approval'], to: 'draft', by: ['orthodontist'], needs: ['reason_given'] },
+      { from: ['approved'], to: 'superseded', by: ['orthodontist'], needs: ['reason_given'] },
+    ],
+  },
+
+  print_order: {
+    start: 'raised',
+    states: ['raised', 'scheduled', 'printing', 'quality', 'ready_to_pack', 'packed', 'cancelled'],
+    moves: [
+      { from: ['raised'], to: 'scheduled', by: ['production_head'] },
+      { from: ['scheduled'], to: 'printing', by: ['production_head', 'operator'], needs: ['plan_approved', 'material_available'] },
+      { from: ['printing'], to: 'quality', by: ['operator'] },
+      { from: ['quality'], to: 'ready_to_pack', by: ['quality'], needs: ['quality_passed'] },
+      { from: ['ready_to_pack'], to: 'packed', by: ['dispatch'] },
+      { from: ['raised', 'scheduled'], to: 'cancelled', by: ['production_head'], needs: ['reason_given', 'nothing_made'] },
+    ],
+  },
+
+  batch: {
+    start: 'open',
+    states: ['open', 'printing', 'through_stations', 'checked', 'closed', 'held'],
+    moves: [
+      { from: ['open'], to: 'printing', by: ['operator'], needs: ['material_available', 'machine_fit'] },
+      { from: ['printing'], to: 'through_stations', by: ['operator'] },
+      { from: ['through_stations'], to: 'checked', by: ['quality'] },
+      { from: ['checked'], to: 'closed', by: ['quality', 'production_head'] },
+      { from: ['open', 'printing', 'through_stations', 'checked'], to: 'held', by: ['quality', 'production_head'], needs: ['reason_given'] },
+      { from: ['held'], to: 'through_stations', by: ['production_head'], needs: ['reason_given'] },
+    ],
+  },
+
+  material_lot: {
+    start: 'received',
+    states: ['received', 'in_use', 'low', 'exhausted', 'on_hold', 'scrapped'],
+    moves: [
+      { from: ['received'], to: 'in_use', by: ['inventory'], needs: ['lot_released'] },
+      { from: ['in_use'], to: 'low', by: ['inventory'] },
+      { from: ['in_use', 'low'], to: 'exhausted', by: ['inventory'] },
+      { from: ['received', 'in_use', 'low'], to: 'on_hold', by: ['quality', 'production_head', 'inventory'], needs: ['reason_given'] },
+      { from: ['on_hold'], to: 'in_use', by: ['quality'], needs: ['reason_given'] },
+      { from: ['on_hold'], to: 'scrapped', by: ['quality'], needs: ['reason_given'] },
+    ],
+  },
+
+  box: {
+    start: 'building',
+    states: ['building', 'closed', 'handed_over', 'in_transit', 'delivered', 'returned'],
+    moves: [
+      { from: ['building'], to: 'closed', by: ['dispatch'], needs: ['quality_passed', 'pack_photo_present'] },
+      { from: ['closed'], to: 'handed_over', by: ['dispatch'], needs: ['waybill_present'] },
+      { from: ['handed_over'], to: 'in_transit', by: ['logistics'] },
+      { from: ['in_transit'], to: 'delivered', by: ['logistics'], needs: ['proof_present'] },
+      { from: ['in_transit', 'delivered'], to: 'returned', by: ['logistics'], needs: ['reason_given'] },
+    ],
+  },
+
+  invoice: {
+    start: 'raised',
+    states: ['raised', 'filed', 'sent', 'part_paid', 'paid', 'overdue', 'cancelled'],
+    moves: [
+      { from: ['raised'], to: 'filed', by: ['accounts'], needs: ['einvoice_number'] },
+      { from: ['filed'], to: 'sent', by: ['accounts'] },
+      { from: ['sent', 'overdue', 'part_paid'], to: 'part_paid', by: ['accounts'] },
+      { from: ['sent', 'part_paid', 'overdue'], to: 'paid', by: ['accounts'], needs: ['fully_matched'] },
+      { from: ['sent', 'part_paid'], to: 'overdue', by: ['accounts'] },
+      { from: ['raised', 'filed', 'sent'], to: 'cancelled', by: ['accounts', 'admin'], needs: ['reason_given', 'replacement_named'] },
+    ],
+  },
+
+  payment: {
+    start: 'received',
+    states: ['received', 'unmatched', 'matched', 'receipted', 'refunded'],
+    moves: [
+      { from: ['received'], to: 'unmatched', by: ['accounts'] },
+      { from: ['received', 'unmatched'], to: 'matched', by: ['accounts'] },
+      { from: ['matched'], to: 'receipted', by: ['accounts'] },
+      { from: ['matched'], to: 'unmatched', by: ['accounts'], needs: ['reason_given'] },
+      { from: ['receipted'], to: 'refunded', by: ['accounts', 'admin'], needs: ['reason_given'] },
+    ],
+  },
+
+  ticket: {
+    start: 'open',
+    states: ['open', 'acknowledged', 'with_owner', 'resolved', 'closed', 'reopened'],
+    moves: [
+      { from: ['open', 'reopened'], to: 'acknowledged', by: ['support'] },
+      { from: ['acknowledged'], to: 'with_owner', by: ['support'] },
+      { from: ['acknowledged', 'with_owner'], to: 'resolved', by: ['support'] },
+      { from: ['resolved'], to: 'closed', by: ['support'] },
+      { from: ['closed'], to: 'reopened', by: ['support', 'partner'], needs: ['within_reopen_window'] },
+    ],
+  },
+
+  nonconformance: {
+    start: 'open',
+    states: ['open', 'contained', 'cause_found', 'action_set', 'checked', 'closed'],
+    moves: [
+      { from: ['open'], to: 'contained', by: ['quality', 'production_head'] },
+      { from: ['contained'], to: 'cause_found', by: ['quality', 'production_head'] },
+      { from: ['cause_found'], to: 'action_set', by: ['production_head'] },
+      { from: ['action_set'], to: 'checked', by: ['quality'] },
+      { from: ['checked'], to: 'closed', by: ['quality'], needs: ['evidence_present'] },
+    ],
+  },
+
+  user: {
+    start: 'invited',
+    states: ['invited', 'active', 'disabled'],
+    moves: [
+      { from: ['invited'], to: 'active', by: ['*'] },
+      { from: ['active'], to: 'disabled', by: ['admin', 'super_admin'], needs: ['level_below'] },
+      { from: ['disabled'], to: 'active', by: ['admin', 'super_admin'], needs: ['level_below'] },
+    ],
+  },
+
+  scan_file: {
+    start: 'uploaded',
+    states: ['uploaded', 'archived', 'flagged', 'held', 'deleted'],
+    moves: [
+      { from: ['uploaded'], to: 'archived', by: ['*'] },
+      { from: ['archived'], to: 'flagged', by: ['*'] },
+      { from: ['flagged'], to: 'held', by: ['admin'], needs: ['reason_given'] },
+      { from: ['flagged'], to: 'deleted', by: ['*'] },
+    ],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// 6. Registers
+// ---------------------------------------------------------------------------
+// A register is evidence. It is written once and never updated or deleted —
+// enforced in the model (append-only hooks) and again by a database user that
+// holds no update or delete rights on these collections.
+//
+// A correction is a new row that names the row it corrects. This is what an
+// ISO 13485 auditor reads, and what makes the chain hold.
+
+export const REGISTERS = [
+  { key: 'R01', name: 'Audit events',      area: 'access',     holds: 'Who did what, when, with before and after where it matters.' },
+  { key: 'R02', name: 'Approvals',         area: 'approval',   holds: 'Sealed medicolegal approvals with a fingerprint of the payload.' },
+  { key: 'R03', name: 'Station scans',     area: 'production', holds: 'Every set through every station, with machine, operator and time.' },
+  { key: 'R04', name: 'Quality results',   area: 'quality',    holds: 'Pass or reject per set, with the inspector and the reason.' },
+  { key: 'R05', name: 'Material issues',   area: 'stock',      holds: 'Which lot went into which batch.' },
+  { key: 'R06', name: 'Goods receipts',    area: 'stock',      holds: 'What arrived, with lot numbers and test certificates.' },
+  { key: 'R07', name: 'Hand-overs',        area: 'dispatch',   holds: 'Box to courier, with waybill and manifest.' },
+  { key: 'R08', name: 'Tracking events',   area: 'dispatch',   holds: 'Courier scans and proof of delivery.' },
+  { key: 'R09', name: 'Invoice lines',     area: 'money',      holds: 'Each line as billed, with the price list in force.' },
+  { key: 'R10', name: 'Receipts',          area: 'money',      holds: 'Money received, matched against invoices.' },
+  { key: 'R11', name: 'Document issues',   area: 'quality',    holds: 'Which version of a work instruction was on the floor, and when.' },
+  { key: 'R12', name: 'Release log',       area: 'access',     holds: 'Every software version released, per IEC 62304.' },
+];
+
+// ---------------------------------------------------------------------------
+// 7. Settings
+// ---------------------------------------------------------------------------
+// A setting that is null has not been decided. The code never substitutes a
+// guess: a guard that needs an undecided number refuses and says which
+// decision is missing. This is deliberate — a plausible default buried in the
+// code is worse than a visible gap, because nobody ever comes back to it.
+
+export const SETTINGS = {
+  // Decided
+  currency: 'INR',
+  money_unit: 'paise',          // every amount is an integer number of paise
+  date_format: 'DD-MM-YYYY',
+  brand: 'AVMSmiles',
+  product: 'AVMAligners',
+  region: 'india',              // DPDP: data does not leave the Indian region
+  scan_retention_days: 180,
+  scan_flag_days: 166,
+  scan_archive_days: 30,
+  ticket_reopen_days: 7,
+  approval_needs_password: true,
+
+  // Not decided — see docs/handover/11-decisions-log.md
+  credit_limit_default: null,       // D01
+  discount_limit_sales_head: null,  // D02
+  payment_terms_days: null,         // D03
+  quality_sample_rate: null,        // D04
+  overdue_grace_days: null,         // D05
+  courier_claim_window_days: null,  // D06
+  lot_expiry_warning_days: null,    // D07
+};
+
+export const UNDECIDED = Object.entries(SETTINGS)
+  .filter(([, v]) => v === null)
+  .map(([k]) => k);
+
+// ---------------------------------------------------------------------------
+// 8. References
+// ---------------------------------------------------------------------------
+// A reference a person can read aloud down a telephone line. No database ids
+// in front of anyone: a partner quotes AVM-2026-0884, the floor quotes
+// LOT-2611-B, and both find exactly one record.
+
+export const REFS = {
+  case:         { prefix: 'AVM',  shape: 'AVM-YYYY-NNNN',  width: 4 },
+  lot:          { prefix: 'LOT',  shape: 'LOT-DDMM-A',     width: 1, alpha: true },
+  batch:        { prefix: 'BT',   shape: 'BT-NNNN',        width: 4 },
+  box:          { prefix: 'BX',   shape: 'BX-NNNN',        width: 4 },
+  invoice:      { prefix: 'INV',  shape: 'INV-YYYY-NNNN',  width: 4 },
+  receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
+  ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
+  nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },
+  purchase_order: { prefix: 'PO', shape: 'PO-YYYY-NNNN',   width: 4 },
+  requisition:  { prefix: 'PR',   shape: 'PR-YYYY-NNNN',   width: 4 },
+  consignment:  { prefix: 'CN',   shape: 'CN-NNNNNN',      width: 6 },
+};
+
+// ---------------------------------------------------------------------------
+// 9. Lookups
+// ---------------------------------------------------------------------------
+
+export const LOGIN_KEYS = LOGINS.map((l) => l.key);
+export const byKey = Object.fromEntries(LOGINS.map((l) => [l.key, l]));
+export const moduleByKey = Object.fromEntries(MODULES.map((m) => [m.key, m]));
+
+export function isBuilt(moduleKey) {
+  return moduleByKey[moduleKey]?.built === true;
+}
+
+export function modulesFor(area) {
+  return MODULES.filter((m) => m.area === area);
+}

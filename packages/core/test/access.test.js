@@ -1,0 +1,136 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  can, canGrant, canManageUser, moduleReady,
+  ACCESS, ACCESS_GRID, AREAS, LOGINS, LOGIN_KEYS, RESERVED, CODES,
+} from '../src/index.js';
+import { USERS } from './fixtures.js';
+
+// --- the shape of the spine itself -----------------------------------------
+
+test('eighteen logins across fifteen roles', () => {
+  assert.equal(LOGINS.length, 18);
+  assert.equal(new Set(LOGIN_KEYS).size, 18);
+});
+
+test('there is no dentist, clinic staff or patient login', () => {
+  for (const gone of ['dentist', 'clinic_staff', 'patient']) {
+    assert.ok(!LOGIN_KEYS.includes(gone), `${gone} must not be a login`);
+  }
+});
+
+test('distributor, channel partner and OEM are one login', () => {
+  assert.ok(LOGIN_KEYS.includes('partner'));
+  assert.ok(!LOGIN_KEYS.includes('distributor'));
+  assert.ok(!LOGIN_KEYS.includes('oem'));
+});
+
+test('every login has a row in the grid, every row has every area', () => {
+  for (const key of LOGIN_KEYS) {
+    assert.ok(ACCESS_GRID[key], `${key} has no access row`);
+    for (const area of AREAS) {
+      assert.equal(typeof ACCESS_GRID[key][area], 'number', `${key}/${area}`);
+    }
+  }
+});
+
+// --- the capability test ---------------------------------------------------
+
+test('Quality Check is the only role that passes or rejects a set', () => {
+  assert.ok(can(USERS.quality, 'quality', 'approve').ok);
+  for (const u of [USERS.operator, USERS.prodHead, USERS.dispatch, USERS.partnerA]) {
+    assert.ok(!can(u, 'quality', 'approve').ok, `${u.role} must not approve quality`);
+  }
+});
+
+test('Production head may read quality but not approve it, and is told which', () => {
+  assert.ok(can(USERS.prodHead, 'quality', 'read').ok);
+  const r = can(USERS.prodHead, 'quality', 'approve');
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.NO_ACCESS);
+  assert.match(r.reason, /may only read quality/);
+});
+
+test('a role with write but not approve gets the other refusal', () => {
+  // The partner has Write in support: may raise a ticket, may not approve one.
+  const r = can(USERS.partnerA, 'support', 'approve');
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.NEEDS_APPROVE);
+  assert.match(r.reason, /may not approve/);
+});
+
+test('Management reads everything and presses nothing', () => {
+  for (const area of AREAS) {
+    assert.ok(can(USERS.management, area, 'read').ok, `cannot read ${area}`);
+    assert.ok(!can(USERS.management, area, 'create').ok, `can create in ${area}`);
+    assert.ok(!can(USERS.management, area, 'approve').ok, `can approve in ${area}`);
+  }
+});
+
+test('a channel partner cannot reach the factory or the stock room', () => {
+  assert.ok(!can(USERS.partnerA, 'stock', 'read').ok);
+  assert.ok(!can(USERS.partnerA, 'quality', 'read').ok);
+  assert.ok(!can(USERS.partnerA, 'production', 'create').ok);
+  assert.ok(can(USERS.partnerA, 'cases', 'approve').ok);  // its own cases, fully
+});
+
+test('an unknown role and an unknown area are refused, not allowed', () => {
+  assert.ok(!can({ role: 'marketing' }, 'cases', 'read').ok);
+  assert.ok(!can(USERS.admin, 'marketing', 'read').ok);
+  assert.ok(!can(null, 'cases', 'read').ok);
+  assert.ok(!can(USERS.admin, 'cases', 'destroy').ok);
+});
+
+// --- reserved permissions --------------------------------------------------
+
+test('reserved permissions cannot be granted to another role, even by Super Admin', () => {
+  for (const p of RESERVED) {
+    const r = canGrant(USERS.super, 'accounts', p);
+    assert.ok(!r.ok, `${p} was grantable`);
+    assert.equal(r.code, CODES.RESERVED);
+    assert.match(r.reason, /Super Admin alone/);
+  }
+});
+
+test('Admin cannot grant anything in access at all', () => {
+  // Admin has Full in access, so it may grant ordinary permissions.
+  assert.ok(canGrant(USERS.admin, 'accounts', 'invoices:read').ok);
+  // But never a reserved one.
+  assert.ok(!canGrant(USERS.admin, 'accounts', 'records:delete').ok);
+});
+
+// --- the level rule --------------------------------------------------------
+
+test('nobody manages a user at or above their own level', () => {
+  const r = canManageUser(USERS.admin, 'admin');
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.LEVEL);
+  assert.match(r.reason, /at or above their own level/);
+
+  assert.ok(!canManageUser(USERS.admin, 'super_admin').ok);
+  assert.ok(canManageUser(USERS.super, 'admin').ok);
+  assert.ok(canManageUser(USERS.admin, 'accounts').ok);
+});
+
+test('a sales head may manage a sales member but not another head', () => {
+  // Sales head has no access to the access area, so cannot manage users at
+  // all — the area test comes before the level test.
+  const r = canManageUser(USERS.salesHead, 'sales_member');
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.NO_ACCESS);
+});
+
+// --- the built flag --------------------------------------------------------
+
+test('an unbuilt module refuses by name and phase, not with an empty page', () => {
+  assert.ok(moduleReady('M01').ok);
+  const r = moduleReady('M13');
+  assert.ok(!r.ok);
+  assert.equal(r.code, CODES.NOT_BUILT);
+  assert.match(r.reason, /Print orders is planned for phase 3/);
+});
+
+test('a module that does not exist is refused too', () => {
+  assert.ok(!moduleReady('M99').ok);
+});

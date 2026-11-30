@@ -1,0 +1,142 @@
+// Redaction: masks, not drops.
+//
+// A field a user may not see comes back as a mask — '••••' — not missing.
+// This matters more than it sounds. A missing field makes the interface guess:
+// is this empty, is it not loaded, has it failed? A mask says plainly "there
+// is a value here and it is not yours", so the screen renders the same shape
+// for every role and nobody writes a special case.
+//
+// Redaction is the second line, not the first. Scope already keeps other
+// people's records out of the result entirely. This handles the fields inside
+// a record a user is allowed to see.
+//
+// Why this does not reuse the area grid. The grid is about areas of work and
+// is deliberately coarse: a channel partner has Read in production so it can
+// see which stage its case has reached, and Accounts has Read in cases so it
+// can put a case reference on an invoice. Neither of those should carry the
+// machine that made the tray or the orthodontist's prescription. Field access
+// is a narrower question than area access, so it gets its own answer: each
+// sensitive field belongs to a class, and each class names exactly who reads
+// it. Adding a role to a class is a decision somebody makes on purpose.
+
+import { byKey } from '../constants.js';
+
+export const MASK = '••••';
+
+// Who reads what. A class absent from a role's lists is masked for that role.
+const CLASSES = {
+  // What we paid, and who we paid. Never a partner's business, and no use to
+  // the floor or the courier desk.
+  our_money: ['super_admin', 'admin', 'management', 'purchase', 'accounts', 'production_head'],
+
+  // How the thing was made: machine, operator, batch, lots, rejects. A
+  // partner sees that its case is in production, not the inside of the
+  // factory. Accounts and Logistics have no use for it either.
+  factory: ['super_admin', 'admin', 'management', 'production_head', 'operator',
+            'quality', 'inventory', 'purchase', 'dispatch'],
+
+  // The treatment itself: prescription, setup, IPR chart, clinical notes.
+  // Planning and the partner who sent it. Nobody else, which is what
+  // "Accounts sees no clinical content beyond the case reference" means.
+  clinical: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist'],
+
+  // Who the patient is. Held as narrowly as the treatment, because under the
+  // DPDP Act the fewer places it appears the better.
+  patient: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist'],
+
+  // Terms: credit limit, discount, which price list. A partner sees its own
+  // terms — scope already stops it seeing anybody else's.
+  commercial: ['super_admin', 'admin', 'management', 'accounts', 'sales_head', 'partner'],
+};
+
+const FIELD_CLASS = {
+  cost: 'our_money',
+  cost_paise: 'our_money',
+  vendor_rate_paise: 'our_money',
+  vendor_name: 'our_money',
+  margin_paise: 'our_money',
+
+  machine_id: 'factory',
+  operator_id: 'factory',
+  batch_id: 'factory',
+  resin_lot: 'factory',
+  sheet_lot: 'factory',
+  reject_count: 'factory',
+  station_scans: 'factory',
+
+  prescription: 'clinical',
+  clinical_note: 'clinical',
+  ipr_chart: 'clinical',
+  setup_file: 'clinical',
+
+  patient_name: 'patient',
+  patient_age: 'patient',
+  guardian_name: 'patient',
+
+  credit_limit_paise: 'commercial',
+  discount_pct: 'commercial',
+  price_list_id: 'commercial',
+};
+
+// Fields nobody reads back, whatever their role. A password hash and a token
+// are not redacted, they are absent: there is no legitimate reader, so there
+// is no mask to show.
+const NEVER = [
+  'password', 'password_hash', 'temp_password', 'token', 'refresh_token',
+  'reset_token', 'otp', 'secret', 'api_key',
+];
+
+function mayRead(role, cls) {
+  return CLASSES[cls]?.includes(role) === true;
+}
+
+/**
+ * @param {{role: string}} user
+ * @param {object} record
+ * @returns {object} a copy, with fields masked or removed
+ */
+export function redact(user, record) {
+  if (!record || typeof record !== 'object') return record;
+  if (Array.isArray(record)) return record.map((r) => redact(user, r));
+  if (record instanceof Date) return record;
+
+  const role = byKey[user?.role] ? user.role : null;
+  const out = {};
+
+  for (const [key, value] of Object.entries(record)) {
+    if (NEVER.includes(key)) continue;                 // removed, not masked
+
+    const cls = FIELD_CLASS[key];
+    if (cls) {
+      out[key] = role && mayRead(role, cls) ? value : MASK;
+      continue;
+    }
+
+    out[key] = value && typeof value === 'object' ? redact(user, value) : value;
+  }
+
+  return out;
+}
+
+/** Which fields this user would see masked. Lets the interface grey a column
+ *  rather than leave a row looking broken, and makes the rule testable. */
+export function maskedFields(user) {
+  const role = byKey[user?.role] ? user.role : null;
+  return Object.entries(FIELD_CLASS)
+    .filter(([, cls]) => !(role && mayRead(role, cls)))
+    .map(([field]) => field);
+}
+
+/** Which roles read a class. Used by the test that checks nobody was added
+ *  to a class by accident. */
+export function readersOf(cls) {
+  return CLASSES[cls] ?? [];
+}
+
+export function classOf(field) {
+  return FIELD_CLASS[field] ?? null;
+}
+
+export function isMasked(value) {
+  return value === MASK;
+}

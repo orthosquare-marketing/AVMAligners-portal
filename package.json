@@ -10,7 +10,8 @@
     "dev:onboarding": "npm run dev -w @avm/onboarding",
     "dev:gateway": "npm run dev -w @avm/gateway",
     "dev:web": "npm run dev -w @avm/web",
-    "test": "node scripts/e2e.mjs",
+    "test": "npm run test:core && node scripts/e2e.mjs",
+    "test:core": "node --test \"packages/core/test/*.test.js\"",
     "e2e": "node scripts/e2e.mjs"
   },
   "engines": { "node": ">=20" }

@@ -1,0 +1,152 @@
+// Scope: which records, not what actions.
+//
+// Scope is a query fragment. It is spread into the database query itself, so a
+// record outside a user's scope is never fetched, never redacted, never
+// hidden by the interface — it simply is not in the result. A direct request
+// for one by id returns 404, so its existence is not revealed either.
+//
+// The important property is that it fails closed. An unknown role, a missing
+// partner id, a role whose scope was never written: all of them return a
+// fragment that matches nothing, never {}. A bug here is an empty page, not a
+// leak.
+
+import { byKey } from '../constants.js';
+
+// A fragment that can never match. Used whenever we are not certain.
+export const MATCH_NOTHING = { _scope_denied: true };
+
+export function isDenied(fragment) {
+  return fragment && fragment._scope_denied === true;
+}
+
+/**
+ * @param {{role: string, id?: string, partner_id?: string, territories?: string[], stations?: string[]}} user
+ * @param {string} collection  which collection is being queried
+ * @returns {object} a query fragment to spread into the find
+ */
+export function scopeFor(user, collection) {
+  if (!user || !user.role) return MATCH_NOTHING;
+
+  const role = byKey[user.role];
+  if (!role) return MATCH_NOTHING;
+
+  switch (role.scope) {
+    // Super Admin, Admin, Management. Management is held to read-only by
+    // access.js, not by scope: it sees everything, and may press nothing.
+    case 'all':
+      return {};
+
+    // A channel partner sees only its own account: its dentists, patients,
+    // cases, boxes, invoices and tickets. Never another partner, never our
+    // costs, never the factory.
+    case 'partner':
+      if (!user.partner_id) return MATCH_NOTHING;
+      if (!PARTNER_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return { partner_id: user.partner_id };
+
+    // A sales head sees every partner and lead in the territories they own.
+    case 'territory':
+      if (!user.territories?.length) return MATCH_NOTHING;
+      return { territory: { $in: user.territories } };
+
+    // A sales member sees only what they own.
+    case 'own_records':
+      if (!user.id) return MATCH_NOTHING;
+      return { owner_id: user.id };
+
+    // Business Development sees enquiries, and only until one is qualified
+    // and handed to sales.
+    case 'own_enquiries':
+      if (collection !== 'leads') return MATCH_NOTHING;
+      return { state: { $in: ['new', 'contacted', 'qualified'] } };
+
+    // A planner sees cases assigned to them, plus anything in a planning
+    // state that nobody has picked up.
+    case 'planning_queue':
+      if (!user.id) return MATCH_NOTHING;
+      if (!PLANNING_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return {
+        $or: [
+          { planner_id: user.id },
+          { state: { $in: ['records_complete', 'in_planning'] } },
+        ],
+      };
+
+    // The orthodontist sees every plan waiting for approval, and every plan
+    // they have approved. Not drafts: a draft is the planner's working copy.
+    case 'approval_queue':
+      if (!user.id) return MATCH_NOTHING;
+      if (!PLANNING_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return {
+        $or: [
+          { state: 'waiting_approval' },
+          { approved_by: user.id },
+        ],
+      };
+
+    // The factory stages see every record in their own stage, and no partner
+    // money or commercials at all.
+    case 'stage':
+      if (!FACTORY_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return {};
+
+    // An operator sees their own station.
+    case 'station':
+      if (!user.stations?.length) return MATCH_NOTHING;
+      if (!FACTORY_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return { station: { $in: user.stations } };
+
+    // Accounts sees every invoice, payment and statement, and no clinical
+    // content beyond the case reference.
+    case 'money':
+      if (!MONEY_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return {};
+
+    // Support sees every ticket and asset, and a case only where a ticket
+    // links to one.
+    case 'tickets':
+      if (!SUPPORT_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      return {};
+
+    default:
+      return MATCH_NOTHING;
+  }
+}
+
+// Which collections each scope may reach at all. A collection absent from the
+// list is refused outright, which is why adding a collection without thinking
+// about who sees it produces an empty page rather than an accident.
+
+const PARTNER_VISIBLE = [
+  'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes',
+  'consignments', 'invoices', 'payments', 'tickets', 'price_lists',
+];
+
+const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists'];
+
+const FACTORY_VISIBLE = [
+  'cases', 'plans', 'print_orders', 'batches', 'sets', 'machines',
+  'material_lots', 'stock_items', 'purchase_orders', 'goods_receipts',
+  'requisitions', 'boxes', 'consignments', 'quality_results',
+  'nonconformances', 'documents',
+];
+
+const MONEY_VISIBLE = [
+  'invoices', 'payments', 'statements', 'price_lists', 'partners',
+  'cases', 'purchase_orders', 'boxes',
+];
+
+const SUPPORT_VISIBLE = [
+  'tickets', 'assets', 'partners', 'cases', 'boxes', 'nonconformances',
+];
+
+/**
+ * Build the whole query: the caller's own filter plus the scope fragment.
+ * Scope goes on last and cannot be overwritten by the filter, because a
+ * filter that could widen scope is the same bug as no scope at all.
+ */
+export function scopedQuery(user, collection, filter = {}) {
+  const scope = scopeFor(user, collection);
+  if (isDenied(scope)) return MATCH_NOTHING;
+  return { ...filter, ...scope };
+}
