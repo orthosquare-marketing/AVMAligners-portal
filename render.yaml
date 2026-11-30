@@ -7,8 +7,13 @@ services:
     name: avmaligners-portal
     runtime: docker
     dockerfilePath: ./Dockerfile
-    region: singapore          # nearest Render offers; see the note in README
-    plan: starter
+    region: singapore          # Render has no Indian region; the data is in
+                               # Atlas Mumbai either way. See the README.
+    # Free to begin with, to match the free Atlas tier. A free instance spins
+    # down when idle and takes about a minute to wake, which is fine while
+    # people are trying it and not fine once the floor depends on it.
+    # Upgrade this and the Atlas tier together, before real cases go in.
+    plan: free
     healthCheckPath: /api/health
     autoDeploy: false          # a release is deployed on purpose, not on push
     envVars:
