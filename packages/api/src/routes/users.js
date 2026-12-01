@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   canManageUser, canGrant, canGrantModule, accessOf, matrix, levelFor,
   move, byKey, LOGIN_KEYS, RESERVED, MODULES,
+  MODULE_COLLECTION, scopedQuery, isDenied,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list } from '../handlers.js';
@@ -225,9 +226,28 @@ export function userRoutes() {
     try {
       const target = await req.db.findOne('users', req.scoped({ _id: req.params.id }));
       if (!target) return notYours(res);
+      // Whether this person's scope reaches the module's records at all.
+      // Capability without scope is a screen that answers "nothing here", so
+      // a module that cannot be reached is not worth offering as a grant —
+      // the refusal is correct but the choice should never have been there.
+      // scope.js works on a signed-in user, whose id is `id`; a record out
+      // of the database calls it `_id`. Handing the record over as it comes
+      // makes every scope fall through to "own records" and deny everything,
+      // which would have marked every module unreachable for everybody.
+      const asUser = { ...target, id: String(target._id) };
+      const modules = accessOf(target).map((m) => {
+        const collection = MODULE_COLLECTION[m.module];
+        return {
+          ...m,
+          reachable: collection
+            ? !isDenied(scopedQuery(asUser, collection, {}))
+            : true,
+        };
+      });
+
       res.json({
         user: { name: target.name, email: target.email, role: target.role },
-        modules: accessOf(target),
+        modules,
         grants: target.grants ?? [],
       });
     } catch (e) { next(e); }
