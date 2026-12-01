@@ -21,6 +21,11 @@ Password for every sample login is `CorrectHorse99`.
 | `ortho@avmsmiles.com` | The approval queue, including a plan marked approved with no sealed approval behind it |
 | `admin@avmsmiles.com` | Partner accounts, one of which cannot go live because its NDA is missing |
 | `bizdev@avmsmiles.com` | The call centre list, which loses a lead once sales accepts it |
+| `production@avmsmiles.com` | The floor: print orders, batches, and a machine past its calibration date |
+| `operator@avmsmiles.com` | One station, one batch, one button — and a batch that cannot start because no material has been issued |
+| `quality@avmsmiles.com` | Judging a set, and a non-conformance that will not close without evidence |
+| `stores@avmsmiles.com` | Lots, including one that cannot be released because its test certificate is missing |
+| `programhead@avmsmiles.com` | The whole portal, read-only, with no access to Access |
 
 ## Run the checks
 
@@ -28,10 +33,19 @@ Password for every sample login is `CorrectHorse99`.
 npm run test:core
 ```
 
-205 checks, with nothing installed and nothing listening. They cover the rules,
-the models and the routes end to end — request in, status and sentence out.
+Nothing installed, nothing listening. They cover the rules, the models and the
+routes end to end — request in, status and sentence out — plus the structural
+checks that hold two halves of a rule together: every lifecycle move against
+the roles it names, every role's promised area against the records its scope
+reaches, every string against its ten languages, and the architecture document
+against what the spine actually holds.
 
-`npm test` also runs the service end-to-end script, which needs MongoDB.
+`npm test` runs those. `scripts/e2e.mjs` runs against a portal that is already
+up, real database or the in-memory one:
+
+```
+PORTAL=http://localhost:4100 SUPER_EMAIL=... SUPER_PASSWORD=... node scripts/e2e.mjs
+```
 
 ## Where things are
 
