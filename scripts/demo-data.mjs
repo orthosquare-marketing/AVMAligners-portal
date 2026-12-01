@@ -399,8 +399,8 @@ await add(ALL_RECORDS.StockItem, [
   ['SHT-01', 'Thermoform sheet 0.75mm', 'sheet', 500, 1800],
   ['BOX-01', 'Retail box', 'piece', 200, 140],
   ['POU-01', 'Aligner pouch', 'piece', 1000, 640],
-].map(([code, name, unit, reorder, on_hand]) => ({
-  code, name, unit, reorder_level: reorder, on_hand, location: 'Stores A',
+].map(([code, name, unit, reorder]) => ({
+  code, name, unit, reorder_level: reorder, location: 'Stores A',
   ...stamp(day(150)),
 })));
 

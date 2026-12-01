@@ -281,7 +281,6 @@ export const StockItem = model('StockItem', 'stock_items', {
   name: { type: String, required: true },
   unit: { type: String, required: true },
   reorder_level: { type: Number, required: true },
-  on_hand: { type: Number, default: 0 },
   location: { type: String },
 });
 

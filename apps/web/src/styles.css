@@ -361,7 +361,11 @@ tbody tr:hover { background: var(--indigo-pale); }
 /* Numbers right, text left, per the house standard. */
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
-.ref { font-weight: 600; color: var(--indigo); }
+.ref {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--indigo);
+}
 
 /* A masked field. Not missing — there is a value there and it is not yours,
    which is a different thing and the screen should say so. */

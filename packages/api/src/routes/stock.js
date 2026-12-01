@@ -72,20 +72,60 @@ export function stockItemRoutes() {
   const r = Router();
   r.use(needsModule('M18'), withScope('stock_items'));
 
-  r.get('/', authorize('stock', 'read'), list({ filterable: ['code'], sort: { name: 1 } }));
+  /**
+   * How much is actually on the shelf.
+   *
+   * Counted from the lots, every time, rather than kept as a running total on
+   * the item. A running total is a second place the truth lives: it drifts
+   * the first time a receipt or an issue does not update it, and a shortage
+   * list built on a drifted number is worse than no list, because people
+   * trust it. The lots already carry what is left of each of them, so the
+   * item's figure is their sum and cannot disagree with them.
+   *
+   * Only the states that are actually on the shelf count. A lot on hold or
+   * scrapped is in the building and not available, which is the distinction
+   * that matters when somebody is deciding whether to order more.
+   */
+  const ON_SHELF = ['received', 'in_use', 'low'];
+
+  async function onHandByItem(req) {
+    const { rows } = await req.db.find('material_lots', req.scoped({}), { limit: 1000 });
+    const total = {};
+    for (const lot of rows) {
+      if (!ON_SHELF.includes(lot.state)) continue;
+      total[lot.item] = (total[lot.item] ?? 0) + (lot.quantity_left ?? 0);
+    }
+    return total;
+  }
+
+  r.get('/', authorize('stock', 'read'), async (req, res, next) => {
+    try {
+      const [{ rows, total }, onHand] = await Promise.all([
+        req.db.find('stock_items', req.scoped({}), { limit: 500, sort: { name: 1 } }),
+        onHandByItem(req),
+      ]);
+      res.json({
+        rows: rows.map((s) => ({ ...req.redact(s), on_hand: onHand[s.code] ?? 0 })),
+        total,
+      });
+    } catch (e) { next(e); }
+  });
 
   /** What needs ordering. Worked out here rather than left to somebody
    *  noticing, because the day stores notices is usually the day production
    *  stops. */
   r.get('/low', authorize('stock', 'read'), async (req, res, next) => {
     try {
-      const { rows } = await req.db.find('stock_items', req.scoped({}), { limit: 500 });
+      const [{ rows }, onHand] = await Promise.all([
+        req.db.find('stock_items', req.scoped({}), { limit: 500 }),
+        onHandByItem(req),
+      ]);
       const low = rows
-        .filter((s) => (s.on_hand ?? 0) <= (s.reorder_level ?? 0))
         .map((s) => ({
           code: s.code, name: s.name, unit: s.unit,
-          on_hand: s.on_hand ?? 0, reorder_level: s.reorder_level ?? 0,
-        }));
+          on_hand: onHand[s.code] ?? 0, reorder_level: s.reorder_level ?? 0,
+        }))
+        .filter((s) => s.on_hand <= s.reorder_level);
       res.json({ rows: low, total: low.length });
     } catch (e) { next(e); }
   });

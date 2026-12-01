@@ -220,9 +220,9 @@ const store = memoryStore({
   ],
   stock_items: [
     { _id: 'si-1', code: 'sheet-0.75', name: 'Sheet 0.75mm', unit: 'sheet',
-      reorder_level: 200, on_hand: 150, created_at: new Date(), created_by: 'u-12' },
+      reorder_level: 200, created_at: new Date(), created_by: 'u-12' },
     { _id: 'si-2', code: 'resin-a', name: 'Resin A', unit: 'kg',
-      reorder_level: 10, on_hand: 4, created_at: new Date(), created_by: 'u-12' },
+      reorder_level: 10, created_at: new Date(), created_by: 'u-12' },
   ],
   documents: [
     { _id: 'doc-2', number: 'WI-014', title: 'Trimming', version: '2', state: 'superseded',
