@@ -27,6 +27,7 @@ import { Cases, People } from './screens/cases.jsx';
 import { PrintOrders, Batches, Machines } from './screens/production.jsx';
 import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { Stock, Purchase } from './screens/stock.jsx';
+import { Boxes, Consignments } from './screens/dispatch.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -65,6 +66,8 @@ const BUILT = {
   M17: (me) => <NonConformance me={me} />,
   M18: (me) => <Stock me={me} />,
   M19: (me) => <Purchase me={me} />,
+  M20: (me) => <Boxes me={me} />,
+  M21: (me) => <Consignments me={me} />,
   M25: (me) => <Documents me={me} />,
 };
 
