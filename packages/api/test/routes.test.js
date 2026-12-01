@@ -12,7 +12,7 @@ test('GET /api/meta describes the whole system without a session', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'GET', '/api/meta');
   assert.equal(status, 200);
-  assert.equal(body.logins.length, 18);
+  assert.equal(body.logins.length, 19);
   assert.equal(body.modules.length, 25);
   assert.equal(body.registers.length, 12);
   assert.equal(body.product, 'AVMAligners');
@@ -34,7 +34,7 @@ test('the menu is built from the spine, so no screen is offered that would be re
 
   const mgmt = (await call(app, 'GET', '/api/me', { as: 'management' })).body;
   assert.equal(mgmt.menu.length, 25, 'Management reads everything');
-  assert.ok(mgmt.logins.length === 18);
+  assert.ok(mgmt.logins.length === 19);
 });
 
 test('every module in the menu carries what a named gap would need', async () => {
