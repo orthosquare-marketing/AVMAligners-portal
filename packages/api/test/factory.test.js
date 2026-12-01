@@ -27,6 +27,14 @@ const seed = () => portal({
         password_reentered: true, actor_id: 'u-09', actor_role: 'orthodontist',
         created_by: 'u-09', release: '0.1.0-test' },
     ],
+    // The order the floor is working. A batch runs a scheduled order and
+    // nothing else, so every batch below is opened against this one.
+    print_orders: [
+      { _id: 'po-x', case_id: 'c-869', plan_id: 'pl-ok', arch: 'both',
+        set_from: 1, set_to: 18, type: 'new', urgency: 'normal', sets_made: 0,
+        needed_by: new Date('2026-12-04'), state: 'scheduled',
+        created_at: new Date('2026-11-21'), created_by: 'u-13' },
+    ],
     machines: [
       { _id: 'm-t1', ref: 'Trimmer 1', type: 'trimmer', station: 'trim-1', state: 'running',
         software_version: '2.1.4', calibration_due: new Date('2027-06-30'),
@@ -106,6 +114,42 @@ test('a print order from a properly approved plan is raised', async () => {
 });
 
 // --- the floor ------------------------------------------------------------
+
+test('a batch cannot be opened against a print order that does not exist', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-nowhere' },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /No such print order/);
+});
+
+test('nor against an order that has not been scheduled', async () => {
+  const { app } = seed();
+  const order = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-869', plan_id: 'pl-ok', arch: 'both', set_from: 1, set_to: 18, type: 'new' },
+  });
+  assert.equal(order.body.state, 'raised');
+
+  const r = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: order.body._id },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /has been scheduled/);
+});
+
+test('a batch opened against an order takes the case from it', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x' },
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.case_id, 'c-869');
+});
 
 test('a lot on hold does not go into a batch', async () => {
   const { app } = seed();

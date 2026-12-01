@@ -167,6 +167,28 @@ export function batchRoutes() {
     })),
     async (req, res, next) => {
       try {
+        // A batch that points at no print order is a batch nothing can be
+        // traced back through, which is the one thing this record exists for.
+        const order = await req.db.findOne('print_orders', {
+          $or: [{ _id: req.body.print_order_id }, { ref: req.body.print_order_id }],
+        });
+        if (!order) return res.status(400).json({ error: 'No such print order.' });
+        if (!['scheduled', 'printing', 'quality'].includes(order.state)) {
+          return res.status(409).json({
+            error: `This print order is ${order.state}. A batch runs an order that has been scheduled.`,
+            code: 'GUARD',
+          });
+        }
+
+        const machine = await req.db.findOne('machines', {
+          $or: [{ _id: req.body.machine_id }, { ref: req.body.machine_id }],
+        });
+        if (!machine) return res.status(400).json({ error: 'No such machine.' });
+
+        req.body.print_order_id = String(order._id);
+        req.body.machine_id = String(machine._id);
+        req.body.case_id = req.body.case_id ?? order.case_id ?? null;
+
         const seq = await req.db.nextSeq(seqKey('batch'));
         req.body.ref = makeRef('batch', seq);
         req.body.operator_id = req.user.id;
