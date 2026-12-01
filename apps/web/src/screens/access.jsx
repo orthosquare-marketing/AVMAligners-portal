@@ -360,13 +360,27 @@ function Grants({ user, access, onAct, busy }) {
   const [reason, setReason] = useState('');
 
   const granted = access.modules.filter((m) => m.from === 'grant');
-  // Only modules the role does not already cover are worth offering.
-  const offerable = access.modules.filter((m) => m.from === 'role' && m.level < 2 && m.area !== 'access');
+  // Only modules the role does not already cover, and only those this
+  // person's own scope reaches. A grant on records they can never see
+  // raises the capability and shows them an empty screen, so the server
+  // refuses it — and a choice that is always refused does not belong in
+  // the list at all.
+  const offerable = access.modules.filter((m) => (
+    m.from === 'role' && m.level < 2 && m.area !== 'access' && m.reachable !== false
+  ));
+  const outOfReach = access.modules.filter((m) => (
+    m.from === 'role' && m.level < 2 && m.area !== 'access' && m.reachable === false
+  )).length;
 
   return (
     <div className="subpanel">
       <h3>{t('ui.extraAccess')}</h3>
       <p className="hint">{t('ui.grantExplainer')}</p>
+      {outOfReach > 0 && (
+        <p className="hint">
+          {outOfReach} {t('ui.outOfReachModules')}
+        </p>
+      )}
 
       {granted.length > 0 && (
         <Table head={[{ label: 'Module' }, { label: 'Access' }, { label: 'Reason' }, { label: 'Action' }]}>
@@ -441,7 +455,7 @@ function Grants({ user, access, onAct, busy }) {
  * change is a release. The thing that bends for one person is the grant, and
  * that is on the user, where it carries a name and a reason.
  */
-export function Permissions() {
+export function Permissions({ me }) {
   const [data, setData] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const [role, setRole] = useState(null);
@@ -498,6 +512,79 @@ export function Permissions() {
       </div>
 
       <p className="hint mt">{data.note}</p>
+
+      {/* The matrix answers "what does a role get". The next question is
+          always "and what about this one person", and it used to be answered
+          on another screen, which is a screen nobody found. It is answered
+          here as well now, on the same person's record either way. */}
+      <CustomAccess me={me} />
     </>
+  );
+}
+
+/**
+ * Access for one person, on the screen where the question gets asked.
+ *
+ * This is the same grant the Users screen gives, against the same record and
+ * the same five rules; only the way in is different.
+ */
+function CustomAccess({ me }) {
+  const { rows } = useRows('/users?limit=200');
+  const [id, setId] = useState('');
+  const [access, setAccess] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [done, setDone] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  // Granting is a write in the access area, which is Admin and Super Admin.
+  // Everybody else reads this screen and is told who to ask.
+  // 2 is write. The front end takes the number from the menu rather than
+  // importing the spine, so nothing about the rules ships to the browser.
+  const mayGrant = (me?.menu?.find((m) => m.key === 'M02')?.level ?? 0) >= 2;
+  const user = rows?.find((u) => u._id === id);
+
+  const load = () => {
+    if (!id) return Promise.resolve();
+    return get(`/users/${id}/access`).then(setAccess).catch((e) => setRefusal(e.message));
+  };
+  useEffect(() => { setAccess(null); setRefusal(null); load(); }, [id]);
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await fn();
+      await load();
+      setDone(message);
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel mt">
+      <h2>{t('ui.customAccess')}</h2>
+      <p className="sub">{t('ui.customAccessExplained')}</p>
+
+      {!mayGrant && <p className="hint">{t('ui.onlyAdminGrants')}</p>}
+
+      <div className="row mt">
+        <select value={id} onChange={(e) => setId(e.target.value)} aria-label={t('ui.person')}>
+          <option value="">{t('ui.choosePerson')}</option>
+          {rows?.filter((u) => u.state !== 'disabled').map((u) => (
+            <option key={u._id} value={u._id}>{u.name} — {roleName(u.role)}</option>
+          ))}
+        </select>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{done}</Done>
+
+      {user && access && mayGrant && (
+        <Grants user={user} access={access} onAct={act} busy={busy} />
+      )}
+    </div>
   );
 }

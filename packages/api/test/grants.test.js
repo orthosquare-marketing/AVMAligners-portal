@@ -193,3 +193,19 @@ test('the matrix is served with every role and every module', async () => {
     assert.equal(Object.keys(row.modules).length, 25);
   }
 });
+
+test('the access list says which modules this person can actually reach', async () => {
+  const { app } = portal({ seed: seed() });
+  const { body } = await call(app, 'GET', '/api/users/u-10/access', { as: 'super' });
+
+  const byModule = Object.fromEntries(body.modules.map((m) => [m.module, m]));
+
+  // A planner's work never touches stock, so a grant there would raise the
+  // capability and hand over a screen that answers "nothing here". The
+  // server already refuses it; this flag is what lets the screen leave it
+  // out of the list rather than offering a choice that is always refused.
+  assert.equal(byModule.M18.reachable, false);
+
+  // Cases are the work itself.
+  assert.equal(byModule.M10.reachable, true);
+});
