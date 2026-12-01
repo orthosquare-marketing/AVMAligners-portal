@@ -83,6 +83,11 @@ const store = memoryStore({
     { _id: 'pl-3', case_id: 'c-869', state: 'approved', approval_id: 'ap-1', approved_by: 'u-09' },
     // Planted: approved with no sealed approval behind it.
     { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
+    // A working copy, so the planner's screen has something to work on and
+    // the whole chain — build it, send it, seal it — can be walked here.
+    { _id: 'pl-10', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
+      planner_id: 'u-10', state: 'draft', setup_file: null,
+      upper_count: null, lower_count: null, attachments: [] },
   ],
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
