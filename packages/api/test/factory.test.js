@@ -577,3 +577,36 @@ test('and the seal stands even when the case cannot follow', async () => {
   assert.equal(r.body.case_state, 'dispatched');
   assert.match(r.body.case_held, /approved/);
 });
+
+// --- a territory is named once ---------------------------------------------
+
+test('a lead names an existing territory however it is typed', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      territories: [
+        { _id: 'tr-w', name: 'West', owner_id: 'u-05', target_paise: 0, period: '2026-Q4',
+          created_at: new Date(), created_by: 'u-03' },
+      ],
+    },
+  });
+
+  const r = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: { name: 'Lowercase Dental', territory: 'west', contact_consent: true },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  // The sales scope matches the territory by name, so the lead takes the
+  // spelling the territory record uses or it is invisible to its owner.
+  assert.equal(r.body.territory, 'West');
+});
+
+test('and keeps what was typed when no territory of that name exists', async () => {
+  const { app } = portal({ seed: { ...SEED, territories: [] } });
+  const r = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: { name: 'Nowhere Dental', territory: 'narnia', contact_consent: true },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.territory, 'narnia');
+});
