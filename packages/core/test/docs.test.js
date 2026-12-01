@@ -45,3 +45,17 @@ test('and does not describe the architecture that was abandoned', () => {
   const ghosts = ['services/<name>', 'gateway | 4000', 'avm_identity', 'internalCall'];
   assert.deepEqual(ghosts.filter((g) => doc.includes(g)), []);
 });
+
+/**
+ * The README offers a list of sample logins and what each one shows. A login
+ * that is not in the dev seed means the first thing a new person does is fail
+ * to sign in, which is a poor introduction to a portal about trust.
+ */
+test('every sample login the README offers exists in the dev portal', () => {
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  const dev = fs.readFileSync(path.join(root, 'scripts/dev-no-db.mjs'), 'utf8');
+  const offered = [...readme.matchAll(/`([a-z]+@[a-z.]+)`/g)].map((m) => m[1]);
+
+  assert.ok(offered.length >= 5, 'the README should offer some logins to try');
+  assert.deepEqual(offered.filter((email) => !dev.includes(email)), []);
+});
