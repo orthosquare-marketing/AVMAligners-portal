@@ -283,6 +283,76 @@ const docsUnseen = await call('GET', '/documents?limit=5');
 check('another user cannot see the controlled documents',
   docsUnseen.status === 401, docsUnseen.status);
 
+// --- stock ---------------------------------------------------------------
+// On hand is counted from the lots rather than kept as a running total, so
+// this checks the count rather than a stored number: a lot that arrives adds
+// to the shelf, and one put on hold leaves it.
+
+const item = await call('POST', '/stock', {
+  token,
+  body: { code: `e2e-${tag}`, name: `End to end material ${tag}`, unit: 'sheet', reorder_level: 100 },
+});
+check('a stock item can be added', item.status === 201, item.data);
+
+const order = await call('POST', '/purchase-orders', {
+  token,
+  body: {
+    vendor_name: `E2E Supplies ${tag}`,
+    lines: [{ item: `e2e-${tag}`, quantity: 250, unit: 'sheet', rupees_each: 40 }],
+    tax_rupees: 1800,
+  },
+});
+check('a purchase order can be raised', order.status === 201, order.data);
+check('and it is worth what its lines come to',
+  order.data.total_paise === (250 * 4000) + 180000, order.data.total_paise);
+
+const poRef = order.data?.ref;
+if (poRef) {
+  const early = await call('POST', `/purchase-orders/${poRef}/receive`, {
+    token,
+    body: { item: `e2e-${tag}`, lot_number: `S-${tag}`, quantity: 250, unit: 'sheet', condition: 'good' },
+  });
+  check('nothing is received against an unapproved order', early.status === 409, early.data);
+
+  const approved = await call('POST', `/purchase-orders/${poRef}/approve`, { token, body: {} });
+  check('an order can be approved', approved.status === 200, approved.data);
+
+  const received = await call('POST', `/purchase-orders/${poRef}/receive`, {
+    token,
+    body: {
+      item: `e2e-${tag}`, lot_number: `S-${tag}`, quantity: 250, unit: 'sheet',
+      condition: 'good', test_certificate: null,
+    },
+  });
+  check('receiving makes a lot', received.status === 201, received.data);
+
+  const lotRef = received.data?.ref;
+  const onShelf = await call('GET', `/stock?code=e2e-${tag}`, { token });
+  const mine = onShelf.data.rows?.find((s) => s.code === `e2e-${tag}`);
+  check('and the shelf is counted from it', mine?.on_hand === 250, mine);
+
+  if (lotRef) {
+    const loose = await call('POST', `/lots/${lotRef}/state`, { token, body: { to: 'in_use' } });
+    check('a lot with no test certificate is not released into use',
+      loose.status === 409, loose.data);
+
+    const held = await call('POST', `/lots/${lotRef}/state`, {
+      token, body: { to: 'on_hold', reason: `E2E ${tag}: held for the check` },
+    });
+    check('a lot can be put on hold with a reason', held.status === 200, held.data);
+
+    const after = await call('GET', `/stock?code=e2e-${tag}`, { token });
+    const now = after.data.rows?.find((s) => s.code === `e2e-${tag}`);
+    check('and a lot on hold is no longer on the shelf', now?.on_hand === 0, now);
+  }
+}
+
+const lotsUnseen = await call('GET', '/lots?limit=5');
+check('another user cannot see the lots', lotsUnseen.status === 401, lotsUnseen.status);
+
+const poUnseen = await call('GET', '/purchase-orders?limit=5');
+check('another user cannot see the purchase orders', poUnseen.status === 401, poUnseen.status);
+
 // --- the registers refuse -------------------------------------------------
 
 // Wide enough to still hold the partner event after everything above it:

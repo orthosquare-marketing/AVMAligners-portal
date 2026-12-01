@@ -69,9 +69,9 @@ const seed = () => portal({
     ],
     stock_items: [
       { _id: 'si-1', code: 'sheet-0.75', name: 'Sheet 0.75mm', unit: 'sheet',
-        reorder_level: 200, on_hand: 150, created_at: new Date(), created_by: 'u-12' },
+        reorder_level: 200, created_at: new Date(), created_by: 'u-12' },
       { _id: 'si-2', code: 'resin-a', name: 'Resin A', unit: 'kg',
-        reorder_level: 10, on_hand: 40, created_at: new Date(), created_by: 'u-12' },
+        reorder_level: 10, created_at: new Date(), created_by: 'u-12' },
     ],
     purchase_orders: [
       { _id: 'po-1', ref: 'PO-2026-0088', vendor_name: 'Coastal Polymers',
@@ -357,9 +357,30 @@ test('a non-conformance closes only with evidence', async () => {
 test('what needs ordering is worked out, not noticed', async () => {
   const { app } = seed();
   const { body } = await call(app, 'GET', '/api/stock/low', { as: 'purchase' });
+  // resin-a has no lot on the shelf at all, so it is the one to order.
   assert.equal(body.total, 1);
-  assert.equal(body.rows[0].code, 'sheet-0.75');
-  assert.equal(body.rows[0].on_hand, 150);
+  assert.equal(body.rows[0].code, 'resin-a');
+  assert.equal(body.rows[0].on_hand, 0);
+});
+
+test('on hand is counted from the lots, and a lot on hold is not on hand', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/stock', { as: 'purchase' });
+  const sheet = body.rows.find((s) => s.code === 'sheet-0.75');
+  // l-b in use (500) and l-a received (500) count; l-c on hold (500) does not.
+  assert.equal(sheet.on_hand, 1000);
+});
+
+test('and a lot put on hold leaves the shelf', async () => {
+  const { app } = seed();
+  const held = await call(app, 'POST', '/api/lots/LOT-2611-B/state', {
+    as: 'inventory', body: { to: 'on_hold', reason: 'supplier recall notice' },
+  });
+  assert.equal(held.status, 200);
+
+  const { body } = await call(app, 'GET', '/api/stock', { as: 'purchase' });
+  const sheet = body.rows.find((s) => s.code === 'sheet-0.75');
+  assert.equal(sheet.on_hand, 500);
 });
 
 test('goods arrive as a received lot, not a usable one', async () => {
