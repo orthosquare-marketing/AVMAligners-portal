@@ -419,6 +419,9 @@ export const NonConformance = model('NonConformance', 'nonconformances', {
   cause: { type: String, default: null },
   action: { type: String, default: null },
   owner_id: { type: String, default: null, index: true },
+  // The owner's name beside their id. Quality raises these and has no
+  // business in the user list, so without this the screen has only an id.
+  owner_name: { type: String, default: null },
   due_date: { type: Date, default: null, index: true },
   evidence: { type: [String], default: [] },
 });

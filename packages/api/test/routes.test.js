@@ -100,11 +100,11 @@ test('a filter in the query string cannot widen scope', async () => {
 
 test('a role with no business in cases is refused with the rule own words', async () => {
   const { app } = portal();
-  // Dispatch's scope does reach the cases collection — it has to know which
-  // case a box belongs to — but its access to the cases area is none. So the
+  // Quality's scope does reach the cases collection — it has to know which
+  // case a batch belongs to — but its access to the cases area is none. So the
   // honest answer is 403 with the reason, not 404: the records are not a
-  // secret from Dispatch, the screen is simply not theirs.
-  const { status, body } = await call(app, 'GET', '/api/cases', { as: 'dispatch' });
+  // secret from Quality, the screen is simply not theirs.
+  const { status, body } = await call(app, 'GET', '/api/cases', { as: 'quality' });
   assert.equal(status, 403);
   assert.match(body.error, /has no access to cases/);
 });

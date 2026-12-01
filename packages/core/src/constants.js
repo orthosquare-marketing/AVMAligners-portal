@@ -106,8 +106,8 @@ const GRID = {
   production_head: '----RRFRRR--',
   operator:        '------W-R---',
   quality:         '------RFRR--',
-  dispatch:        '------RRRF--',
-  logistics:       '------R--F--',
+  dispatch:        '----R-RRRF--',
+  logistics:       '----R-R--F--',
   accounts:        '-R--R----RF-',
   support:         '-R--R------F',
 };

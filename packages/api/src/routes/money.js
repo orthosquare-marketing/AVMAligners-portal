@@ -15,7 +15,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -228,7 +228,7 @@ export function invoiceRoutes() {
       } catch (e) { next(e); }
     });
 
-  r.post('/:ref/state', authorize('money', 'update'),
+  r.post('/:ref/state', authorizeMove('money'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional(), replacement_ref: z.string().optional() })),
     async (req, res, next) => {
       try {

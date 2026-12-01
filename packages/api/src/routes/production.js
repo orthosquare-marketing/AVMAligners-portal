@@ -14,7 +14,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move, makeRef , seqKey } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -98,7 +98,7 @@ export function printOrderRoutes() {
       } catch (e) { next(e); }
     });
 
-  r.post('/:ref/state', authorize('production', 'update'),
+  r.post('/:ref/state', authorizeMove('production'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     async (req, res, next) => {
       try {
@@ -330,18 +330,13 @@ export function batchRoutes() {
       } catch (e) { next(e); }
     });
 
-  // Holding a batch is a quality act, not a production one. Quality Check
-  // holds Read in production and Full in quality, which is exactly right: it
-  // may stop the line, and it may not run it. Authorising the whole route on
-  // production would have meant an inspector could not contain a problem.
-  const QUALITY_MOVES = ['held', 'checked'];
-
+  // A batch is run by production and judged by quality, and the lifecycle
+  // names both. The route asks for the write in either book and lets the
+  // lifecycle's own `by` list decide, so an inspector can stop the line and
+  // close a checked batch without being able to run one.
   r.post('/:ref/state',
+    authorizeMove('production'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
-    (req, res, next) => {
-      const area = QUALITY_MOVES.includes(req.body.to) ? 'quality' : 'production';
-      return authorize(area, 'update')(req, res, next);
-    },
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('batches', req.scoped({ ref: req.params.ref }));

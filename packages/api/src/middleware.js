@@ -30,6 +30,33 @@ export const authorize = (area, verb) => (req, res, next) => {
 };
 
 /**
+ * Step 1, for a move along a lifecycle.
+ *
+ * A record walks through the business, and the people who move it along are
+ * rarely the people who own its book. A case is created by a partner, planned
+ * by a planner, approved by an orthodontist, taken by production, sent by
+ * dispatch and closed by an admin — and only the first two hold write in the
+ * Cases book. Asking every one of them for that write meant a case could
+ * never leave the planner's hands, and a batch could not be closed by the
+ * inspector the lifecycle names as its closer.
+ *
+ * So for a state move the lifecycle is the authority on who, and it is the
+ * only place that says so. This asks for read on the record's own book, which
+ * is the claim that the person has business with these records at all; scope
+ * then decides which of them, and the lifecycle's `by` list decides whether
+ * this person may make this move, refusing with its own sentence.
+ *
+ * It applies to a state move and to nothing else. Editing a record's fields
+ * is still a write in that record's book, as CLAUDE.md says.
+ */
+export const authorizeMove = (area) => (req, res, next) => {
+  if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+  const r = can(req.user, area, 'read', req.module);
+  if (!r.ok) return res.status(403).json({ error: r.reason, code: r.code });
+  next();
+};
+
+/**
  * A module in the plan but not in the code. The partner gets a named gap with
  * its phase, not a page that looks broken.
  */

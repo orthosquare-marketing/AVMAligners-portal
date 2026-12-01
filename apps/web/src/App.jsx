@@ -25,6 +25,7 @@ import { Partners, Onboarding } from './screens/partners.jsx';
 import { Plans, Approval } from './screens/plans.jsx';
 import { Cases, People } from './screens/cases.jsx';
 import { PrintOrders, Batches, Machines } from './screens/production.jsx';
+import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -59,6 +60,9 @@ const BUILT = {
   M13: (me) => <PrintOrders me={me} />,
   M14: (me) => <Batches me={me} />,
   M15: (me) => <Machines me={me} />,
+  M16: (me) => <QualityCheck me={me} />,
+  M17: (me) => <NonConformance me={me} />,
+  M25: (me) => <Documents me={me} />,
 };
 
 export default function App() {

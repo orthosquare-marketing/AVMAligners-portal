@@ -635,6 +635,7 @@ await add(ALL_RECORDS.NonConformance, [
   cause: state === 'cause_found' ? 'Supplier packing count not verified at receipt.' : null,
   action: state === 'cause_found' ? 'Count verified against the docket at goods receipt.' : null,
   owner_id: 'demo-quality',
+  owner_name: 'Quality Check (sample)',
   due_date: day(-(10 + i * 5)),
   evidence: ['photo-1.jpg'],
   ...lived(state, day(18 - i * 4)), ...stamp(day(18 - i * 4)),

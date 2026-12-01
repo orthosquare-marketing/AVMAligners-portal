@@ -89,9 +89,9 @@ test('nobody grants above what they hold themselves', () => {
   assert.equal(out.code, 'ABOVE_GRANTER');
 
   // But it can pass on the reading it does have, to somebody who lacks it —
-  // provided that person's work reaches those records at all. Logistics has
+  // provided that person's work reaches those records at all. Quality has
   // no cases from the role and its scope does reach them.
-  const read = canGrantModule(accounts, { id: 'someone', role: 'logistics' }, 'M10', 'view');
+  const read = canGrantModule(accounts, { id: 'someone', role: 'quality' }, 'M10', 'view');
   assert.equal(read.ok, true, read.reason);
 });
 

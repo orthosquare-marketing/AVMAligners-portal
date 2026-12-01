@@ -10,7 +10,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -98,7 +98,7 @@ export function boxRoutes() {
       } catch (e) { next(e); }
     });
 
-  r.post('/:ref/state', authorize('dispatch', 'update'),
+  r.post('/:ref/state', authorizeMove('dispatch'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     async (req, res, next) => {
       try {

@@ -219,7 +219,44 @@ export function planRoutes() {
           before: out.audit.before, after: 'approved',
         });
 
-        res.json({ ...req.redact(updated), approval: req.redact(sealed), approval_matches: true });
+        // The case follows its plan. The lifecycle names the orthodontist as
+        // the one who moves a case to approved, and this is the act in which
+        // they do it — there is no second screen where an approved plan is
+        // approved again, and the approval queue holds plans, not cases, so
+        // a case left behind here could never be moved by anybody.
+        //
+        // The seal is already written and stands whatever happens next: it is
+        // the medicolegal record of what was approved, and unwinding it
+        // because a later step failed would be destroying the evidence. If
+        // the case cannot follow, the answer says so and names the reason.
+        let caseState = null;
+        let caseHeld = null;
+        const theCase = await req.db.findOne('cases', { _id: found.case_id });
+        if (theCase) {
+          // The guard reads the plan itself, not a flag, so it is handed the
+          // plan as it now stands — approved, with its seal on it.
+          const step = move('case', theCase, 'approved', req.user, { plan: updated });
+          if (step.ok) {
+            const movedCase = await req.db.update('cases', { _id: theCase._id }, {
+              ...step.patch, updated_at: new Date(), updated_by: req.user.id,
+            });
+            await req.audit(step.audit.action, 'case', theCase.ref, {
+              before: step.audit.before, after: step.audit.after,
+            });
+            caseState = movedCase.state;
+          } else {
+            caseState = theCase.state;
+            caseHeld = step.reason;
+          }
+        }
+
+        res.json({
+          ...req.redact(updated),
+          approval: req.redact(sealed),
+          approval_matches: true,
+          case_state: caseState,
+          case_held: caseHeld,
+        });
       } catch (e) { next(e); }
     });
 
