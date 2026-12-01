@@ -29,6 +29,7 @@ import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { Stock, Purchase } from './screens/stock.jsx';
 import { Boxes, Consignments } from './screens/dispatch.jsx';
 import { PriceLists, Invoices, Statements } from './screens/money.jsx';
+import { Leads, Territories, Tickets } from './screens/commercial.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -70,6 +71,9 @@ const BUILT = {
   M20: (me) => <Boxes me={me} />,
   M21: (me) => <Consignments me={me} />,
   M06: (me) => <PriceLists me={me} />,
+  M07: (me) => <Leads me={me} />,
+  M09: (me) => <Territories me={me} />,
+  M24: (me) => <Tickets me={me} />,
   M22: (me) => <Invoices me={me} />,
   M23: (me) => <Statements me={me} />,
   M25: (me) => <Documents me={me} />,
@@ -438,40 +442,6 @@ function Gap({ module }) {
 
 // ---------------------------------------------------------------------------
 
-function Leads() {
-  const { rows, total, refusal } = useRows('/leads?limit=50');
-
-  return (
-    <>
-      <h1>Enquiries and leads</h1>
-      <p className="sub">
-        {total} lead{total === 1 ? '' : 's'}.
-        {' '}A lead leaves this list once it is accepted by a sales owner.
-      </p>
-
-      {refusal && <div className="refusal">{refusal}</div>}
-
-      <Table head={[
-        { label: 'Name' }, { label: 'City' }, { label: 'Source' },
-        { label: 'State' }, { label: 'Calls', num: true }, { label: 'Follow up' },
-      ]}>
-        {rows?.map((l) => (
-          <tr key={l._id}>
-            <td><b>{l.name}</b></td>
-            <td>{l.city ?? '—'}</td>
-            <td>{l.campaign_tag ?? l.source ?? '—'}</td>
-            <td><span className="state">{stateWord(l.state)}</span></td>
-            <td className="num">{l.call_outcomes?.length ?? 0}</td>
-            <td>{l.next_follow_up ? date(l.next_follow_up) : '—'}</td>
-          </tr>
-        ))}
-      </Table>
-
-      {rows && rows.length === 0 && !refusal && <div className="empty">Nothing to call.</div>}
-    </>
-  );
-}
-
 // ---------------------------------------------------------------------------
 
 function Lots() {
@@ -580,146 +550,14 @@ const money = (v) => (v === MASK ? <span className="masked">{MASK}</span> : rupe
 
 const SCREENS = {
 
-  M13: Simple({
-    title: 'Print orders', path: '/print-orders?limit=50',
-    sub: (n) => `${n} order${n === 1 ? '' : 's'}. None of them exists without a sealed approval behind it.`,
-    head: [{ label: 'Case' }, { label: 'Arch' }, { label: 'Sets' }, { label: 'Type' }, { label: 'Needed by' }, { label: 'State' }],
-    row: (o) => (
-      <tr key={o._id}>
-        <td className="ref">{o.case_id}</td><td>{words(o.arch)}</td>
-        <td>{o.set_from}–{o.set_to}</td><td>{words(o.type)}</td>
-        <td>{o.needed_by ? date(o.needed_by) : '—'}</td><td>{state(o.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing to make.',
-  }),
 
-  M14: Simple({
-    title: 'Batches and stations', path: '/batches?limit=50',
-    sub: (n) => `${n} batch${n === 1 ? '' : 'es'}. Every set is scanned at every station, and the scan is never edited.`,
-    head: [{ label: 'Batch' }, { label: 'Machine' }, { label: 'Station' }, { label: 'Rejects', num: true }, { label: 'Started' }, { label: 'State' }],
-    row: (b) => (
-      <tr key={b.ref}>
-        <td className="ref">{b.ref}</td><td><Cell value={b.machine_id} /></td>
-        <td>{b.station ?? '—'}</td>
-        <td className="num">
-          {b.reject_count > 0 ? <b style={{ color: 'var(--red)' }}>{b.reject_count}</b> : 0}
-        </td>
-        <td>{b.started_at ? date(b.started_at) : '—'}</td><td>{state(b.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing running.',
-  }),
 
-  M15: Simple({
-    title: 'Machines and calibration', path: '/machines?limit=50',
-    sub: 'A machine past its calibration date cannot be used, and the portal refuses rather than warns.',
-    head: [{ label: 'Machine' }, { label: 'Type' }, { label: 'Station' }, { label: 'Software' }, { label: 'Calibration due' }, { label: 'State' }],
-    row: (m) => {
-      const overdue = m.calibration_due && new Date(m.calibration_due) < new Date();
-      return (
-        <tr key={m.ref}>
-          <td className="ref">{m.ref}</td><td>{words(m.type)}</td><td>{m.station ?? '—'}</td>
-          <td>{m.software_version ?? '—'}</td>
-          <td>
-            {overdue
-              ? <b style={{ color: 'var(--red)' }}>{date(m.calibration_due)} — overdue</b>
-              : date(m.calibration_due)}
-          </td>
-          <td>{state(m.state)}</td>
-        </tr>
-      );
-    },
-    empty: 'No machines.',
-  }),
 
-  M17: Simple({
-    title: 'Non-conformance', path: '/nonconformances?limit=50',
-    sub: (n) => `${n} open or closed. A non-conformance closes only with evidence that the action worked.`,
-    head: [{ label: 'Number' }, { label: 'What happened' }, { label: 'Cause' }, { label: 'Due' }, { label: 'Evidence', num: true }, { label: 'State' }],
-    row: (nc) => (
-      <tr key={nc.ref}>
-        <td className="ref">{nc.ref}</td><td>{nc.what_happened}</td>
-        <td>{nc.cause ?? '—'}</td><td>{nc.due_date ? date(nc.due_date) : '—'}</td>
-        <td className="num">{nc.evidence?.length ?? 0}</td><td>{state(nc.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing open.',
-  }),
 
-  M19: Simple({
-    title: 'Purchase', path: '/purchase-orders?limit=50',
-    sub: (n) => `${n} order${n === 1 ? '' : 's'}. Nothing is received against an order nobody approved.`,
-    head: [{ label: 'Order' }, { label: 'Vendor' }, { label: 'Lines', num: true }, { label: 'Total', num: true }, { label: 'Delivery' }, { label: 'State' }],
-    row: (po) => (
-      <tr key={po.ref}>
-        <td className="ref">{po.ref}</td><td><Cell value={po.vendor_name} /></td>
-        <td className="num">{po.lines?.length ?? 0}</td>
-        <td className="num">{money(po.total_paise)}</td>
-        <td>{po.delivery_date ? date(po.delivery_date) : '—'}</td><td>{state(po.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing on order.',
-  }),
 
-  M20: Simple({
-    title: 'Boxes and packing', path: '/boxes?limit=50',
-    sub: (n) => `${n} box${n === 1 ? '' : 'es'}. A box is not closed without a photograph of what went into it.`,
-    head: [{ label: 'Box' }, { label: 'Sets' }, { label: 'Packaging' }, { label: 'Photo' }, { label: 'Waybill' }, { label: 'State' }],
-    row: (b) => (
-      <tr key={b.ref}>
-        <td className="ref">{b.ref}</td><td>{b.set_from}–{b.set_to}</td>
-        <td>{words(b.packaging_type)}</td>
-        <td>{b.pack_photo ? 'On file' : <b style={{ color: 'var(--red)' }}>Missing</b>}</td>
-        <td>{b.waybill ?? '—'}</td><td>{state(b.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing packed.',
-  }),
 
-  M21: Simple({
-    title: 'Consignments', path: '/consignments?limit=50',
-    sub: (n) => `${n} consignment${n === 1 ? '' : 's'}. Delivered means proof of delivery, not a courier saying so.`,
-    head: [{ label: 'Consignment' }, { label: 'Courier' }, { label: 'Waybill' }, { label: 'Picked up' }, { label: 'Delivered' }, { label: 'Proof' }],
-    row: (c) => (
-      <tr key={c.ref}>
-        <td className="ref">{c.ref}</td><td>{c.courier}</td><td>{c.waybill}</td>
-        <td>{c.picked_up_at ? date(c.picked_up_at) : '—'}</td>
-        <td>{c.delivered_at ? date(c.delivered_at) : '—'}</td>
-        <td>{c.proof_of_delivery ? 'On file' : '—'}</td>
-      </tr>
-    ),
-    empty: 'Nothing in transit.',
-  }),
 
-  M22: Simple({
-    title: 'Invoices and payments', path: '/invoices?limit=50',
-    sub: (n) => `${n} invoice${n === 1 ? '' : 's'}. A line keeps the rate it was billed at, whatever the price list says today.`,
-    head: [{ label: 'Invoice' }, { label: 'E-invoice' }, { label: 'Total', num: true }, { label: 'Paid', num: true }, { label: 'Due' }, { label: 'State' }],
-    row: (i) => (
-      <tr key={i.ref}>
-        <td className="ref">{i.ref}</td>
-        <td>{i.einvoice_number ?? <span className="masked">not filed</span>}</td>
-        <td className="num">{money(i.total_paise)}</td>
-        <td className="num">{money(i.paid_paise)}</td>
-        <td>{i.due_date ? date(i.due_date) : '—'}</td><td>{state(i.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing billed.',
-  }),
 
-  M24: Simple({
-    title: 'Tickets', path: '/tickets?limit=50',
-    sub: (n) => `${n} ticket${n === 1 ? '' : 's'}.`,
-    head: [{ label: 'Ticket' }, { label: 'Type' }, { label: 'Subject' }, { label: 'Respond by' }, { label: 'State' }],
-    row: (t) => (
-      <tr key={t.ref}>
-        <td className="ref">{t.ref}</td><td>{words(t.type)}</td><td>{t.subject}</td>
-        <td>{t.respond_by ? date(t.respond_by) : '—'}</td><td>{state(t.state)}</td>
-      </tr>
-    ),
-    empty: 'Nothing open.',
-  }),
 
   M03: Simple({
     title: 'Audit trail', path: '/audit?limit=100',
@@ -735,17 +573,4 @@ const SCREENS = {
     empty: 'Nothing recorded yet.',
   }),
 
-  M25: Simple({
-    title: 'Controlled documents', path: '/documents?limit=50',
-    sub: 'A superseded instruction is never on the floor again, and the scan records which version was live at the time.',
-    head: [{ label: 'Number' }, { label: 'Title' }, { label: 'Version' }, { label: 'Station' }, { label: 'Trained', num: true }, { label: 'State' }],
-    row: (d) => (
-      <tr key={d._id}>
-        <td className="ref">{d.number}</td><td>{d.title}</td><td>{d.version}</td>
-        <td>{d.station ?? '—'}</td>
-        <td className="num">{d.training_records?.length ?? 0}</td><td>{state(d.state)}</td>
-      </tr>
-    ),
-    empty: 'No documents.',
-  }),
 };

@@ -411,6 +411,49 @@ check('another user cannot see the price lists', listsUnseen.status === 401, lis
 const statementUnseen = await call('GET', '/statements/does-not-exist');
 check('another user cannot see a statement', statementUnseen.status === 401, statementUnseen.status);
 
+// --- the commercial end --------------------------------------------------
+// Consent, the call record, and the resolution: the three places where a
+// record is refused for being empty rather than for being wrong.
+
+const noConsent = await call('POST', '/leads', {
+  token, body: { name: `E2E Enquiry ${tag}`, contact_consent: false },
+});
+check('an enquiry is not created without consent to be contacted',
+  noConsent.status === 400, noConsent.data);
+
+const lead = await call('POST', '/leads', {
+  token, body: { name: `E2E Enquiry ${tag}`, city: 'Pune', contact_consent: true },
+});
+check('and is created with it', lead.status === 201, lead.data);
+
+const leadsUnseen = await call('GET', '/leads?limit=5');
+check('another user cannot see the enquiries', leadsUnseen.status === 401, leadsUnseen.status);
+
+const ticket = await call('POST', '/tickets', {
+  token, body: { type: 'product', subject: `E2E ticket ${tag}` },
+});
+check('a ticket can be raised', ticket.status === 201, ticket.data);
+
+const ticketRef = ticket.data?.ref;
+if (ticketRef) {
+  await call('POST', `/tickets/${ticketRef}/state`, { token, body: { to: 'acknowledged' } });
+  const empty = await call('POST', `/tickets/${ticketRef}/state`, { token, body: { to: 'resolved' } });
+  check('a ticket is not resolved without saying what was done',
+    empty.status === 400, empty.data);
+
+  const resolved = await call('POST', `/tickets/${ticketRef}/state`, {
+    token, body: { to: 'resolved', resolution: `E2E ${tag}: replacement sent` },
+  });
+  check('and resolves once it says', resolved.status === 200, resolved.data);
+}
+
+const ticketsUnseen = await call('GET', '/tickets?limit=5');
+check('another user cannot see the tickets', ticketsUnseen.status === 401, ticketsUnseen.status);
+
+const territoriesUnseen = await call('GET', '/territories?limit=5');
+check('another user cannot see the territories',
+  territoriesUnseen.status === 401, territoriesUnseen.status);
+
 // --- the registers refuse -------------------------------------------------
 
 // Wide enough to still hold the partner event after everything above it:

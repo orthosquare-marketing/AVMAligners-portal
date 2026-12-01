@@ -156,6 +156,20 @@ export function leadRoutes() {
         error: 'A lead needs consent to be contacted recorded before it is created.',
       });
     }
+    // A territory is named, not tagged, and the sales scope matches that name
+    // exactly. So "west" typed here and "West" on the territory record are two
+    // different territories, and the lead would be invisible to the person who
+    // owns it. Where a territory of that name exists, the lead takes its
+    // spelling; where none does, the lead keeps what was typed, because
+    // inventing a territory from a lead is not this route's business.
+    if (req.body.territory) {
+      const { rows: known } = await req.db.find('territories', {}, { limit: 500 });
+      const match = known.find(
+        (x) => (x.name ?? '').toLowerCase() === req.body.territory.toLowerCase(),
+      );
+      if (match) req.body.territory = match.name;
+    }
+
     req.body.owner_id = req.user.id;
     return create({ entity: 'lead', refKind: null, scopeField: null })(req, res, next);
   });
