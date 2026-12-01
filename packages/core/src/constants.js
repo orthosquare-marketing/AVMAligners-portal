@@ -30,6 +30,11 @@ export const LOGINS = [
   { key: 'management',    no: '03', name: 'Management',                level: 85,  scope: 'all' },
   { key: 'bizdev',        no: '04', name: 'Business Development',      level: 40,  scope: 'own_enquiries' },
   { key: 'sales_head',    no: '05', name: 'Sales Team — Head',         level: 60,  scope: 'territory' },
+  // The person the sales heads report to. Their scope is a territory; hers
+  // is the business, so she reads every area the work touches without being
+  // able to change anything outside sales. She is not in the access area:
+  // logins, the grid and the audit trail stay with Admin and Management.
+  { key: 'sales_program_head', no: '19', name: 'Sales — Program Head',  level: 70,  scope: 'all' },
   { key: 'sales_member',  no: '06', name: 'Sales Team — Member',       level: 40,  scope: 'own_records' },
   { key: 'partner',       no: '07', name: 'Channel Partner',           level: 20,  scope: 'partner' },
   { key: 'orthodontist',  no: '08', name: 'Planning Team — Orthodontist', level: 60, scope: 'approval_queue' },
@@ -66,25 +71,45 @@ export const AREAS = [
 
 // One row per login, one letter per area, in AREAS order.
 //   F = FULL   W = WRITE   R = READ   - = NONE
+//
+// A letter here only says what somebody may do. Which records they may do it
+// to is scope.js, and both have to allow a thing before it is visible. Ten
+// rows in this grid used to name an area that scope reaches no record of —
+// Business Development given partners, a sales member given cases and money,
+// a channel partner given the factory, Purchase and Production given partner
+// money. Each of those was a screen that answered "nothing here" to somebody
+// the matrix said could see it, and an empty screen looks like an empty
+// system, so none of it was ever reported. The letters below are the ones
+// scope can actually deliver, and a test in scope.test.js now fails if the
+// two ever drift apart again.
 const GRID = {
   super_admin:     'FFFFFFFFFFFF',
   admin:           'FFRRRRRRRRFF',
   management:      'RRRRRRRRRRRR',
-  bizdev:          '-RFW--------',
-  sales_head:      '-FFFR-R--RRR',
-  sales_member:    '-WWFR-----R-',
-  partner:         '-R--FRR--RRW',
+  bizdev:          '--F---------',
+  // A sales head's scope is their own territories, and scope reaches only
+  // partners, leads and territories there. The row used to promise R on
+  // cases, production, dispatch, money and support as well, and every one of
+  // those screens came back empty, because capability and scope have to
+  // agree before anything is visible. The row now says what the scope can
+  // actually deliver. Giving a regional head their territory's cases and
+  // invoices means scoping those through the partner, which is a change to
+  // scope.js, not to this line.
+  sales_head:      '-FFF--------',
+  sales_program_head: '-FFFRRRRRRRR',
+  sales_member:    '-WWF--------',
+  partner:         '-R--FR---RRW',
   orthodontist:    '----RF------',
   planner:         '----WR------',
-  purchase:        '------R-F-R-',
+  purchase:        '------R-F---',
   inventory:       '------R-FR--',
-  production_head: '----RRFRRRRR',
+  production_head: '----RRFRRR--',
   operator:        '------W-R---',
-  quality:         '------RFRR-R',
+  quality:         '------RFRR--',
   dispatch:        '------RRRF--',
-  logistics:       '------R--FRR',
-  accounts:        '-R--R----RFR',
-  support:         '-R--R-----RF',
+  logistics:       '------R--F--',
+  accounts:        '-R--R----RF-',
+  support:         '-R--R------F',
 };
 
 const LETTER = { F: ACCESS.FULL, W: ACCESS.WRITE, R: ACCESS.READ, '-': ACCESS.NONE };

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { scopeFor, scopedQuery, isDenied, LOGIN_KEYS } from '../src/index.js';
+import { scopeFor, scopedQuery, isDenied, LOGIN_KEYS,
+  MODULES, MODULE_COLLECTION, AREAS, ACCESS, ACCESS_GRID,
+} from '../src/index.js';
 import { USERS } from './fixtures.js';
 
 // The check CLAUDE.md asks for on every record type: another user cannot see
@@ -48,7 +50,9 @@ test('no role falls back to everything by accident', () => {
     const q = scopeFor({ role, id: 'x', partner_id: 'p', territories: ['t'], stations: ['s'] }, 'partners');
     return !isDenied(q) && Object.keys(q).length === 0;
   });
-  assert.deepEqual(open.sort(), ['accounts', 'admin', 'management', 'super_admin', 'support']);
+  assert.deepEqual(open.sort(), [
+    'accounts', 'admin', 'management', 'sales_program_head', 'super_admin', 'support',
+  ]);
 });
 
 test('a sales head sees their territories, a member sees only their own', () => {
@@ -87,4 +91,39 @@ test('Super Admin, Admin and Management see everything', () => {
     assert.deepEqual(scopeFor(u, 'cases'), {});
     assert.deepEqual(scopeFor(u, 'batches'), {});
   }
+});
+
+// --- capability and scope have to agree ------------------------------------
+
+test('no role is promised an area whose records its scope cannot reach', () => {
+  // The two halves of access are decided in different files, and for a while
+  // they disagreed: the grid gave a sales head View on cases, production,
+  // dispatch, money and support, and scope handed back nothing for every
+  // collection in them. Five screens that answered "nothing here" to a role
+  // the matrix said could see them. Nobody reported it, because an empty
+  // screen looks like an empty system.
+  const sample = (role) => ({
+    role, id: 'u-x', partner_id: 'p-1', territories: ['west'], stations: ['print-1'],
+  });
+
+  const collectionsByArea = {};
+  for (const m of MODULES) {
+    const c = MODULE_COLLECTION[m.key];
+    if (!c) continue;
+    (collectionsByArea[m.area] ??= new Set()).add(c);
+  }
+
+  const broken = [];
+  for (const role of LOGIN_KEYS) {
+    for (const area of AREAS) {
+      if (area === 'access') continue; // the audit trail has no scope of its own
+      if ((ACCESS_GRID[role][area] ?? 0) < ACCESS.READ) continue;
+      const collections = [...(collectionsByArea[area] ?? [])];
+      if (collections.length === 0) continue;
+      const reachable = collections.some((c) => !isDenied(scopeFor(sample(role), c)));
+      if (!reachable) broken.push(`${role} is given ${area} and sees none of it`);
+    }
+  }
+
+  assert.deepEqual(broken, []);
 });
