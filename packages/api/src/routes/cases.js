@@ -12,7 +12,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { authorize, withScope, needsModule } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -59,7 +59,7 @@ export function caseRoutes() {
   // guards need — the plan, and whether quality has passed — because the
   // guards are pure and the route is the thing that knows how to look.
   r.post('/:ref/state',
-    authorize('cases', 'update'),
+    authorizeMove('cases'),
     validate(stateChange),
     changeState({
       entity: 'case',

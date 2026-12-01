@@ -274,7 +274,7 @@ const store = memoryStore({
   ],
   nonconformances: [
     { _id: 'nc-1', ref: 'NC-2026-007', what_happened: '18 trim rejects on Trimmer 1 in one shift',
-      batch_id: 'bt-1', state: 'action_set', owner_id: 'u-13',
+      batch_id: 'bt-1', state: 'action_set', owner_id: 'u-13', owner_name: 'Manthan G.',
       containment: 'batch held, lot LOT-2611-C put on hold',
       cause: 'blade wear beyond the service interval',
       action: 'blade changed 18-10, interval shortened to 150 hours',

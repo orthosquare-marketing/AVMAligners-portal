@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { scopeFor, scopedQuery, isDenied, LOGIN_KEYS,
-  MODULES, MODULE_COLLECTION, AREAS, ACCESS, ACCESS_GRID,
+  MODULES, MODULE_COLLECTION, AREAS, ACCESS, ACCESS_GRID, LIFECYCLES, can,
 } from '../src/index.js';
 import { USERS } from './fixtures.js';
 
@@ -126,4 +126,51 @@ test('no role is promised an area whose records its scope cannot reach', () => {
   }
 
   assert.deepEqual(broken, []);
+});
+
+/**
+ * The drift this catches: a lifecycle names the roles that may make a move,
+ * and the route that serves the move asks for an access level in one area. If
+ * the two disagree, a role the lifecycle names can never make its own move —
+ * the orthodontist was named as the approver of a case and could not approve
+ * one, because a case move was authorised against write in the Cases book,
+ * which the orthodontist only reads.
+ *
+ * A state move asks for read on the record's own book and lets the lifecycle
+ * decide the rest, so this is what has to hold: every role a lifecycle names
+ * can at least read the records it is being asked to move. The area is taken
+ * from the module the collection belongs to, so adding a module or moving one
+ * between areas keeps this check honest without anybody editing a list here.
+ */
+test('every lifecycle move can be made by the roles it names', () => {
+  const plural = (entity) => (/(s|x|z|ch|sh)$/.test(entity) ? `${entity}es` : `${entity}s`);
+  // Three records are shown by a module whose own collection is something
+  // else: a dentist and a scan file sit behind the case books, a payment
+  // behind the invoice. They are named here because MODULE_COLLECTION has
+  // one collection per module and cannot say so itself.
+  const ALSO = { dentist: 'cases', scan_file: 'cases', payment: 'money' };
+  const areaOfCollection = (collection) => {
+    const key = Object.keys(MODULE_COLLECTION).find((k) => MODULE_COLLECTION[k] === collection);
+    return key ? MODULES.find((m) => m.key === key)?.area : null;
+  };
+
+  const broken = [];
+  const skipped = [];
+  for (const [entity, life] of Object.entries(LIFECYCLES)) {
+    const area = ALSO[entity] ?? areaOfCollection(plural(entity));
+    if (!area) { skipped.push(entity); continue; }
+    for (const m of life.moves ?? []) {
+      for (const role of m.by ?? []) {
+        // '*' is the lifecycle's own way of saying "whoever the route allows".
+        if (role === '*') continue;
+        if (!can({ role }, area, 'read').ok) {
+          broken.push(`${entity}: ${role} cannot read ${area}, so cannot move it to ${m.to}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(broken, []);
+  // A lifecycle with no module behind it is a record nothing can show, which
+  // is worth knowing about even though it is not what this test is for.
+  assert.deepEqual(skipped.filter((e) => !['requisition', 'approval'].includes(e)), []);
 });

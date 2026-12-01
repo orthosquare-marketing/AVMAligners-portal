@@ -221,9 +221,74 @@ check('another user cannot see the batches', batchUnseen.status === 401, batchUn
 const ordersUnseen = await call('GET', '/print-orders?limit=5');
 check('another user cannot see the print orders', ordersUnseen.status === 401, ordersUnseen.status);
 
+// --- quality -------------------------------------------------------------
+// Judging a set is Quality Check's own authority. This script signs in as
+// Super Admin, who holds full access to the quality area and still may not
+// judge — which is the check worth having, because full access is the thing
+// people assume carries every authority with it.
+
+const judged = await call('POST', '/quality', {
+  token, body: { batch_id: 'does-not-exist', set_id: `E2E-${tag}`, result: 'pass' },
+});
+check('full access to quality is not the authority to judge a set',
+  judged.status === 403, judged.data);
+
+const nc = await call('POST', '/nonconformances', {
+  token, body: { what_happened: `E2E ${tag}: sharp edges found on a sample tray.` },
+});
+check('a non-conformance can be raised', nc.status === 201, nc.data);
+
+const thin = await call('POST', '/nonconformances', { token, body: { what_happened: 'bad' } });
+check('and one that says nothing is refused', thin.status === 400, thin.data);
+
+const ncRef = nc.data?.ref;
+if (ncRef) {
+  await call('POST', `/nonconformances/${ncRef}/state`, { token, body: { to: 'contained' } });
+  await call('POST', `/nonconformances/${ncRef}/state`, { token, body: { to: 'cause_found' } });
+  await call('POST', `/nonconformances/${ncRef}/state`, { token, body: { to: 'action_set' } });
+  await call('POST', `/nonconformances/${ncRef}/state`, { token, body: { to: 'checked' } });
+
+  const early = await call('POST', `/nonconformances/${ncRef}/state`, { token, body: { to: 'closed' } });
+  check('it does not close without evidence the action worked',
+    early.status === 409, early.data);
+
+  await call('POST', `/nonconformances/${ncRef}`, {
+    token, body: { evidence: [`E2E ${tag}: station re-qualified`] },
+  });
+  const closed = await call('POST', `/nonconformances/${ncRef}/state`, { token, body: { to: 'closed' } });
+  check('and closes once there is', closed.status === 200, closed.data);
+}
+
+const ncUnseen = await call('GET', '/nonconformances?limit=5');
+check('another user cannot see the non-conformances', ncUnseen.status === 401, ncUnseen.status);
+
+const doc = await call('POST', '/documents', {
+  token, body: { number: `WI-E2E-${tag}`, title: 'End to end check', version: '1', station: `e2e-${tag}` },
+});
+check('a controlled document can be raised', doc.status === 201, doc.data);
+
+const clash = await call('POST', '/documents', {
+  token, body: { number: `WI-E2E-${tag}`, title: 'End to end check', version: '1' },
+});
+check('and the same number and version cannot exist twice',
+  clash.status === 409, clash.data);
+
+const issued = await call('POST', `/documents/WI-E2E-${tag}/1/issue`, {
+  token, body: { station: `e2e-${tag}` },
+});
+check('issuing it puts it on the floor',
+  issued.status === 200 && issued.data.state === 'live', issued.data);
+
+const docsUnseen = await call('GET', '/documents?limit=5');
+check('another user cannot see the controlled documents',
+  docsUnseen.status === 401, docsUnseen.status);
+
 // --- the registers refuse -------------------------------------------------
 
-const audit = await call('GET', '/audit?limit=5', { token });
+// Wide enough to still hold the partner event after everything above it:
+// a window that only just fits is a check that breaks whenever a step is
+// added, and gets loosened rather than read.
+const audit = await call('GET', '/audit?limit=100', { token });
 check('the audit trail is readable', audit.status === 200, audit.data);
 check('and it recorded what this script just did',
   audit.data.rows?.some((e) => e.entity === 'partner'), 'no partner event in the trail');

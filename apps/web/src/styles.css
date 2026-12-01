@@ -164,7 +164,7 @@ label {
 
 /* A filled field rather than an outlined one: the fill says "type here"
    before the border does, which is how the International Desk reads. */
-input {
+input, textarea {
   width: 100%;
   padding: 10px 12px;
   font: inherit;
@@ -173,7 +173,15 @@ input {
   background: var(--bg);
 }
 
-input:focus {
+/* A textarea is for a sentence somebody has to read back a year later, so it
+   is as wide as the field it sits in and grows downwards, never sideways. */
+textarea {
+  resize: vertical;
+  min-height: 72px;
+  line-height: 1.5;
+}
+
+input:focus, textarea:focus {
   outline: 2px solid var(--indigo);
   outline-offset: -1px;
   border-color: var(--indigo);
@@ -721,7 +729,7 @@ select:focus {
   align-items: center;
 }
 
-.formrow select, .formrow input { width: auto; flex: 1 1 160px; min-width: 0; }
+.formrow select, .formrow input, .formrow textarea { width: auto; flex: 1 1 160px; min-width: 0; }
 .formrow button { flex: 0 0 auto; }
 
 button.small { padding: 5px 10px; font-size: 13px; }

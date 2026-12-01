@@ -14,7 +14,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move, makeRef, hasSoleAuthority , seqKey } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -106,6 +106,19 @@ export function qualityRoutes() {
 // M17 · Non-conformance
 // ---------------------------------------------------------------------------
 
+/**
+ * The owner's name, written onto the record beside their id.
+ *
+ * Quality raises these and quality cannot read the user list — its work has
+ * no business there. Without the name on the record the screen would have
+ * only an id to show, and an id is not information to the person reading it.
+ */
+async function ownerName(req, ownerId) {
+  if (!ownerId) return null;
+  const person = await req.db.findOne('users', { _id: ownerId });
+  return person?.name ?? null;
+}
+
 export function nonConformanceRoutes() {
   const r = Router();
   r.use(needsModule('M17'), withScope('nonconformances'));
@@ -126,6 +139,7 @@ export function nonConformanceRoutes() {
       const seq = await req.db.nextSeq(seqKey('nonconformance'));
       req.body.ref = makeRef('nonconformance', seq, { year: new Date().getFullYear() });
       req.body.evidence = [];
+      req.body.owner_name = await ownerName(req, req.body.owner_id);
       return create({ entity: 'nonconformance', refKind: null, scopeField: null })(req, res, next);
     });
 
@@ -148,9 +162,10 @@ export function nonConformanceRoutes() {
             code: 'WRONG_STATE',
           });
         }
-        const updated = await req.db.update('nonconformances', { _id: found._id }, {
-          ...req.body, updated_at: new Date(), updated_by: req.user.id,
-        });
+        const patch = { ...req.body, updated_at: new Date(), updated_by: req.user.id };
+        if ('owner_id' in req.body) patch.owner_name = await ownerName(req, req.body.owner_id);
+
+        const updated = await req.db.update('nonconformances', { _id: found._id }, patch);
         await req.audit('nonconformance.update', 'nonconformance', found.ref, {});
         res.json(req.redact(updated));
       } catch (e) { next(e); }
@@ -160,14 +175,12 @@ export function nonConformanceRoutes() {
   // machines and the schedule, and they are the one who can actually change
   // anything. Quality opens it, contains it, checks the fix and closes it.
   // Two desks, one record, and the access matrix already says which is which.
-  const PRODUCTION_MOVES = ['action_set'];
-
+  // The same rule as a batch: a non-conformance is contained and checked by
+  // quality and its action is set by production, and the lifecycle says which
+  // is which. The route asks for the write in either book.
   r.post('/:ref/state',
+    authorizeMove('quality'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
-    (req, res, next) => {
-      const area = PRODUCTION_MOVES.includes(req.body.to) ? 'production' : 'quality';
-      return authorize(area, 'update')(req, res, next);
-    },
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('nonconformances', req.scoped({ ref: req.params.ref }));

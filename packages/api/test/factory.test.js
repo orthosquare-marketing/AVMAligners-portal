@@ -496,3 +496,63 @@ test('a channel partner cannot trace anything', async () => {
   const r = await call(app, 'GET', '/api/trace/lot/LOT-2611-B', { as: 'partnerA' });
   assert.equal(r.status, 403);
 });
+
+// --- the case follows its plan ---------------------------------------------
+
+test('approving a plan moves its case to approved', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      cases: [
+        { _id: 'c-waiting', ref: 'AVM-2026-0990', partner_id: 'p-coastal', state: 'in_planning',
+          patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+          prescription: 'sample', records: ['scan-u', 'scan-l'],
+          created_at: new Date(), created_by: 'u-07' },
+      ],
+      plans: [
+        { _id: 'pl-waiting', case_id: 'c-waiting', partner_id: 'p-coastal', version: 1,
+          state: 'waiting_approval', setup_file: 'setup-5', upper_count: 14, lower_count: 12,
+          created_at: new Date(), created_by: 'u-10' },
+      ],
+    },
+  });
+
+  const r = await call(app, 'POST', '/api/plans/pl-waiting/approve', {
+    as: 'orthodontist',
+    body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.state, 'approved');
+  assert.equal(r.body.case_state, 'approved');
+  assert.equal(r.body.case_held, null);
+});
+
+test('and the seal stands even when the case cannot follow', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      // Already dispatched: there is no move from here back to approved.
+      cases: [
+        { _id: 'c-gone', ref: 'AVM-2026-0991', partner_id: 'p-coastal', state: 'dispatched',
+          patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+          prescription: 'sample', records: ['scan-u', 'scan-l'],
+          created_at: new Date(), created_by: 'u-07' },
+      ],
+      plans: [
+        { _id: 'pl-late', case_id: 'c-gone', partner_id: 'p-coastal', version: 2,
+          state: 'waiting_approval', setup_file: 'setup-6', upper_count: 10, lower_count: 10,
+          created_at: new Date(), created_by: 'u-10' },
+      ],
+    },
+  });
+
+  const r = await call(app, 'POST', '/api/plans/pl-late/approve', {
+    as: 'orthodontist',
+    body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.state, 'approved');
+  assert.ok(r.body.approval, 'the seal is written');
+  assert.equal(r.body.case_state, 'dispatched');
+  assert.match(r.body.case_held, /approved/);
+});

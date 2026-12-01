@@ -10,7 +10,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move, makeRef , seqKey } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -42,7 +42,7 @@ export function lotRoutes() {
     } catch (e) { next(e); }
   });
 
-  r.post('/:ref/state', authorize('stock', 'update'),
+  r.post('/:ref/state', authorizeMove('stock'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     async (req, res, next) => {
       try {

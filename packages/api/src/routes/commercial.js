@@ -7,7 +7,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move, can } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -211,7 +211,7 @@ export function leadRoutes() {
     } catch (e) { next(e); }
   });
 
-  r.post('/:ref/state', authorize('leads', 'update'),
+  r.post('/:ref/state', authorizeMove('leads'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     async (req, res, next) => {
       try {
