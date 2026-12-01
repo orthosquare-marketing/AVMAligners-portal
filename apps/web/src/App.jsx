@@ -24,6 +24,7 @@ import { Users, Permissions } from './screens/access.jsx';
 import { Partners, Onboarding } from './screens/partners.jsx';
 import { Plans, Approval } from './screens/plans.jsx';
 import { Cases, People } from './screens/cases.jsx';
+import { PrintOrders, Batches, Machines } from './screens/production.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -55,6 +56,9 @@ const BUILT = {
   M10: (me) => <Cases me={me} />,
   M11: (me) => <Plans me={me} />,
   M12: (me) => <Approval me={me} />,
+  M13: (me) => <PrintOrders me={me} />,
+  M14: (me) => <Batches me={me} />,
+  M15: (me) => <Machines me={me} />,
 };
 
 export default function App() {

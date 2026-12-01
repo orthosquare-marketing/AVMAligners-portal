@@ -176,6 +176,51 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- the floor ------------------------------------------------------------
+// A machine is the one production record that stands on its own: it needs no
+// case, no plan and no approval behind it, so it can be checked here without
+// seeding a whole case into a live portal.
+
+const machine = await call('POST', '/machines', {
+  token,
+  body: {
+    ref: `E2E-TRIM-${tag}`, type: 'trimmer', station: `e2e-${tag}`,
+    software_version: '0.0.1-e2e',
+  },
+});
+check('a machine can be added', machine.status === 201, machine.data);
+
+const calibration = await call('POST', `/machines/${machine.data?.ref}/calibrate`, {
+  token,
+  body: { calibrated_on: '2026-12-01', next_due: '2027-03-01', note: 'E2E check' },
+});
+check('and its calibration is recorded against it',
+  calibration.status === 200 || calibration.status === 201, calibration.data);
+
+const machineUnseen = await call('GET', '/machines?limit=5');
+check('another user cannot see the machines', machineUnseen.status === 401, machineUnseen.status);
+
+// A batch is opened against a print order, and a print order exists only
+// behind a sealed approval. Both refusals are the same rule seen twice.
+const noOrder = await call('POST', '/batches', {
+  token,
+  body: { machine_id: 'does-not-exist', station: `e2e-${tag}`, print_order_id: 'does-not-exist' },
+});
+check('a batch cannot be opened against a print order that does not exist',
+  noOrder.status === 400 || noOrder.status === 404 || noOrder.status === 409, noOrder.data);
+
+const noBatch = await call('POST', '/batches/BT-0000/scan', {
+  token, body: { set_id: 'E2E-1', station: `e2e-${tag}` },
+});
+check('and a set cannot be scanned through a batch that does not exist',
+  noBatch.status === 404, noBatch.data);
+
+const batchUnseen = await call('GET', '/batches?limit=5');
+check('another user cannot see the batches', batchUnseen.status === 401, batchUnseen.status);
+
+const ordersUnseen = await call('GET', '/print-orders?limit=5');
+check('another user cannot see the print orders', ordersUnseen.status === 401, ordersUnseen.status);
+
 // --- the registers refuse -------------------------------------------------
 
 const audit = await call('GET', '/audit?limit=5', { token });
