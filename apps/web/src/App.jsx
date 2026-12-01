@@ -23,6 +23,7 @@ import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
 import { Users, Permissions } from './screens/access.jsx';
 import { Partners, Onboarding } from './screens/partners.jsx';
 import { Plans, Approval } from './screens/plans.jsx';
+import { Cases, People } from './screens/cases.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -41,6 +42,20 @@ const Cell = ({ value }) =>
   value === MASK ? <span className="masked" title="Not yours to see">{MASK}</span> : <>{value ?? '—'}</>;
 
 // ---------------------------------------------------------------------------
+
+// Which modules have a screen of their own. A map rather than a chain of
+// ternaries: the chain grew one arm per module and had got long enough to
+// hide a duplicate branch, which is a bug that cannot be seen by reading.
+const BUILT = {
+  M01: (me) => <Users me={me} />,
+  M02: (me) => <Permissions me={me} />,
+  M04: (me) => <People me={me} />,
+  M05: (me) => <Partners me={me} />,
+  M08: (me) => <Onboarding me={me} />,
+  M10: (me) => <Cases me={me} />,
+  M11: (me) => <Plans me={me} />,
+  M12: (me) => <Approval me={me} />,
+};
 
 export default function App() {
   const [me, setMe] = useState(null);
@@ -339,19 +354,8 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
       <main>
         {!current ? <Nothing />
           : !current.built ? <Gap module={current} />
-            : current.key === 'M01' ? <Users me={me} />
-              : current.key === 'M02' ? <Permissions me={me} />
-                : current.key === 'M10' ? <Cases me={me} />
-              : current.key === 'M05' ? <Partners me={me} />
-              : current.key === 'M08' ? <Onboarding me={me} />
-                : current.key === 'M04' ? <People me={me} />
-                  : current.key === 'M11' ? <Plans me={me} />
-                  : current.key === 'M12' ? <Approval me={me} />
-                    : current.key === 'M07' ? <Leads />
-                      : current.key === 'M06' ? <PriceLists />
-                        : current.key === 'M18' ? <Lots />
-                          : current.key === 'M16' ? <Quality />
-                            : SCREENS[current.key]
+            : BUILT[current.key] ? BUILT[current.key](me)
+              : SCREENS[current.key]
                               ? React.createElement(SCREENS[current.key], { me, module: current })
                               : <NoScreen module={current} />}
       </main>
@@ -416,154 +420,6 @@ function Gap({ module }) {
 
 // ---------------------------------------------------------------------------
 
-function Cases({ me }) {
-  const [rows, setRows] = useState(null);
-  const [total, setTotal] = useState(0);
-  const [refusal, setRefusal] = useState(null);
-
-  const load = useCallback(async () => {
-    setRefusal(null);
-    try {
-      const out = await get('/cases?limit=50');
-      setRows(out.rows);
-      setTotal(out.total);
-    } catch (err) {
-      setRefusal(err.message);
-      setRows([]);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  return (
-    <>
-      <h1>Cases and records</h1>
-      <p className="sub">
-        {me.me.partner_id
-          ? 'Your cases.'
-          : `${total} case${total === 1 ? '' : 's'}.`}
-      </p>
-
-      {refusal && <div className="refusal">{refusal}</div>}
-
-      <div className="card">
-        <table>
-          <thead>
-            <tr>
-              <th>{col('Case')}</th>
-              <th>{col('Patient')}</th>
-              <th>{col('Supply')}</th>
-              <th>{col('State')}</th>
-              <th className="num">Value</th>
-              <th>{col('Created')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows?.map((c) => (
-              <tr key={c.ref}>
-                <td className="ref">{c.ref}</td>
-                <td><Cell value={c.patient_name} /></td>
-                <td>{words(c.supply_type)}</td>
-                <td><span className="state">{stateWord(c.state)}</span></td>
-                <td className="num">
-                  {c.cost_paise === MASK
-                    ? <span className="masked">{MASK}</span>
-                    : rupees(c.cost_paise)}
-                </td>
-                <td>{date(c.created_at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {rows && rows.length === 0 && !refusal && (
-          <div className="empty">No cases yet.</div>
-        )}
-      </div>
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-/** A list that loads itself and shows a refusal in the rule's own words. */
-function People() {
-  const [tab, setTab] = useState('patients');
-  const patients = useRows('/patients?limit=50');
-  const dentists = useRows('/dentists?limit=50');
-  const shown = tab === 'patients' ? patients : dentists;
-
-  return (
-    <>
-      <h1>Dentists and patients</h1>
-      <p className="sub">
-        Records, not logins. Neither a dentist nor a patient ever signs in here.
-      </p>
-
-      <div className="row" style={{ marginBottom: 14 }}>
-        <button type="button" className={tab === 'patients' ? '' : 'plain'}
-          onClick={() => setTab('patients')}>Patients</button>
-        <button type="button" className={tab === 'dentists' ? '' : 'plain'}
-          onClick={() => setTab('dentists')}>Dentists</button>
-      </div>
-
-      {shown.refusal && <div className="refusal">{shown.refusal}</div>}
-
-      {tab === 'patients' ? (
-        <Table head={[
-          { label: 'Patient' }, { label: 'Name' }, { label: 'Age', num: true },
-          { label: 'Guardian' }, { label: 'Consent' }, { label: 'State' },
-        ]}>
-          {patients.rows?.map((p) => (
-            <tr key={p.ref}>
-              <td className="ref">{p.ref}</td>
-              <td>
-                {p.state === 'erased'
-                  ? <span className="masked">Erased on request</span>
-                  : <Cell value={p.patient_name} />}
-              </td>
-              <td className="num"><Cell value={p.patient_age} /></td>
-              <td><Cell value={p.guardian_name} /></td>
-              <td>{p.consent ? 'Recorded' : '—'}</td>
-              <td><span className="state">{stateWord(p.state)}</span></td>
-            </tr>
-          ))}
-        </Table>
-      ) : (
-        <Table head={[
-          { label: 'Dentist' }, { label: 'Name' }, { label: 'Registration' },
-          { label: 'Clinic' }, { label: 'City' }, { label: 'State' },
-        ]}>
-          {dentists.rows?.map((d) => (
-            <tr key={d.ref}>
-              <td className="ref">{d.ref}</td>
-              <td>{d.name}</td>
-              <td>{d.registration_number ?? '—'}</td>
-              <td>{d.clinic ?? '—'}</td>
-              <td>{d.city ?? '—'}</td>
-              <td><span className="state">{stateWord(d.state)}</span></td>
-            </tr>
-          ))}
-        </Table>
-      )}
-
-      {shown.rows && shown.rows.length === 0 && !shown.refusal && (
-        <div className="empty">Nothing here yet.</div>
-      )}
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-/**
- * Treatment plans and the approval queue.
- *
- * The one column that matters is Approval: a plan marked approved whose
- * sealed approval no longer matches it is the most important thing anybody
- * on this screen could be told, so it is said in words and in red rather
- * than left for them to work out.
- */
 function Leads() {
   const { rows, total, refusal } = useRows('/leads?limit=50');
 
