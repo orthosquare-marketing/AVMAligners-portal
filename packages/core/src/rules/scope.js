@@ -150,6 +150,11 @@ const FACTORY_VISIBLE = [
 const MONEY_VISIBLE = [
   'invoices', 'payments', 'statements', 'price_lists', 'partners',
   'cases', 'purchase_orders', 'boxes',
+  // An invoice is raised against an approved plan and the route asks for the
+  // plan by name, so Accounts has to be able to find it. The clinical content
+  // of a plan — the prescription, the setup, the notes — is masked for this
+  // role, so what they get is the plan's existence, its case and its state.
+  'plans',
   // The money registers. An invoice line and a receipt are evidence, and
   // Accounts reads them back to build a statement.
   'invoice_lines', 'receipts',

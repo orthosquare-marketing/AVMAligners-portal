@@ -28,6 +28,7 @@ import { PrintOrders, Batches, Machines } from './screens/production.jsx';
 import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { Stock, Purchase } from './screens/stock.jsx';
 import { Boxes, Consignments } from './screens/dispatch.jsx';
+import { PriceLists, Invoices, Statements } from './screens/money.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -68,6 +69,9 @@ const BUILT = {
   M19: (me) => <Purchase me={me} />,
   M20: (me) => <Boxes me={me} />,
   M21: (me) => <Consignments me={me} />,
+  M06: (me) => <PriceLists me={me} />,
+  M22: (me) => <Invoices me={me} />,
+  M23: (me) => <Statements me={me} />,
   M25: (me) => <Documents me={me} />,
 };
 
@@ -468,40 +472,6 @@ function Leads() {
   );
 }
 
-function PriceLists() {
-  const { rows, total, refusal } = useRows('/price-lists?limit=50');
-
-  return (
-    <>
-      <h1>Price lists</h1>
-      <p className="sub">
-        {total} list{total === 1 ? '' : 's'}.
-        {' '}A live list is never edited. A new price takes a new list, and the old one is superseded.
-      </p>
-
-      {refusal && <div className="refusal">{refusal}</div>}
-
-      <Table head={[
-        { label: 'List' }, { label: 'Customer' }, { label: 'Supply' },
-        { label: 'In force from' }, { label: 'Products', num: true }, { label: 'State' },
-      ]}>
-        {rows?.map((p) => (
-          <tr key={p._id}>
-            <td><b>{p.name}</b></td>
-            <td>{words(p.customer_type)}</td>
-            <td>{words(p.supply_type)}</td>
-            <td>{date(p.in_force_from)}</td>
-            <td className="num">{p.rates?.length ?? 0}</td>
-            <td><span className="state">{stateWord(p.state)}</span></td>
-          </tr>
-        ))}
-      </Table>
-
-      {rows && rows.length === 0 && !refusal && <div className="empty">No price lists yet.</div>}
-    </>
-  );
-}
-
 // ---------------------------------------------------------------------------
 
 function Lots() {
@@ -608,90 +578,7 @@ const Simple = ({ title, sub, path, head, row, empty }) => function Screen({ mod
 
 const money = (v) => (v === MASK ? <span className="masked">{MASK}</span> : rupees(v));
 
-function Statements({ me }) {
-  const [partner, setPartner] = useState(me.me.partner_id ?? null);
-  const partners = useRows('/partners?limit=100');
-  const [sheet, setSheet] = useState(null);
-  const [refusal, setRefusal] = useState(null);
-
-  useEffect(() => {
-    if (!partner) return;
-    setRefusal(null);
-    get(`/statements/${partner}`)
-      .then(setSheet)
-      .catch((e) => { setRefusal(e.message); setSheet(null); });
-  }, [partner]);
-
-  return (
-    <>
-      <h1>Statements</h1>
-      <p className="sub">
-        Worked out from the registers every time it is asked for. Nothing is
-        stored, so there is no closing balance that can disagree with the rows
-        it came from.
-      </p>
-
-      {!me.me.partner_id && (
-        <div className="row" style={{ marginBottom: 16 }}>
-          {partners.rows?.map((p) => (
-            <button key={p._id} type="button"
-              className={partner === p._id ? '' : 'plain'}
-              onClick={() => setPartner(p._id)}>
-              {p.name}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {refusal && <div className="refusal">{refusal}</div>}
-
-      {sheet && (
-        <>
-          <div className="card" style={{ marginBottom: 18, padding: '14px 16px' }}>
-            <div className="row" style={{ gap: 28 }}>
-              <div><b>Opening</b><div>{rupees(sheet.opening_paise)}</div></div>
-              <div><b>Billed</b><div>{rupees(sheet.billed_paise)}</div></div>
-              <div><b>Received</b><div>{rupees(sheet.received_paise)}</div></div>
-              <div>
-                <b>Closing</b>
-                <div style={{ color: 'var(--indigo)', fontWeight: 700 }}>
-                  {rupees(sheet.closing_paise)}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <Table head={[
-            { label: 'Date' }, { label: 'Reference' }, { label: 'Case' },
-            { label: 'Billed', num: true }, { label: 'Received', num: true },
-          ]}>
-            {sheet.invoices.map((i) => (
-              <tr key={i.ref}>
-                <td>{date(i.at)}</td><td className="ref">{i.ref}</td>
-                <td>{i.case_ref ?? '—'}</td>
-                <td className="num">{rupees(i.amount_paise)}</td><td className="num">—</td>
-              </tr>
-            ))}
-            {sheet.receipts.map((x) => (
-              <tr key={x.ref}>
-                <td>{date(x.at)}</td>
-                <td className="ref">
-                  {x.ref}{x.reverses && <span className="phase" style={{ marginLeft: 8 }}>reverses {x.reverses}</span>}
-                </td>
-                <td>{words(x.method)}</td>
-                <td className="num">—</td>
-                <td className="num">{rupees(x.amount_paise)}</td>
-              </tr>
-            ))}
-          </Table>
-        </>
-      )}
-    </>
-  );
-}
-
 const SCREENS = {
-  M23: Statements,
 
   M13: Simple({
     title: 'Print orders', path: '/print-orders?limit=50',

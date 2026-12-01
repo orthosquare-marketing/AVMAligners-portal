@@ -376,6 +376,41 @@ const consignmentsUnseen = await call('GET', '/consignments?limit=5');
 check('another user cannot see the consignments',
   consignmentsUnseen.status === 401, consignmentsUnseen.status);
 
+// --- money ---------------------------------------------------------------
+// A rate is never typed onto an invoice and a statement is never stored, so
+// these check the two places that would let either of those creep back in.
+
+const priceList = await call('POST', '/price-lists', {
+  token,
+  body: {
+    name: `E2E list ${tag}`, customer_type: 'channel_partner', supply_type: 'full',
+    in_force_from: '2026-01-01',
+    rates: [{ product: `e2e-${tag}`, rupees: 12000 }],
+  },
+});
+check('a price list can be raised', priceList.status === 201, priceList.data);
+check('and it starts as a draft, pricing nothing',
+  priceList.data.state === 'draft', priceList.data.state);
+
+const noPlanInvoice = await call('POST', '/invoices', {
+  token,
+  body: {
+    case_id: 'does-not-exist', plan_id: 'does-not-exist',
+    lines: [{ product: 'aligner', quantity: 1 }],
+  },
+});
+check('an invoice cannot be raised against a plan that does not exist',
+  noPlanInvoice.status === 400 || noPlanInvoice.status === 409, noPlanInvoice.data);
+
+const invoicesUnseen = await call('GET', '/invoices?limit=5');
+check('another user cannot see the invoices', invoicesUnseen.status === 401, invoicesUnseen.status);
+
+const listsUnseen = await call('GET', '/price-lists?limit=5');
+check('another user cannot see the price lists', listsUnseen.status === 401, listsUnseen.status);
+
+const statementUnseen = await call('GET', '/statements/does-not-exist');
+check('another user cannot see a statement', statementUnseen.status === 401, statementUnseen.status);
+
 // --- the registers refuse -------------------------------------------------
 
 // Wide enough to still hold the partner event after everything above it:
