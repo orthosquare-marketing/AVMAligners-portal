@@ -15,7 +15,7 @@
 
 import {
   LOGINS, AREAS, ACCESS, ACCESS_GRID, MODULES, LIFECYCLES,
-  REGISTERS, SETTINGS, UNDECIDED, RESERVED, REFS,
+  REGISTERS, SETTINGS, UNDECIDED, RESERVED, REFS, levelFor,
 } from '@avm/core';
 
 const LETTER = { 0: 'none', 1: 'read', 2: 'write', 3: 'full' };
@@ -80,9 +80,19 @@ export function metaForUser(user, { release = 'dev' } = {}) {
       stations: user.stations ?? [],
       access: Object.fromEntries(AREAS.map((a) => [a, LETTER[grid[a] ?? 0]])),
     },
+    // Per module, not per area, and through levelFor so that a grant counts.
+    // Filtering on the role's area alone hid a granted module from the menu
+    // while the API answered its requests perfectly well: the access was
+    // real and unreachable. The level travels with each item so a screen can
+    // offer exactly the controls the server would allow, instead of drawing
+    // a button whose only job is to be refused.
     menu: MODULES
-      .filter((m) => (grid[m.area] ?? 0) >= ACCESS.READ)
-      .map((m) => ({ key: m.key, name: m.name, area: m.area, built: m.built, phase: m.phase })),
+      .map((m) => ({ ...m, held: levelFor(user, m.key).level }))
+      .filter((m) => m.held >= ACCESS.READ)
+      .map((m) => ({
+        key: m.key, name: m.name, area: m.area, built: m.built, phase: m.phase,
+        level: m.held,
+      })),
     // One login sees one list of logins; there is no reason to tell a partner
     // who else exists in the system.
     logins: (grid.access ?? 0) >= ACCESS.READ ? full.logins : undefined,
