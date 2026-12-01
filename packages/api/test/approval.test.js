@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { portal, call, SEED } from './harness.js';
+import { MASK } from '@avm/core';
 import { fingerprint } from '../src/app.js';
 import { approvalPayload } from '../src/routes/plans.js';
 
@@ -238,8 +239,13 @@ test('a partner sees its plan but not the planner working copy', async () => {
 test('the setup and the IPR chart are masked from Accounts', async () => {
   const { app } = seed();
   const r = await call(app, 'GET', '/api/plans/pl-1', { as: 'accounts' });
-  // Accounts scope does not reach plans at all.
-  assert.equal(r.status, 404);
+  // Accounts reaches the plan, because an invoice is raised against one and
+  // the route asks for it by name. What they get is its existence, its case
+  // and its state; the clinical content is masked.
+  assert.equal(r.status, 200);
+  assert.equal(r.body.setup_file, MASK);
+  assert.equal(r.body.ipr_chart ?? MASK, MASK);
+  assert.ok(r.body.case_id, 'the case is visible, because that is what is billed');
 });
 
 test('an approval is in the register and the register refuses to change it', async () => {

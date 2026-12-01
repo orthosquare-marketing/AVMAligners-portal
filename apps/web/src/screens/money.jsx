@@ -1,0 +1,790 @@
+// Money: the price list an invoice is priced from, the invoices themselves,
+// and the statement a partner is sent.
+//
+// Three rules shape these screens, and all three are about not having two
+// numbers that can disagree:
+//
+//   - A rate is never typed onto an invoice. It comes from the live price
+//     list for that partner's type and supply type, so the invoice can be
+//     explained in March by pointing at the list that was live in November.
+//   - An invoice is raised from an approved plan, once. The second attempt
+//     is refused and names the invoice that already exists.
+//   - A statement is worked out from the registers every time it is asked
+//     for. Nothing is stored, so there is no closing balance that can
+//     disagree with the rows it came from.
+//
+// Every figure a person sees here is whole rupees, grouped the Indian way.
+// Paise exist in the database and nowhere on the screen.
+
+import React, { useState } from 'react';
+
+import { get, post } from '../api.js';
+import { formatDate, formatMoney } from '../i18n/index.js';
+import { t } from '../i18n/active.js';
+import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+
+/** Moves the invoice lifecycle allows, by role. */
+const INVOICE_MOVES = {
+  raised: [{ to: 'filed', word: 'ui.fileIt', roles: ['accounts', 'super_admin'], needsEinvoice: true }],
+  filed: [{ to: 'sent', word: 'ui.sendIt', roles: ['accounts', 'super_admin'] }],
+  sent: [{ to: 'overdue', word: 'ui.markOverdue', roles: ['accounts', 'super_admin'] }],
+  part_paid: [{ to: 'overdue', word: 'ui.markOverdue', roles: ['accounts', 'super_admin'] }],
+  overdue: [],
+  paid: [],
+  cancelled: [],
+};
+
+/** What an invoice still owes: what it is for, less what has been paid
+ *  against it. Kept in one place so no screen works it out differently. */
+const owed = (invoice) => (invoice?.total_paise ?? 0) - (invoice?.paid_paise ?? 0);
+
+function useCaseRefs() {
+  const { rows, refusal } = useRows('/cases?limit=200');
+  return (id) => {
+    if (!id || refusal) return null;
+    return rows?.find((c) => String(c._id) === String(id))?.ref ?? null;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// M06 · Price lists
+// ---------------------------------------------------------------------------
+
+export function PriceLists({ me }) {
+  const { rows, total, refusal, reload } = useRows('/price-lists?limit=100');
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState(null);
+  const [denied, setDenied] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const held = me?.menu?.find((m) => m.key === 'M06')?.level ?? 0;
+  const mayAdd = held >= 2;
+  const mayPublish = held >= 3;
+
+  const publish = async (list) => {
+    setBusy(true);
+    setDenied(null);
+    setNote(null);
+    try {
+      await post(`/price-lists/${list._id}/live`, {});
+      setNote(t('ui.priceListLive'));
+      reload();
+    } catch (err) {
+      setDenied(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1>{t('module.M06')}</h1>
+      <p className="sub">
+        {total} {total === 1 ? t('ui.priceList') : t('ui.priceLists')} {t('ui.priceListsExplained')}
+      </p>
+
+      <Refusal>{refusal ?? denied}</Refusal>
+      <Done>{note}</Done>
+
+      {mayAdd && !adding && (
+        <div className="row mt">
+          <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
+            {t('ui.addPriceList')}
+          </button>
+        </div>
+      )}
+
+      {adding && (
+        <AddPriceList
+          onDone={(message) => { setAdding(false); setNote(message); reload(); }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Name' }, { label: 'Customer' }, { label: 'Supply' },
+          { label: 'In force from' }, { label: 'Rates' }, { label: 'State' }, { label: 'Action' },
+        ]}>
+          {rows?.map((p) => (
+            <tr key={p._id}>
+              <td>{p.name}</td>
+              <td>{t(`ui.customer_${p.customer_type}`, p.customer_type)}</td>
+              <td>{t(`ui.supply_${p.supply_type}`, p.supply_type)}</td>
+              <td>{p.in_force_from ? formatDate(p.in_force_from) : '—'}</td>
+              <td className="num">{p.rates?.length ?? 0}</td>
+              <td>{state(p.state)}</td>
+              <td>
+                {p.state === 'draft' && mayPublish && (
+                  <button type="button" className="plain small" disabled={busy} onClick={() => publish(p)}>
+                    {t('ui.makeItLive')}
+                  </button>
+                )}
+                {p.state === 'live' && <span className="hint">{t('ui.pricingFromThis')}</span>}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noPriceListsYet')}</div>}
+    </>
+  );
+}
+
+/** A new price list, in rupees. One live list per customer and supply type. */
+function AddPriceList({ onDone, onCancel }) {
+  const [form, setForm] = useState({
+    name: '', customer_type: 'channel_partner', supply_type: 'full', in_force_from: '',
+  });
+  const [rates, setRates] = useState([{ product: 'aligner', rupees: '' }]);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const setRate = (i, k) => (e) => {
+    const next = [...rates];
+    next[i] = { ...next[i], [k]: e.target.value };
+    setRates(next);
+  };
+  const filled = rates.filter((r) => r.product.trim() && r.rupees !== '');
+  const ready = form.name.trim().length >= 2 && form.in_force_from && filled.length > 0;
+
+  return (
+    <form
+      className="panel mt"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setRefusal(null);
+        try {
+          await post('/price-lists', {
+            name: form.name.trim(),
+            customer_type: form.customer_type,
+            supply_type: form.supply_type,
+            in_force_from: form.in_force_from,
+            rates: filled.map((r) => ({ product: r.product.trim(), rupees: Number(r.rupees) })),
+          });
+          onDone(t('ui.priceListAdded'));
+        } catch (err) {
+          setRefusal(err.message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h2>{t('ui.addPriceList')}</h2>
+      <p className="sub">{t('ui.addPriceListExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+
+      <Field label={t('col.name')} htmlFor="pl-name">
+        <input id="pl-name" required value={form.name} onChange={set('name')} />
+      </Field>
+
+      <div className="formrow">
+        <Field label={t('col.customer_type')} htmlFor="pl-customer">
+          <select id="pl-customer" value={form.customer_type} onChange={set('customer_type')}>
+            <option value="channel_partner">{t('ui.customer_channel_partner')}</option>
+            <option value="distributor">{t('ui.customer_distributor')}</option>
+            <option value="oem">{t('ui.customer_oem')}</option>
+          </select>
+        </Field>
+        <Field label={t('col.supply_type')} htmlFor="pl-supply">
+          <select id="pl-supply" value={form.supply_type} onChange={set('supply_type')}>
+            <option value="full">{t('ui.supply_full')}</option>
+            <option value="phased">{t('ui.supply_phased')}</option>
+          </select>
+        </Field>
+        <Field label={t('col.in_force_from')} htmlFor="pl-from">
+          <input id="pl-from" type="date" required value={form.in_force_from} onChange={set('in_force_from')} />
+        </Field>
+      </div>
+
+      <h3>{t('ui.theRates')}</h3>
+      {rates.map((r, i) => (
+        <div className="formrow" key={i}>
+          <Field label={t('col.product')} htmlFor={`pl-product-${i}`}>
+            <input id={`pl-product-${i}`} value={r.product} onChange={setRate(i, 'product')} />
+          </Field>
+          <Field label={t('col.rate')} htmlFor={`pl-rate-${i}`}>
+            <input
+              id={`pl-rate-${i}`} type="number" min="0" step="1"
+              value={r.rupees} onChange={setRate(i, 'rupees')}
+            />
+          </Field>
+        </div>
+      ))}
+
+      <div className="row">
+        <button type="button" className="plain" onClick={() => setRates([...rates, { product: '', rupees: '' }])}>
+          {t('ui.addALine')}
+        </button>
+      </div>
+
+      <div className="row mt">
+        <button type="submit" disabled={busy || !ready}>{t('ui.addIt')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M22 · Invoices and payments
+// ---------------------------------------------------------------------------
+
+export function Invoices({ me }) {
+  const { rows, total, refusal, reload } = useRows('/invoices?limit=100');
+  const caseRef = useCaseRefs();
+  const [raising, setRaising] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [open, setOpen] = useState(null);
+  const [note, setNote] = useState(null);
+
+  const role = me?.me?.role;
+  const held = me?.menu?.find((m) => m.key === 'M22')?.level ?? 0;
+  const mayRaise = held >= 2;
+
+  return (
+    <>
+      <h1>{t('module.M22')}</h1>
+      <p className="sub">
+        {total} {total === 1 ? t('ui.invoice') : t('ui.invoices')} {t('ui.invoicesExplained')}
+      </p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      {mayRaise && !raising && !paying && (
+        <div className="row mt">
+          <button type="button" onClick={() => { setRaising(true); setNote(null); }}>
+            {t('ui.raiseInvoice')}
+          </button>
+          <button type="button" className="plain" onClick={() => { setPaying(true); setNote(null); }}>
+            {t('ui.recordAPayment')}
+          </button>
+        </div>
+      )}
+
+      {raising && (
+        <RaiseInvoice
+          invoices={rows ?? []}
+          onDone={(message) => { setRaising(false); setNote(message); reload(); }}
+          onCancel={() => setRaising(false)}
+        />
+      )}
+
+      {paying && (
+        <RecordPayment
+          invoices={rows ?? []}
+          onDone={(message) => { setPaying(false); setNote(message); reload(); }}
+          onCancel={() => setPaying(false)}
+        />
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Invoice' }, { label: 'Case' }, { label: 'Raised' },
+          { label: 'Total' }, { label: 'Outstanding' }, { label: 'State' }, { label: 'Action' },
+        ]}>
+          {rows?.map((i) => (
+            <tr key={i._id}>
+              <td className="ref">{i.ref}</td>
+              <td className="ref">{caseRef(i.case_id) ?? '—'}</td>
+              <td>{i.created_at ? formatDate(i.created_at) : '—'}</td>
+              <td className="num">{formatMoney(i.total_paise)}</td>
+              <td className="num">
+                {owed(i) > 0
+                  ? <b>{formatMoney(owed(i))}</b>
+                  : <span className="hint">{t('ui.nothingOwing')}</span>}
+              </td>
+              <td>{state(i.state)}</td>
+              <td>
+                <button
+                  type="button" className="plain small"
+                  onClick={() => setOpen(open === i.ref ? null : i.ref)}
+                >
+                  {open === i.ref ? t('ui.close') : t('ui.open')}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noInvoicesYet')}</div>}
+
+      {open && (
+        <OneInvoice
+          invoice={rows.find((i) => i.ref === open)}
+          role={role}
+          caseRef={caseRef}
+          onChanged={(message) => { setNote(message); reload(); }}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Raising one.
+ *
+ * No rate is typed here. The server prices every line from the live price
+ * list for this partner's type and supply type, so what the screen asks for
+ * is what is being supplied, not what it costs.
+ */
+function RaiseInvoice({ invoices, onDone, onCancel }) {
+  const plans = useRows('/plans?state=approved&limit=100');
+  const caseRef = useCaseRefs();
+  const [planId, setPlanId] = useState('');
+  const [lines, setLines] = useState([{ product: 'aligner', quantity: '1', discount_rupees: '' }]);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  // Three things make a plan invoiceable, and the screen knows all three, so
+  // it offers only the plans the server would accept: approved, carrying its
+  // sealed approval, and not already invoiced.
+  const invoiced = new Set((invoices ?? []).map((i) => String(i.plan_id)));
+  const offerable = (plans.rows ?? [])
+    .filter((p) => p.approval_id && !invoiced.has(String(p._id)));
+  const plan = offerable.find((p) => String(p._id) === planId);
+  const setLine = (i, k) => (e) => {
+    const next = [...lines];
+    next[i] = { ...next[i], [k]: e.target.value };
+    setLines(next);
+  };
+  const filled = lines.filter((l) => l.product.trim() && Number(l.quantity) > 0);
+  const ready = plan && filled.length > 0;
+
+  return (
+    <form
+      className="panel mt"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setRefusal(null);
+        try {
+          const out = await post('/invoices', {
+            case_id: String(plan.case_id),
+            plan_id: String(plan._id),
+            lines: filled.map((l) => ({
+              product: l.product.trim(),
+              quantity: Number(l.quantity),
+              discount_rupees: Number(l.discount_rupees || 0),
+            })),
+          });
+          onDone(`${out.ref ?? ''} ${t('ui.invoiceRaised')}`.trim());
+        } catch (err) {
+          setRefusal(err.message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h2>{t('ui.raiseInvoice')}</h2>
+      <p className="sub">{t('ui.raiseInvoiceExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+
+      {offerable.length === 0 ? (
+        <p className="hint">
+          {(plans.rows ?? []).length === 0 ? t('ui.noApprovedPlans') : t('ui.nothingLeftToInvoice')}
+        </p>
+      ) : (
+        <>
+          <Field label={t('ui.approvedPlan')} htmlFor="i-plan">
+            <select id="i-plan" required value={planId} onChange={(e) => setPlanId(e.target.value)}>
+              <option value="">{t('ui.chooseApprovedPlan')}</option>
+              {offerable.map((p) => (
+                <option key={p._id} value={String(p._id)}>
+                  {caseRef(p.case_id) ?? p.case_id} · {t('ui.version')} {p.version ?? 1}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <h3>{t('ui.whatIsSupplied')}</h3>
+          {lines.map((l, i) => (
+            <div className="formrow" key={i}>
+              <Field label={t('col.product')} htmlFor={`i-product-${i}`}>
+                <input id={`i-product-${i}`} value={l.product} onChange={setLine(i, 'product')} />
+              </Field>
+              <Field label={t('col.quantity')} htmlFor={`i-qty-${i}`}>
+                <input
+                  id={`i-qty-${i}`} type="number" min="1" step="1"
+                  value={l.quantity} onChange={setLine(i, 'quantity')}
+                />
+              </Field>
+              <Field label={t('col.discount')} htmlFor={`i-disc-${i}`}>
+                <input
+                  id={`i-disc-${i}`} type="number" min="0" step="1"
+                  value={l.discount_rupees} onChange={setLine(i, 'discount_rupees')}
+                />
+              </Field>
+            </div>
+          ))}
+
+          <div className="row">
+            <button
+              type="button" className="plain"
+              onClick={() => setLines([...lines, { product: '', quantity: '1', discount_rupees: '' }])}
+            >
+              {t('ui.addALine')}
+            </button>
+          </div>
+
+          <p className="hint mt">{t('ui.ratesComeFromTheList')}</p>
+
+          <div className="row">
+            <button type="submit" disabled={busy || !ready}>{t('ui.raiseIt')}</button>
+            <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}
+
+/** Money in, matched against what it pays for. */
+function RecordPayment({ invoices, onDone, onCancel }) {
+  const partners = useRows('/partners?limit=200');
+  const [form, setForm] = useState({
+    partner_id: '', method: 'neft', reference: '', rupees: '', received_at: '',
+  });
+  const [matched, setMatched] = useState([]);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const owing = invoices.filter((i) => String(i.partner_id) === form.partner_id && owed(i) > 0);
+  const ready = form.partner_id && Number(form.rupees) > 0 && form.received_at;
+
+  return (
+    <form
+      className="panel mt"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setRefusal(null);
+        try {
+          await post('/payments', {
+            partner_id: String(form.partner_id),
+            method: form.method,
+            reference: form.reference.trim() || null,
+            rupees: Number(form.rupees),
+            received_at: form.received_at,
+            matched_to: matched,
+          });
+          onDone(t('ui.paymentRecorded'));
+        } catch (err) {
+          setRefusal(err.message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h2>{t('ui.recordAPayment')}</h2>
+      <p className="sub">{t('ui.paymentExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+
+      <div className="formrow">
+        <Field label={t('col.partner')} htmlFor="p-partner">
+          <select id="p-partner" required value={form.partner_id} onChange={set('partner_id')}>
+            <option value="">{t('ui.choosePartner')}</option>
+            {(partners.rows ?? []).map((p) => (
+              <option key={p._id} value={String(p._id)}>{p.name}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label={t('col.method')} htmlFor="p-method">
+          <select id="p-method" value={form.method} onChange={set('method')}>
+            {['neft', 'rtgs', 'upi', 'cheque', 'cash', 'razorpay', 'adjustment'].map((m) => (
+              <option key={m} value={m}>{t(`ui.method_${m}`, m)}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <div className="formrow">
+        <Field label={t('col.amount')} htmlFor="p-amount">
+          <input id="p-amount" type="number" min="1" step="1" required value={form.rupees} onChange={set('rupees')} />
+        </Field>
+        <Field label={t('col.received_at')} htmlFor="p-at">
+          <input id="p-at" type="date" required value={form.received_at} onChange={set('received_at')} />
+        </Field>
+        <Field label={t('col.reference')} htmlFor="p-ref" hint={t('ui.bankReferenceHint')}>
+          <input id="p-ref" value={form.reference} onChange={set('reference')} />
+        </Field>
+      </div>
+
+      {form.partner_id && (
+        <div className="step">
+          <h3>{t('ui.whatItPaysFor')}</h3>
+          {owing.length === 0 ? (
+            <p className="hint">{t('ui.nothingOwingFromThem')}</p>
+          ) : owing.map((i) => (
+            <label className="check" key={i.ref}>
+              <input
+                type="checkbox"
+                checked={matched.includes(i.ref)}
+                onChange={(e) => setMatched(e.target.checked
+                  ? [...matched, i.ref]
+                  : matched.filter((r) => r !== i.ref))}
+              />
+              <span>{i.ref} — {formatMoney(owed(i))} {t('ui.owing')}</span>
+            </label>
+          ))}
+          <p className="hint">{t('ui.matchingExplained')}</p>
+        </div>
+      )}
+
+      <div className="row">
+        <button type="submit" disabled={busy || !ready}>{t('ui.recordIt')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}
+
+/** One invoice: its lines, what it is owed, and the moves it allows. */
+function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
+  const i = invoice;
+  const [full, setFull] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [einvoice, setEinvoice] = useState('');
+
+  const reload = React.useCallback(() => {
+    if (!i?.ref) return;
+    get(`/invoices/${i.ref}`).then(setFull).catch((err) => setRefusal(err.message));
+  }, [i?.ref]);
+
+  React.useEffect(() => { reload(); setEinvoice(''); }, [reload]);
+
+  const shown = full ?? i;
+  const moves = (INVOICE_MOVES[shown?.state] ?? []).filter((m) => m.roles.includes(role));
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await fn();
+      onChanged(message);
+      reload();
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel mt">
+      <div className="panelhead">
+        <div>
+          <h2>{shown?.ref}</h2>
+          <p className="sub">
+            {caseRef(shown?.case_id) ?? '—'} · {t(`state.${shown?.state}`)}
+            {shown?.einvoice_number ? ` · ${shown.einvoice_number}` : ''}
+          </p>
+        </div>
+        <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+
+      <dl className="facts">
+        <div><dt>{t('col.total')}</dt><dd>{formatMoney(shown?.total_paise)}</dd></div>
+        <div><dt>{t('col.tax')}</dt><dd>{formatMoney(shown?.tax_paise)}</dd></div>
+        <div><dt>{t('col.outstanding')}</dt><dd>{formatMoney(owed(shown))}</dd></div>
+        <div><dt>{t('col.due')}</dt><dd>{shown?.due_date ? formatDate(shown.due_date) : '—'}</dd></div>
+      </dl>
+
+      <div className="step mt">
+        <h3>{t('ui.whatIsOnIt')}</h3>
+        <Table head={[
+          { label: 'Product' }, { label: 'Quantity' }, { label: 'Rate' },
+          { label: 'Discount' }, { label: 'Amount' },
+        ]}>
+          {(shown?.lines ?? []).map((l, n) => (
+            <tr key={n}>
+              <td>{l.product}</td>
+              <td className="num">{l.quantity}</td>
+              <td className="num">{formatMoney(l.rate_paise)}</td>
+              <td className="num">{formatMoney(l.discount_paise ?? 0)}</td>
+              <td className="num">{formatMoney(l.amount_paise)}</td>
+            </tr>
+          ))}
+        </Table>
+        {shown?.price_list_name && (
+          <p className="hint">{t('ui.pricedFrom')} {shown.price_list_name}</p>
+        )}
+      </div>
+
+      {moves.some((m) => m.needsEinvoice) && (
+        <div className="step mt">
+          <h3>{t('ui.fileIt')}</h3>
+          <p className="hint">{t('ui.einvoiceExplained')}</p>
+          <Field label={t('col.einvoice')} htmlFor="i-einvoice">
+            <input id="i-einvoice" value={einvoice} onChange={(e) => setEinvoice(e.target.value)} />
+          </Field>
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy || einvoice.trim().length < 6}
+              onClick={() => act(
+                () => post(`/invoices/${shown.ref}/file`, { einvoice_number: einvoice.trim() }),
+                t('ui.invoiceFiled'),
+              )}
+            >
+              {t('ui.fileIt')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="step mt">
+        <h3>{t('ui.whatNext')}</h3>
+        {moves.length === 0 && <p className="hint">{t('ui.waitingOnSomebodyElse')}</p>}
+        <div className="row">
+          {moves.filter((m) => !m.needsEinvoice).map((m) => (
+            <button
+              key={m.to}
+              type="button"
+              disabled={busy}
+              onClick={() => act(
+                () => post(`/invoices/${shown.ref}/state`, { to: m.to }),
+                t('ui.invoiceMoved'),
+              )}
+            >
+              {t(m.word)}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M23 · Statements
+// ---------------------------------------------------------------------------
+
+export function Statements({ me }) {
+  const partners = useRows('/partners?limit=200');
+  const mine = me?.me?.partner_id ?? null;
+  const [partnerId, setPartnerId] = useState(mine ?? '');
+  const [range, setRange] = useState({ from: '', to: '' });
+  const [statement, setStatement] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = async () => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const query = [
+        range.from ? `from=${range.from}` : null,
+        range.to ? `to=${range.to}` : null,
+      ].filter(Boolean).join('&');
+      setStatement(await get(`/statements/${partnerId}${query ? `?${query}` : ''}`));
+    } catch (err) {
+      setRefusal(err.message);
+      setStatement(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1>{t('module.M23')}</h1>
+      <p className="sub">{t('ui.statementsExplained')}</p>
+
+      <Refusal>{refusal ?? partners.refusal}</Refusal>
+
+      <div className="panel mt">
+        <div className="formrow">
+          {!mine && (
+            <Field label={t('col.partner')} htmlFor="s-partner">
+              <select id="s-partner" value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
+                <option value="">{t('ui.choosePartner')}</option>
+                {(partners.rows ?? []).map((p) => (
+                  <option key={p._id} value={String(p._id)}>{p.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label={t('ui.fromDate')} htmlFor="s-from">
+            <input id="s-from" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
+          </Field>
+          <Field label={t('ui.toDate')} htmlFor="s-to">
+            <input id="s-to" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+          </Field>
+        </div>
+        <div className="row">
+          <button type="button" disabled={busy || !partnerId} onClick={show}>
+            {t('ui.showTheStatement')}
+          </button>
+        </div>
+      </div>
+
+      {statement && (
+        <>
+          <div className="panel mt">
+            <h2>{statement.partner?.name}</h2>
+            <p className="sub">
+              {formatDate(statement.from)} — {formatDate(statement.to)}
+            </p>
+            <dl className="facts">
+              <div><dt>{t('col.opening')}</dt><dd>{formatMoney(statement.opening_paise)}</dd></div>
+              <div><dt>{t('col.billed')}</dt><dd>{formatMoney(statement.billed_paise)}</dd></div>
+              <div><dt>{t('col.received')}</dt><dd>{formatMoney(statement.received_paise)}</dd></div>
+              <div>
+                <dt>{t('col.closing')}</dt>
+                <dd><b>{formatMoney(statement.closing_paise)}</b></dd>
+              </div>
+            </dl>
+            <p className="hint">{t('ui.workedOutFromRegisters')}</p>
+          </div>
+
+          <div className="step mt">
+            <h3>{t('ui.invoicesInThisPeriod')}</h3>
+            <Table head={[{ label: 'Invoice' }, { label: 'Case' }, { label: 'When' }, { label: 'Amount' }]}>
+              {(statement.invoices ?? []).map((inv) => (
+                <tr key={inv.ref}>
+                  <td className="ref">{inv.ref}</td>
+                  <td className="ref">{inv.case_ref ?? '—'}</td>
+                  <td>{inv.at ? formatDate(inv.at) : '—'}</td>
+                  <td className="num">{formatMoney(inv.amount_paise)}</td>
+                </tr>
+              ))}
+            </Table>
+            {(statement.invoices ?? []).length === 0 && <p className="hint">{t('ui.nothingBilled')}</p>}
+          </div>
+
+          <div className="step mt">
+            <h3>{t('ui.receiptsInThisPeriod')}</h3>
+            <Table head={[{ label: 'Receipt' }, { label: 'When' }, { label: 'Method' }, { label: 'Amount' }]}>
+              {(statement.receipts ?? []).map((rc) => (
+                <tr key={rc.ref}>
+                  <td className="ref">{rc.ref}</td>
+                  <td>{rc.at ? formatDate(rc.at) : '—'}</td>
+                  <td>{t(`ui.method_${rc.method}`, rc.method)}</td>
+                  <td className="num">
+                    {formatMoney(rc.amount_paise)}
+                    {rc.reverses ? ` · ${t('ui.reverses')} ${rc.reverses}` : ''}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+            {(statement.receipts ?? []).length === 0 && <p className="hint">{t('ui.nothingReceived')}</p>}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
