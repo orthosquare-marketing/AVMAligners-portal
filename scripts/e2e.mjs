@@ -13,6 +13,12 @@
 // The old version of this file drove three services through a gateway that
 // no longer exists. This one drives the one app.
 
+// The one thing this file reads from the code rather than over HTTP: the
+// spine's own list of logins. A hardcoded count here means a role added in
+// constants.js fails the end-to-end job for no reason, which is how a real
+// failure gets waved through as "just the count again".
+import { LOGINS } from '@avm/core';
+
 const PORTAL = process.env.PORTAL ?? 'http://localhost:4000';
 const EMAIL = process.env.SUPER_EMAIL;
 const PASSWORD = process.env.SUPER_PASSWORD;
@@ -59,7 +65,9 @@ check('the database is up', health.data.db === 'up');
 console.log(`  note  release ${health.data.release}`);
 
 const meta = await call('GET', '/meta');
-check('the spine is served', meta.data.logins?.length === 18);
+check('the spine is served', meta.data.logins?.length === LOGINS.length, {
+  served: meta.data.logins?.length, expected: LOGINS.length,
+});
 check('every module is built', meta.data.modules?.every((m) => m.built));
 if (meta.data.undecided?.length) {
   console.log(`  note  ${meta.data.undecided.length} settings still undecided: ${meta.data.undecided.join(', ')}`);
