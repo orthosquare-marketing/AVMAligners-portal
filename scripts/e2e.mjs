@@ -353,6 +353,29 @@ check('another user cannot see the lots', lotsUnseen.status === 401, lotsUnseen.
 const poUnseen = await call('GET', '/purchase-orders?limit=5');
 check('another user cannot see the purchase orders', poUnseen.status === 401, poUnseen.status);
 
+// --- dispatch ------------------------------------------------------------
+// A box leaves our custody once, and the record of what was in it has to be
+// made before it does. These are the refusals that keep that order.
+
+const noCase = await call('POST', '/boxes', {
+  token, body: { case_id: 'does-not-exist', set_from: 1, set_to: 10, packaging_type: 'carton' },
+});
+check('a box cannot be started against a case that does not exist',
+  noCase.status === 400, noCase.data);
+
+const noBox = await call('POST', '/consignments', {
+  token, body: { box_ref: 'BX-0000', courier: 'E2E Couriers', waybill: `E2E-${tag}` },
+});
+check('a consignment cannot be made for a box that is not there',
+  noBox.status === 400 || noBox.status === 404, noBox.data);
+
+const boxesUnseen = await call('GET', '/boxes?limit=5');
+check('another user cannot see the boxes', boxesUnseen.status === 401, boxesUnseen.status);
+
+const consignmentsUnseen = await call('GET', '/consignments?limit=5');
+check('another user cannot see the consignments',
+  consignmentsUnseen.status === 401, consignmentsUnseen.status);
+
 // --- the registers refuse -------------------------------------------------
 
 // Wide enough to still hold the partner event after everything above it:
