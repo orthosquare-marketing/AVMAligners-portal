@@ -21,6 +21,7 @@ import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/
 import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
 import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
 import { Users, Permissions } from './screens/access.jsx';
+import { Partners, Onboarding } from './screens/partners.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -341,6 +342,7 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
               : current.key === 'M02' ? <Permissions me={me} />
                 : current.key === 'M10' ? <Cases me={me} />
               : current.key === 'M05' ? <Partners me={me} />
+              : current.key === 'M08' ? <Onboarding me={me} />
                 : current.key === 'M04' ? <People me={me} />
                   : current.key === 'M11' || current.key === 'M12' ? <Plans me={me} />
                     : current.key === 'M07' ? <Leads />
@@ -483,53 +485,6 @@ function Cases({ me }) {
 // ---------------------------------------------------------------------------
 
 /** A list that loads itself and shows a refusal in the rule's own words. */
-function Partners({ me }) {
-  const { rows, total, refusal } = useRows('/partners?limit=50');
-
-  const TYPE = {
-    distributor: 'Distributor',
-    channel_partner: 'Channel partner',
-    oem: 'OEM partner',
-  };
-
-  return (
-    <>
-      <h1>Channel partner accounts</h1>
-      <p className="sub">
-        {me.me.partner_id ? 'Your account.' : `${total} account${total === 1 ? '' : 's'}.`}
-        {' '}Distributor, channel partner and OEM partner are one account under three names.
-      </p>
-
-      {refusal && <div className="refusal">{refusal}</div>}
-
-      <Table head={[
-        { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
-        { label: 'Territory' }, { label: 'State' }, { label: 'Credit limit', num: true },
-      ]}>
-        {rows?.map((p) => (
-          <tr key={p.ref}>
-            <td className="ref">{p.ref}</td>
-            <td>
-              {p.name}
-              {p.white_label && <span className="phase" style={{ marginLeft: 8 }}>White label</span>}
-            </td>
-            <td>{TYPE[p.type] ?? words(p.type)}</td>
-            <td>{p.territory ? words(p.territory) : '—'}</td>
-            <td><span className="state">{stateWord(p.state)}</span></td>
-            <td className="num">
-              {p.credit_limit_paise === MASK
-                ? <span className="masked">{MASK}</span>
-                : rupees(p.credit_limit_paise)}
-            </td>
-          </tr>
-        ))}
-      </Table>
-
-      {rows && rows.length === 0 && !refusal && <div className="empty">No accounts yet.</div>}
-    </>
-  );
-}
-
 function People() {
   const [tab, setTab] = useState('patients');
   const patients = useRows('/patients?limit=50');

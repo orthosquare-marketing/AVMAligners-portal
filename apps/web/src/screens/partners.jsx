@@ -1,0 +1,630 @@
+// The two partner screens.
+//
+// Accounts (M05): every account, and what may be done to a live one.
+// Onboarding and approval (M08): adding one, correcting it while it is still
+// an onboarding, the sales head's review, and Admin making it live.
+//
+// Three people, three steps, on purpose. A sales member builds the
+// onboarding, a sales head says it is complete, and only Admin makes it
+// live — and only when GSTIN, agreement and NDA are actually on the record.
+// The screen does not enforce any of that; the spine does. What the screen
+// does is show each person the step that is theirs and say, in the rule's own
+// words, why a step is not available yet. Those two are different jobs, and
+// keeping them apart is why this file never decides anything.
+
+import React, { useEffect, useState } from 'react';
+
+import { get, post } from '../api.js';
+import { formatDate, formatMoney } from '../i18n/index.js';
+import { t, moduleName, words } from '../i18n/active.js';
+import { useRows, Table, Field, Refusal, Done, state, MASK } from '../common.jsx';
+
+const TYPE_KEY = {
+  distributor: 'ui.distributor',
+  channel_partner: 'ui.channelPartner',
+  oem: 'ui.oemPartner',
+};
+
+const typeName = (v) => t(TYPE_KEY[v] ?? '', v ?? '—');
+
+const rupees = (paise) => (paise === MASK ? MASK : formatMoney(paise));
+
+/** The three documents an account cannot go live without. */
+const PAPERS = ['gstin', 'agreement', 'nda'];
+const papersMissing = (p) => PAPERS.filter((k) => !p?.[k]);
+
+// ---------------------------------------------------------------------------
+// M05 · Channel partner accounts
+// ---------------------------------------------------------------------------
+
+export function Partners({ me }) {
+  const { rows, total, refusal, reload } = useRows('/partners?limit=100');
+  const [managing, setManaging] = useState(null);
+  const [note, setNote] = useState(null);
+
+  const mine = me?.me?.partner_id;
+  // Putting an account on hold or closing it is Admin's move. Everybody else
+  // gets the list, which is what they came for anyway.
+  const mayMove = (me?.me?.role === 'admin' || me?.me?.role === 'super_admin') && !mine;
+
+  const onboarding = rows?.filter((p) => p.state === 'in_onboarding').length ?? 0;
+
+  return (
+    <>
+      <h1>{t('module.M05')}</h1>
+      <p className="sub">
+        {mine ? t('ui.yourAccount') : `${total} ${total === 1 ? t('ui.account') : t('ui.accounts')}.`}
+        {' '}{t('ui.threeNamesOneAccount')}
+      </p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      {!mine && onboarding > 0 && (
+        <p className="hint">
+          {onboarding} {onboarding === 1 ? t('ui.stillOnboarding') : t('ui.stillOnboardingMany')}
+          {' '}{t('ui.seeOnboardingScreen')} {moduleName({ key: 'M08' })}.
+        </p>
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
+          { label: 'Territory' }, { label: 'State' },
+          { label: 'Credit limit', num: true }, { label: 'Action' },
+        ]}>
+          {rows?.map((p) => (
+            <tr key={p.ref}>
+              <td className="ref">{p.ref}</td>
+              <td>
+                {p.name}
+                {p.white_label && <span className="phase" style={{ marginLeft: 8 }}>{t('ui.whiteLabel')}</span>}
+              </td>
+              <td>{typeName(p.type)}</td>
+              <td>{words(p.territory)}</td>
+              <td>{state(p.state)}</td>
+              <td className="num">{rupees(p.credit_limit_paise)}</td>
+              <td>
+                {mayMove && p.state !== 'in_onboarding' && (
+                  <button
+                    type="button"
+                    className="plain small"
+                    onClick={() => setManaging(managing === p.ref ? null : p.ref)}
+                  >
+                    {managing === p.ref ? t('ui.close') : t('ui.manage')}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.nothingYet')}</div>}
+
+      {managing && (
+        <ManageAccount
+          partner={rows.find((p) => p.ref === managing)}
+          onChanged={(message) => { setNote(message); reload(); }}
+          onClose={() => setManaging(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A live account: on hold, back on, dormant, closed.
+ *
+ * Only the moves the account's own state allows are offered, and each one
+ * that the spine wants a reason for asks for one — the reason is what the
+ * audit trail will have to answer with in six months.
+ */
+function ManageAccount({ partner, onChanged, onClose }) {
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  // From the partner lifecycle, which is where these belong. A state with no
+  // moves offers nothing, and closed is the end: there is no delete here.
+  const MOVES = {
+    live: [
+      { to: 'on_hold', word: 'ui.putOnHold', needsReason: true },
+      { to: 'dormant', word: 'ui.makeDormant', needsReason: false },
+      { to: 'closed', word: 'ui.closeAccount', needsReason: true },
+    ],
+    on_hold: [
+      { to: 'live', word: 'ui.takeOffHold', needsReason: true },
+      { to: 'dormant', word: 'ui.makeDormant', needsReason: false },
+      { to: 'closed', word: 'ui.closeAccount', needsReason: true },
+    ],
+    dormant: [
+      { to: 'closed', word: 'ui.closeAccount', needsReason: true },
+    ],
+    closed: [],
+  };
+
+  const moves = MOVES[partner?.state] ?? [];
+
+  async function move(m) {
+    let reason;
+    if (m.needsReason) {
+      reason = window.prompt(t('ui.reasonPrompt'));
+      if (!reason || reason.trim().length < 5) return;
+    }
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await post(`/partners/${partner.ref}/state`, {
+        to: m.to, ...(reason ? { reason: reason.trim() } : {}),
+      });
+      onChanged(`${partner.name} — ${t(`state.${m.to}`)}`);
+      onClose();
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="panel mt">
+      <div className="panelhead">
+        <div>
+          <h2>{partner?.name}</h2>
+          <p className="sub">
+            {partner?.ref} · {typeName(partner?.type)} · {t(`state.${partner?.state}`)}
+          </p>
+        </div>
+        <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+
+      {moves.length === 0
+        ? <p className="hint">{t('ui.nothingToDoHere')}</p>
+        : (
+          <div className="row mt">
+            {moves.map((m) => (
+              <button key={m.to} type="button" className="plain" disabled={busy} onClick={() => move(m)}>
+                {t(m.word)}
+              </button>
+            ))}
+          </div>
+        )}
+
+      <p className="hint">{t('ui.termsThroughAccounts')}</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M08 · Onboarding and approval
+// ---------------------------------------------------------------------------
+
+export function Onboarding({ me }) {
+  const { rows, refusal, reload } = useRows('/partners?state=in_onboarding&limit=100');
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState(null);
+  const [note, setNote] = useState(null);
+
+  const held = me?.menu?.find((m) => m.key === 'M08')?.level ?? 0;
+  const mayAdd = held >= 2;
+
+  return (
+    <>
+      <h1>{t('module.M08')}</h1>
+      <p className="sub">{t('ui.onboardingExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      {mayAdd && !adding && (
+        <div className="row mt">
+          <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
+            {t('ui.addPartner')}
+          </button>
+        </div>
+      )}
+
+      {adding && (
+        <AddPartner
+          onDone={(message) => { setAdding(false); setNote(message); reload(); }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
+          { label: 'Territory' }, { label: 'Papers' }, { label: 'Reviewed' },
+          { label: 'Action' },
+        ]}>
+          {rows?.map((p) => {
+            const short = papersMissing(p);
+            return (
+              <tr key={p.ref}>
+                <td className="ref">{p.ref}</td>
+                <td>{p.name}</td>
+                <td>{typeName(p.type)}</td>
+                <td>{words(p.territory)}</td>
+                <td>
+                  {short.length === 0
+                    ? <span className="state">{t('ui.papersComplete')}</span>
+                    : (
+                      <span className="muted">
+                        {t('ui.missing')} {short.map((k) => t(`col.${k}`)).join(', ')}
+                      </span>
+                    )}
+                </td>
+                <td>
+                  {p.reviewed_at
+                    ? formatDate(p.reviewed_at)
+                    : <span className="muted">{t('ui.notYet')}</span>}
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    className="plain small"
+                    onClick={() => setOpen(open === p.ref ? null : p.ref)}
+                  >
+                    {open === p.ref ? t('ui.close') : t('ui.manage')}
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </Table>
+      </div>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noOnboardings')}</div>}
+
+      {open && (
+        <OneOnboarding
+          partner={rows.find((p) => p.ref === open)}
+          me={me}
+          onChanged={(message) => { setNote(message); reload(); }}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** The fields a new account starts with. Type cannot be changed afterwards. */
+function AddPartner({ onDone, onCancel }) {
+  const [form, setForm] = useState({
+    name: '', type: 'channel_partner', white_label: false, territory: '', city: '',
+    gstin: '', agreement: '', nda: '', brand_profile: '', supply_type_default: 'full',
+  });
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+
+  const set = (k) => (e) => setForm({
+    ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
+  });
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const out = await post('/partners', {
+        name: form.name.trim(),
+        type: form.type,
+        white_label: form.white_label,
+        territory: form.territory.trim(),
+        city: form.city.trim() || undefined,
+        gstin: form.gstin.trim() || null,
+        agreement: form.agreement.trim() || null,
+        nda: form.nda.trim() || null,
+        brand_profile: form.brand_profile.trim() || null,
+        supply_type_default: form.supply_type_default,
+      });
+      onDone(`${out.ref} — ${out.name}`);
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="panel mt" onSubmit={submit}>
+      <h2>{t('ui.addPartner')}</h2>
+      <p className="sub">{t('ui.startsAsOnboarding')}</p>
+
+      <Field label={t('col.name')} htmlFor="p-name">
+        <input id="p-name" required minLength={2} value={form.name} onChange={set('name')} />
+      </Field>
+
+      <Field label={t('col.type')} htmlFor="p-type" hint={t('ui.typeIsFixed')}>
+        <select id="p-type" value={form.type} onChange={set('type')}>
+          <option value="distributor">{t('ui.distributor')}</option>
+          <option value="channel_partner">{t('ui.channelPartner')}</option>
+          <option value="oem">{t('ui.oemPartner')}</option>
+        </select>
+      </Field>
+
+      <Field label={t('col.territory')} htmlFor="p-territory">
+        <input id="p-territory" required value={form.territory} onChange={set('territory')} />
+      </Field>
+
+      <Field label={t('col.city')} htmlFor="p-city">
+        <input id="p-city" value={form.city} onChange={set('city')} />
+      </Field>
+
+      <Field label={t('col.supply')} htmlFor="p-supply" hint={t('ui.supplyDefault')}>
+        <select id="p-supply" value={form.supply_type_default} onChange={set('supply_type_default')}>
+          <option value="full">{t('ui.fullSupply')}</option>
+          <option value="phased">{t('ui.phasedSupply')}</option>
+        </select>
+      </Field>
+
+      <div className="field check">
+        <label htmlFor="p-white">
+          <input id="p-white" type="checkbox" checked={form.white_label} onChange={set('white_label')} />
+          {' '}{t('ui.whiteLabelAccount')}
+        </label>
+        <p className="hint">{t('ui.whiteLabelExplained')}</p>
+      </div>
+
+      {/* The three the account cannot go live without. They can be filled in
+          later — an onboarding is allowed to be incomplete, which is the
+          whole reason the state exists. */}
+      <Field label={t('col.gstin')} htmlFor="p-gstin" hint={t('ui.neededToGoLive')}>
+        <input id="p-gstin" value={form.gstin} onChange={set('gstin')} />
+      </Field>
+
+      <Field label={t('col.agreement')} htmlFor="p-agreement" hint={t('ui.neededToGoLive')}>
+        <input id="p-agreement" value={form.agreement} onChange={set('agreement')} />
+      </Field>
+
+      <Field label={t('col.nda')} htmlFor="p-nda" hint={t('ui.neededToGoLive')}>
+        <input id="p-nda" value={form.nda} onChange={set('nda')} />
+      </Field>
+
+      {form.white_label && (
+        <Field label={t('col.brand_profile')} htmlFor="p-brand">
+          <input id="p-brand" value={form.brand_profile} onChange={set('brand_profile')} />
+        </Field>
+      )}
+
+      <Refusal>{refusal}</Refusal>
+
+      <div className="row mt">
+        <button type="submit" disabled={busy}>{busy ? t('ui.saving') : t('ui.addPartner')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * One onboarding: correct it, review it, make it live.
+ *
+ * The three steps are shown together and in order, so that anybody looking
+ * at the account can see where it has got to — including the person whose
+ * step it is not. What they cannot do is still visible; it is simply not
+ * theirs to press.
+ */
+function OneOnboarding({ partner, me, onChanged, onClose }) {
+  const [p, setP] = useState(partner);
+  const [editing, setEditing] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { setP(partner); }, [partner?.ref]);
+
+  const role = me?.me?.role;
+  const held = me?.menu?.find((m) => m.key === 'M08')?.level ?? 0;
+  const mayEdit = held >= 2;
+  const mayReview = held >= 3;
+  const mayGoLive = role === 'admin' || role === 'super_admin';
+
+  const short = papersMissing(p);
+  const reviewed = Boolean(p?.reviewed_at);
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const out = await fn();
+      if (out && out.ref) setP(out);
+      onChanged(message);
+      return true;
+    } catch (err) {
+      setRefusal(err.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel mt">
+      <div className="panelhead">
+        <div>
+          <h2>{p?.name}</h2>
+          <p className="sub">{p?.ref} · {typeName(p?.type)} · {t(`state.${p?.state}`)}</p>
+        </div>
+        <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+
+      {/* 1 · the record */}
+      {editing
+        ? (
+          <EditOnboarding
+            partner={p}
+            busy={busy}
+            onSave={(body) => act(
+              () => post(`/partners/${p.ref}`, body),
+              t('ui.changesSaved'),
+            ).then((ok) => { if (ok) setEditing(false); })}
+            onCancel={() => setEditing(false)}
+          />
+        )
+        : (
+          <>
+            <dl className="facts">
+              <div><dt>{t('col.territory')}</dt><dd>{words(p?.territory)}</dd></div>
+              <div><dt>{t('col.city')}</dt><dd>{p?.city ?? '—'}</dd></div>
+              <div><dt>{t('col.supply')}</dt><dd>{p?.supply_type_default === 'phased' ? t('ui.phasedSupply') : t('ui.fullSupply')}</dd></div>
+              <div><dt>{t('col.gstin')}</dt><dd>{p?.gstin ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div><dt>{t('col.agreement')}</dt><dd>{p?.agreement ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div><dt>{t('col.nda')}</dt><dd>{p?.nda ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+            </dl>
+            {mayEdit && (
+              <div className="row">
+                <button type="button" className="plain" onClick={() => setEditing(true)}>
+                  {t('ui.editOnboarding')}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+      {/* 2 · the review */}
+      <div className="step mt">
+        <h3>{t('ui.step2Review')}</h3>
+        {reviewed
+          ? <p className="hint">{t('ui.reviewedOn')} {formatDate(p.reviewed_at)}{p.review_note ? ` — ${p.review_note}` : ''}</p>
+          : <p className="hint">{t('ui.notReviewedYet')}</p>}
+        {mayReview && !reviewed && (
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const note = window.prompt(t('ui.reviewNotePrompt'));
+                if (note === null) return;
+                act(
+                  () => post(`/partners/${p.ref}/review`, note.trim() ? { note: note.trim() } : {}),
+                  t('ui.markedReviewed'),
+                );
+              }}
+            >
+              {t('ui.markReviewed')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 3 · live */}
+      <div className="step mt">
+        <h3>{t('ui.step3Live')}</h3>
+        {short.length > 0 && (
+          <p className="hint">
+            {t('ui.cannotGoLiveWithout')} {short.map((k) => t(`col.${k}`)).join(', ')}.
+          </p>
+        )}
+        {short.length === 0 && !reviewed && <p className="hint">{t('ui.reviewFirst')}</p>}
+        {mayGoLive
+          ? (
+            <div className="row">
+              <button
+                type="button"
+                disabled={busy || short.length > 0 || !reviewed}
+                onClick={() => act(
+                  () => post(`/partners/${p.ref}/state`, { to: 'live' }),
+                  `${p.name} — ${t('state.live')}`,
+                ).then((ok) => { if (ok) onClose(); })}
+              >
+                {t('ui.makeLive')}
+              </button>
+            </div>
+          )
+          : <p className="hint">{t('ui.adminMakesLive')}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** Correcting an onboarding. Everything but the type, which is fixed. */
+function EditOnboarding({ partner, busy, onSave, onCancel }) {
+  const [form, setForm] = useState({
+    name: partner?.name ?? '',
+    territory: partner?.territory ?? '',
+    city: partner?.city ?? '',
+    gstin: partner?.gstin ?? '',
+    agreement: partner?.agreement ?? '',
+    nda: partner?.nda ?? '',
+    brand_profile: partner?.brand_profile ?? '',
+    supply_type_default: partner?.supply_type_default ?? 'full',
+    white_label: Boolean(partner?.white_label),
+  });
+
+  const set = (k) => (e) => setForm({
+    ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
+  });
+
+  return (
+    <form
+      className="mt"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({
+          name: form.name.trim(),
+          territory: form.territory.trim(),
+          city: form.city.trim() || null,
+          gstin: form.gstin.trim() || null,
+          agreement: form.agreement.trim() || null,
+          nda: form.nda.trim() || null,
+          brand_profile: form.brand_profile.trim() || null,
+          supply_type_default: form.supply_type_default,
+          white_label: form.white_label,
+        });
+      }}
+    >
+      <Field label={t('col.name')} htmlFor="e-name">
+        <input id="e-name" required minLength={2} value={form.name} onChange={set('name')} />
+      </Field>
+
+      <Field label={t('col.territory')} htmlFor="e-territory">
+        <input id="e-territory" required value={form.territory} onChange={set('territory')} />
+      </Field>
+
+      <Field label={t('col.city')} htmlFor="e-city">
+        <input id="e-city" value={form.city} onChange={set('city')} />
+      </Field>
+
+      <Field label={t('col.supply')} htmlFor="e-supply">
+        <select id="e-supply" value={form.supply_type_default} onChange={set('supply_type_default')}>
+          <option value="full">{t('ui.fullSupply')}</option>
+          <option value="phased">{t('ui.phasedSupply')}</option>
+        </select>
+      </Field>
+
+      <div className="field check">
+        <label htmlFor="e-white">
+          <input id="e-white" type="checkbox" checked={form.white_label} onChange={set('white_label')} />
+          {' '}{t('ui.whiteLabelAccount')}
+        </label>
+      </div>
+
+      <Field label={t('col.gstin')} htmlFor="e-gstin">
+        <input id="e-gstin" value={form.gstin} onChange={set('gstin')} />
+      </Field>
+
+      <Field label={t('col.agreement')} htmlFor="e-agreement">
+        <input id="e-agreement" value={form.agreement} onChange={set('agreement')} />
+      </Field>
+
+      <Field label={t('col.nda')} htmlFor="e-nda">
+        <input id="e-nda" value={form.nda} onChange={set('nda')} />
+      </Field>
+
+      {form.white_label && (
+        <Field label={t('col.brand_profile')} htmlFor="e-brand">
+          <input id="e-brand" value={form.brand_profile} onChange={set('brand_profile')} />
+        </Field>
+      )}
+
+      <div className="row mt">
+        <button type="submit" disabled={busy}>{busy ? t('ui.saving') : t('ui.save')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}

@@ -343,3 +343,49 @@ test('both modules now show as built in the menu', async () => {
   assert.equal(byKey.M04.built, true);
   assert.equal(byKey.M05.built, true);
 });
+
+test('a menu item carries the level this login holds for that module', async () => {
+  const { app } = seed();
+
+  // A sales member builds onboardings and does not review them, so the
+  // screen can offer the form and not the review — and the number it reads
+  // to decide that is the one the grid is enforcing, not a second opinion.
+  const member = await call(app, 'GET', '/api/me', { as: 'salesMember' });
+  const m08 = member.body.menu.find((m) => m.key === 'M08');
+  assert.equal(m08.level, 2);
+
+  const head = await call(app, 'GET', '/api/me', { as: 'salesHead' });
+  assert.equal(head.body.menu.find((m) => m.key === 'M08').level, 3);
+
+  // Accounts reads the partner area and writes nothing in it.
+  const accounts = await call(app, 'GET', '/api/me', { as: 'accounts' });
+  assert.equal(accounts.body.menu.find((m) => m.key === 'M08').level, 1);
+});
+
+test('a module reached only by a grant is in the menu, not hidden behind it', async () => {
+  // The menu was filtered by the role's area alone, so a granted module was
+  // missing from the navigation while the API answered its requests. The
+  // access was real and unreachable, which is the worst of both.
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      users: [{
+        _id: 'u-17', name: 'Logistics', email: 'logistics@avmsmiles.com',
+        role: 'logistics', level: 45, state: 'active',
+        grants: [{
+          module: 'M18', level: 'view', reason: 'covering the stores clerk',
+          granted_by: 'u-01', granted_by_name: 'Super', granted_at: new Date(),
+        }],
+        created_at: new Date(), created_by: 'u-01',
+      }],
+    },
+  });
+
+  const { body } = await call(app, 'GET', '/api/me', { as: 'logistics' });
+  const m18 = body.menu.find((m) => m.key === 'M18');
+  assert.ok(m18, 'the granted module is not in the menu');
+  assert.equal(m18.level, 1);
+
+  // And nothing else in that area came along with it.
+  assert.equal(body.menu.find((m) => m.key === 'M19'), undefined);
+});

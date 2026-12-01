@@ -108,6 +108,43 @@ await call('POST', `/partners/${partnerRef}/review`, { token, body: { note: 'e2e
 const live2 = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
 check('a reviewed onboarding goes live', live2.status === 200, live2.data);
 
+// The documents guard, against a real database. An onboarding with nothing
+// on file is the ordinary case — a sales member opens the account before the
+// paperwork arrives — and the refusal has to name what is missing, because
+// "cannot go live" with no reason is how a partner waits a week for nobody
+// to do anything.
+const bare = await call('POST', '/partners', {
+  token,
+  body: {
+    name: `E2E Bare ${tag}`, type: 'channel_partner',
+    territory: `e2e-${tag}`, city: 'Pune',
+  },
+});
+check('an onboarding opens before the paperwork arrives', bare.status === 201, bare.data);
+const bareRef = bare.data.ref;
+
+await call('POST', `/partners/${bareRef}/review`, { token, body: { note: 'e2e' } });
+const bareLive = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'live' } });
+check('a reviewed onboarding with no papers does not go live',
+  bareLive.status === 409 && /gstin/i.test(JSON.stringify(bareLive.data)), bareLive.data);
+
+const filled = await call('POST', `/partners/${bareRef}`, {
+  token,
+  body: { gstin: '27YYYYY0000Y1Z5', agreement: 'e2e-ag', nda: 'e2e-nda', city: 'Pune' },
+});
+check('an onboarding is corrected in place', filled.status === 200, filled.data);
+
+const bareLive2 = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'live' } });
+check('once the papers are on the record it goes live', bareLive2.status === 200, bareLive2.data);
+
+// And the door it went through closes behind it: a live account's terms are
+// not edited here, whatever the access grid says about the area.
+const lateEdit = await call('POST', `/partners/${bareRef}`, {
+  token, body: { gstin: '27ZZZZZ9999Z9Z9' },
+});
+check('a live account is not edited through the onboarding door',
+  lateEdit.status === 409, lateEdit.data);
+
 const partnerId = partner.data._id;
 
 const dentist = await call('POST', '/dentists', {
