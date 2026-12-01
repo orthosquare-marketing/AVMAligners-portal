@@ -1,82 +1,242 @@
 # Architecture
 
-## Principles
+This describes the portal as it is. If something here disagrees with the
+code, the code is right and this file is the bug.
 
-1. **Modular, not monolithic.** Each module is a separate service with its own API and its own database. No service reads another service's database.
-2. **API first.** Front ends and other services use the same documented HTTP APIs.
-3. **Access is enforced in the API.** Every service checks the login token, the permission and the ownership of the record on every request. The menu in the web app only hides what a user cannot use; it is not the security.
-4. **Everything important is logged.** Sign-ins, user changes, role changes and approvals go to an append-only audit log.
+## What it is
 
-## Services
+One Express app and one React app, in an npm workspace. There is no gateway,
+there are no per-module services, and there is one database.
 
-| Service | Port | Database | Owns |
-|---|---|---|---|
-| gateway | 4000 | none | Routing `/api/<module>/...`, rate limit. Blocks `/internal` routes |
-| identity | 4001 | `avm_identity` | Users, roles, sessions, audit log |
-| masters | 4002 | `avm_masters` | Clinics, doctors, products |
-| onboarding | 4003 | `avm_onboarding` | Distributors, leads |
-| web | 8080 | none | React app |
+```
+packages/core     the spine: who may do what, on which records, and what
+                  state a record may move to. No Express, no Mongoose.
+packages/schema   the Mongoose models, one file.
+packages/api      the HTTP app: middleware, handlers, and one route file
+                  per area.
+packages/common   small shared helpers.
+apps/web          the React app, served by the same Express process.
+scripts           dev-no-db.mjs (the portal with an in-memory store),
+                  demo-data.mjs (sample rows), e2e.mjs (the end-to-end
+                  checks against a running portal).
+```
 
-Shared code lives in `packages/common`: token check, permission check, error format, audit helper, and the permission list.
+An earlier plan had a service per module, each with its own database, and
+`docs/` described that for a while after it stopped being true. It was
+dropped because the records are one web — a batch names a print order which
+names a plan which names a case — and splitting them across databases meant
+every real question became a fan-out of API calls with no transaction behind
+it.
 
-## Sign-in and tokens
+## The spine
 
-- Sign-in returns a short-lived access token (15 minutes) and a refresh token (7 days, single use, stored hashed).
-- The access token carries the user's role, level, permissions and ownership scope. Each service verifies it with the shared secret.
-- Passwords are hashed with bcrypt. Five wrong attempts lock the account for 15 minutes.
-- A user on a temporary password can do nothing except change it.
+Everything the portal refuses, it refuses from `packages/core`, which knows
+nothing about HTTP. Four things live there:
 
-## Roles
+**Areas** (12) — the books of the business: access, partners, leads, sales,
+cases, approval, production, quality, stock, dispatch, money, support.
 
-| Role | Level | Summary |
-|---|---|---|
-| Super Admin | 100 | Everything |
-| Admin | 90 | All day-to-day control. Cannot change roles, system settings, delete records permanently, or manage Admins |
-| Accounts, Treatment Planner, Production, Quality Check, Dispatch | 50 | Internal staff. Read masters; their own modules come in later phases |
-| Sales Executive, Distributor | 40 | Onboard dentists and clinics. See only their own leads and accounts |
-| Dentist | 30 | Own clinics and, later, own patients and cases |
-| Clinic Staff | 20 | Works under a dentist |
-| Patient | 10 | Own treatment only (phase 4) |
+**Logins** (19) over 16 roles, each with one row in `ACCESS_GRID`: twelve
+characters, one per area, in the order above. `F` full, `W` write, `R` read,
+`-` none. A new role is a new row and no code changes.
 
-### Two rules that make "Admin is one level below Super Admin" true
+**Modules** (25) — what appears in the menu. Each belongs to one area and
+takes its access from that area's letter, so a module cannot be more open
+than its book.
 
-1. **Reserved permissions.** `roles:update`, `settings:update` and `records:delete` belong to Super Admin only and cannot be granted to any other role, even by a Super Admin.
-2. **The level rule.** A user can create or change only users whose role level is lower than their own. Admin (90) cannot touch Admins or the Super Admin. Super Admin (100) can manage Admins.
+**Lifecycles** (17) — the states a record may be in, the moves between them,
+the roles that may make each move, and the guards each move must pass.
 
-### Ownership scope
+Two further pieces sit beside them: `scope.js`, which says which records a
+person sees, and `redaction.js`, which says which fields are masked for whom.
 
-Permissions say what a role may do. Scope says on which records.
+## The four steps
 
-| Role | Sees |
+Every route does the same four things in the same order, and the middleware
+is arranged so a route cannot skip one:
+
+1. **May they** — `authorize(area, verb)` against the grid. `read` needs R,
+   `create` and `update` need W, `approve` needs F.
+2. **Which records** — `withScope(collection)` attaches `req.scoped(filter)`,
+   which is the only way a route builds a query. Scope goes on last, so a
+   filter arriving in the query string cannot widen it. A record outside
+   scope returns 404, never 403, so its existence is not revealed.
+3. **The change** — `move(entity, record, to, user, context)` for a state
+   change, which checks the lifecycle and runs the guards.
+4. **What goes back** — `req.redact(record)`, which masks the fields this
+   reader may not see.
+
+### The one exception, for a state move
+
+A record walks through the business and the people who move it along rarely
+own its book: an orthodontist approves a case, dispatch dispatches it, and
+neither holds write in cases. So `POST /:ref/state` uses `authorizeMove(area)`,
+which asks for **read** on the record's own area and lets the lifecycle's own
+`by` list decide who may make the move. Editing a record's fields is still a
+write in that record's book. Scope is unchanged.
+
+The test `every lifecycle move can be made by the roles it names` holds the
+two halves together: it walks every lifecycle move against every role named
+in it and fails when one of them cannot reach the records.
+
+## Two rules that keep Admin below Super Admin
+
+1. **Reserved areas.** The access area is never granted to another role, at
+   any level, by anybody.
+2. **The level rule.** A user may create or change only users whose role
+   level is below their own.
+
+Beyond those, two authorities belong to one role each and are not carried by
+full access: judging a quality result is the Quality Check's, and sealing an
+approval is the orthodontist's. Super Admin holds full access to both areas
+and may do neither.
+
+## Grants
+
+A grant gives one person one module at `view` or `edit`, with a reason, a
+granter and a time, written on their user record. Grants are read from the
+record on every request and never from the token, so taking one back takes
+effect immediately. Five rules in `rules/grants.js` bound them: never the
+access area, never above what the granter holds, never above `edit`, never
+onto a module whose records the person's scope cannot reach, and always with
+a reason.
+
+## The registers
+
+12 append-only registers. Nothing edits or deletes a register row, and
+there is no route that could.
+
+| | |
 |---|---|
-| Distributor | Leads, clinics and doctors of its own distributor account |
-| Sales Executive | Leads, clinics and doctors they own |
-| Dentist, Clinic Staff | Their own doctor record and its clinics |
-| Internal staff, Admin, Super Admin | All |
+| R01 | Audit events |
+| R02 | Approvals |
+| R03 | Station scans |
+| R04 | Quality results |
+| R05 | Material issues |
+| R06 | Goods receipts |
+| R07 | Hand-overs |
+| R08 | Tracking events |
+| R09 | Invoice lines |
+| R10 | Receipts |
+| R11 | Document issues |
+| R12 | Release log |
 
-Scope is applied inside the database query. A record outside a user's scope returns "not found", never "forbidden", so its existence is not revealed.
+They are what the portal answers hard questions from. "Which cases used this
+lot" and "what went into this case" are both answered from the registers
+rather than from the operational records, because a trace built from records
+somebody could have edited proves nothing.
 
-## Onboarding flow
+## Figures are counted, not kept
 
-1. A distributor or sales executive adds a lead (dentist + clinic).
-2. They work it and submit it.
-3. An Admin approves. The onboarding service then calls the masters API to create the clinic and the doctor, and the identity API to create the dentist's login. If a step fails, the earlier ones are undone.
-4. The dentist's temporary password is shown once to the approver.
+Where a number can be worked out from rows that already exist, it is worked
+out every time rather than stored:
 
-## Phases
+- **On hand** is the sum of what the lots on the shelf hold. The stock item
+  carries no running total, so there is nothing to drift.
+- **A statement** is built from R09 and R10 on request and stored nowhere, so
+  no closing balance can disagree with the rows behind it.
+- **What an invoice owes** is its total less what has been paid.
+- **Leads against a territory** are counted from the leads.
 
-| Phase | Modules | Status |
+The one deliberate copy is a price: the rate on an invoice line is copied
+from the price list that was live that day and never looked up again, because
+a price change next month must not alter what an invoice already says.
+
+## The modules
+
+| | | Area |
 |---|---|---|
-| 1 | Identity, masters, onboarding | Built |
-| 2 | Cases, files (photos, x-rays, STL with 180-day deletion), treatment planning | Next |
-| 3 | Production, inventory, dispatch | |
-| 4 | Patient tracker, notifications | |
-| 5 | Billing, reports, migration of old data | |
+| M01 | Sign-in and users | access |
+| M02 | Roles and permissions | access |
+| M03 | Audit trail | access |
+| M04 | Dentists and patients | cases |
+| M05 | Channel partner accounts | partners |
+| M06 | Price lists | money |
+| M07 | Enquiries and leads | leads |
+| M08 | Onboarding and approval | partners |
+| M09 | Territories and targets | sales |
+| M10 | Cases and records | cases |
+| M11 | Treatment plans | cases |
+| M12 | Medicolegal approval | approval |
+| M13 | Print orders | production |
+| M14 | Batches and stations | production |
+| M15 | Machines and calibration | production |
+| M16 | Quality check | quality |
+| M17 | Non-conformance | quality |
+| M18 | Stock and material lots | stock |
+| M19 | Purchase | stock |
+| M20 | Boxes and packing | dispatch |
+| M21 | Consignments | dispatch |
+| M22 | Invoices and payments | money |
+| M23 | Statements | money |
+| M24 | Tickets | support |
+| M25 | Controlled documents | quality |
+
+All twenty-five are built. M03 is a list with nothing to press, because the
+audit trail is append-only and that is the point of it.
+
+## The rule the factory exists to protect
+
+Nothing is made for a case whose plan has no sealed medicolegal approval. It
+is checked at the plan, at the print order and at the batch, because a single
+check is a single thing to forget. The approval itself is a register row with
+the approver's name, their registration number, and a fingerprint of exactly
+what they approved.
+
+## Settings, and what is still undecided
+
+`SETTINGS` in the spine holds what has been decided: money in paise, dates
+shown as DD-MM-YYYY, the region is India, scans kept 180 days, a ticket
+reopens within 7 days, an approval needs the password re-entered.
+
+`UNDECIDED` names 7 numbers nobody has set: the default credit limit, the
+sales head's discount limit, payment terms, the quality sample rate, the
+overdue grace period, the courier claim window and the lot expiry warning.
+Where one of these is needed the portal says it has not been decided rather
+than inventing a value — see the courier claim route for the pattern.
+
+## The front end
+
+React, one screen file per area under `apps/web/src/screens/`, routed by the
+`BUILT` map in `App.jsx`. The front end never imports `@avm/core`: it reads
+`me.menu[].level` (0–3) and decides what to offer from that.
+
+Two habits run through every screen:
+
+- **A control that would be refused is disabled, with the reason beside it**,
+  rather than waiting to be pressed. Where the screen cannot know the answer
+  — a rule the server assembles from several records — the server's own
+  sentence is shown when it refuses.
+- **No database id is ever shown to a person.** A case is its reference, a
+  machine is its name, a lot is its lot number. Where a role may not read
+  those records, the line is left out rather than filled with an id from a
+  book they cannot open.
+
+Ten languages, as rows of ten in `src/i18n/`. A test fails on a key missing
+from any language, and another fails on a table heading with no key at all.
+
+## Running it
+
+```
+npm test                                  # the unit tests
+PORT=4100 node scripts/dev-no-db.mjs      # the portal, in-memory, no database
+node scripts/demo-data.mjs --check        # validate the sample rows
+PORTAL=... SUPER_EMAIL=... SUPER_PASSWORD=... node scripts/e2e.mjs
+```
+
+Deployment is Render, from `render.yaml`. Auto-deploy does not fire, so a
+release needs Manual Deploy → Deploy latest commit in the dashboard.
 
 ## Adding a module
 
-1. Create `services/<name>` with its own `package.json`, models and routes. Use `createApp` and `start` from `@avm/common`.
-2. Add its permissions to `packages/common/src/permissions.js` and to the default roles.
-3. Add its URL to `gateway/src/server.js` and `docker-compose.yml`.
-4. Apply ownership scope in every list and read query.
-5. Add checks to `scripts/e2e.mjs`, including at least one "another user cannot see this" check.
+1. Add it to `MODULES` in `packages/core/src/constants.js`, with its area,
+   and to `MODULE_COLLECTION` so scope and grants can reach its records.
+2. Give it a lifecycle in `LIFECYCLES` if its records have states.
+3. Add its model to `packages/schema/src/records.js`.
+4. Write its routes in `packages/api/src/routes/`, using `needsModule`,
+   `authorize`, `withScope` and `validate` — and `authorizeMove` for a state
+   route.
+5. Write its screen in `apps/web/src/screens/` and add it to `BUILT`.
+6. Add its strings to `apps/web/src/i18n/ui.js`, ten to a row.
+7. Add checks to `scripts/e2e.mjs`, including an "another user cannot see
+   this" check for each new record type.
