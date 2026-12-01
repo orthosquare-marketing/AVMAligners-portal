@@ -99,3 +99,32 @@ test('two columns that sit side by side never read the same', () => {
     }
   }
 });
+
+/**
+ * A table heading is the one piece of text a screen passes as English prose
+ * rather than as a key: `<Table head={[{ label: 'Ticket' }]}>`. `col()` turns
+ * it into `col.ticket` and falls back to the English when that key is not
+ * there — which fails quietly. The portal looked fully translated in Hindi
+ * while a column heading on nine screens was still in English.
+ *
+ * So the fallback is allowed to exist, because a heading should never be
+ * blank, and this makes sure nothing relies on it.
+ */
+test('every table heading has a key in every language', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const dir = new URL('../src/screens/', import.meta.url);
+
+  const untranslated = [];
+  for (const file of fs.readdirSync(dir)) {
+    if (!file.endsWith('.jsx')) continue;
+    const src = fs.readFileSync(path.join(dir.pathname, file), 'utf8');
+    for (const m of src.matchAll(/\{ label: '([^']+)'/g)) {
+      const key = `col.${m[1].toLowerCase().replace(/ /g, '_')}`;
+      // STRINGS is one table per language; English is the one every key
+      // must have, and `missing()` already covers the other nine.
+      if (!STRINGS.en[key]) untranslated.push(`${file}: ${m[1]} (${key})`);
+    }
+  }
+  assert.deepEqual([...new Set(untranslated)], []);
+});
