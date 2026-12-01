@@ -22,6 +22,7 @@ import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName 
 import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
 import { Users, Permissions } from './screens/access.jsx';
 import { Partners, Onboarding } from './screens/partners.jsx';
+import { Plans, Approval } from './screens/plans.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -344,7 +345,8 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
               : current.key === 'M05' ? <Partners me={me} />
               : current.key === 'M08' ? <Onboarding me={me} />
                 : current.key === 'M04' ? <People me={me} />
-                  : current.key === 'M11' || current.key === 'M12' ? <Plans me={me} />
+                  : current.key === 'M11' ? <Plans me={me} />
+                  : current.key === 'M12' ? <Approval me={me} />
                     : current.key === 'M07' ? <Leads />
                       : current.key === 'M06' ? <PriceLists />
                         : current.key === 'M18' ? <Lots />
@@ -562,50 +564,6 @@ function People() {
  * on this screen could be told, so it is said in words and in red rather
  * than left for them to work out.
  */
-function Plans({ me }) {
-  const { rows, total, refusal } = useRows('/plans?limit=50');
-
-  return (
-    <>
-      <h1>Treatment plans</h1>
-      <p className="sub">
-        {total} plan{total === 1 ? '' : 's'}.
-        {' '}Nothing is made for a patient without an approval, and an approved plan is never edited.
-      </p>
-
-      {refusal && <div className="refusal">{refusal}</div>}
-
-      <Table head={[
-        { label: 'Case' }, { label: 'Version', num: true }, { label: 'State' },
-        { label: 'Upper', num: true }, { label: 'Lower', num: true }, { label: 'Approval' },
-      ]}>
-        {rows?.map((p) => (
-          <tr key={p._id}>
-            <td className="ref">{p.case_id}</td>
-            <td className="num">{p.version ?? 1}</td>
-            <td><span className="state">{stateWord(p.state)}</span></td>
-            <td className="num"><Cell value={p.upper_count} /></td>
-            <td className="num"><Cell value={p.lower_count} /></td>
-            <td>
-              {p.state !== 'approved'
-                ? <span className="masked">—</span>
-                : p.approval_id
-                  ? <span className="state">Sealed</span>
-                  : <b style={{ color: 'var(--red)' }}>No sealed approval</b>}
-            </td>
-          </tr>
-        ))}
-      </Table>
-
-      {rows && rows.length === 0 && !refusal && (
-        <div className="empty">
-          {me.me.role === 'orthodontist' ? 'Nothing waiting for approval.' : 'No plans yet.'}
-        </div>
-      )}
-    </>
-  );
-}
-
 function Leads() {
   const { rows, total, refusal } = useRows('/leads?limit=50');
 

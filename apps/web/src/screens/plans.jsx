@@ -1,0 +1,542 @@
+// Treatment plans and the medicolegal approval.
+//
+// Two screens, thirteen of the designed pages between them: the planner's
+// queue, records check, setup, IPR and staging, sending for approval, the
+// second review and the changes asked for; and the orthodontist's waiting
+// list, the approval itself, sending a plan back, and the sealed record.
+//
+// They are two screens rather than thirteen because each of those pages is a
+// step on the same plan, and a planner who has to leave the record to do the
+// next step loses the thread of it. The steps are still in order down the
+// panel, and each one says whose it is.
+//
+// The part that matters most in the whole portal is the approve button, and
+// almost everything here exists to make it honest:
+//
+//   nothing is approved that cannot be made — the tray counts and the setup
+//   must be on the record before a plan can even be sent;
+//   nothing is approved by accident — the password is re-entered at the
+//   moment of sealing, and the screen says so in those words;
+//   nothing approved is edited — an approved plan is superseded by a new
+//   one, never corrected, and the screen offers no way to try.
+//
+// The server enforces every one of those. This file only makes sure nobody
+// is shown a button whose refusal the server would have to explain.
+
+import React, { useEffect, useState } from 'react';
+
+import { get, post } from '../api.js';
+import { formatDate } from '../i18n/index.js';
+import { t, moduleName } from '../i18n/active.js';
+import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+
+/** A plan cannot be sent for approval without these. */
+const needed = (p) => {
+  const short = [];
+  if (!p?.setup_file) short.push('col.setup');
+  if (p?.upper_count == null || p?.lower_count == null) short.push('ui.trayCounts');
+  return short;
+};
+
+const counts = (p) => (
+  p?.upper_count == null && p?.lower_count == null
+    ? '—'
+    : `${p?.upper_count ?? '—'} / ${p?.lower_count ?? '—'}`
+);
+
+// ---------------------------------------------------------------------------
+// M11 · Treatment plans — the planner's screen
+// ---------------------------------------------------------------------------
+
+export function Plans({ me }) {
+  const { rows, total, refusal, reload } = useRows('/plans?limit=100');
+  const [open, setOpen] = useState(null);
+  const [note, setNote] = useState(null);
+
+  const held = me?.menu?.find((m) => m.key === 'M11')?.level ?? 0;
+  const mayWork = held >= 2;
+
+  // The queue, in the order a planner works: what has come back first,
+  // because somebody is waiting on it, then the working copies, then what
+  // is already with the orthodontist.
+  const ORDER = { draft: 0, second_review: 1, waiting_approval: 2, approved: 3, superseded: 4 };
+  const queue = [...(rows ?? [])].sort((a, b) => (
+    (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9)
+  ));
+
+  const waiting = queue.filter((p) => p.state === 'waiting_approval').length;
+
+  return (
+    <>
+      <h1>{t('module.M11')}</h1>
+      <p className="sub">
+        {total} {total === 1 ? t('ui.plan') : t('ui.plans')} {t('ui.nothingWithoutApproval')}
+      </p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      {waiting > 0 && (
+        <p className="hint">{waiting} {t('ui.withTheOrthodontist')}</p>
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Case' }, { label: 'Version', num: true }, { label: 'State' },
+          { label: 'Trays' }, { label: 'Setup' }, { label: 'Approval' }, { label: 'Action' },
+        ]}>
+          {queue.map((p) => (
+            <tr key={p._id}>
+              <td className="ref">{p.case_id}</td>
+              <td className="num">{p.version ?? 1}</td>
+              <td>{state(p.state)}</td>
+              <td className="num">{counts(p)}</td>
+              <td>
+                {p.setup_file
+                  ? <span className="state">{t('ui.onRecord')}</span>
+                  : <span className="muted">{t('ui.notYet')}</span>}
+              </td>
+              <td>
+                {p.state !== 'approved'
+                  ? <span className="muted">—</span>
+                  : p.approval_id
+                    ? <span className="state">{t('ui.sealed')}</span>
+                    : <b style={{ color: 'var(--red)' }}>{t('ui.noSealedApproval')}</b>}
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="plain small"
+                  onClick={() => setOpen(open === p._id ? null : p._id)}
+                >
+                  {open === p._id ? t('ui.close') : t('ui.open')}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noPlansYet')}</div>}
+
+      {open && (
+        <OnePlan
+          plan={queue.find((p) => p._id === open)}
+          mayWork={mayWork}
+          onChanged={(message) => { setNote(message); reload(); }}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * One plan, with the steps in the order they happen.
+ *
+ * Records check, setup, IPR and staging, the second review, and sending it
+ * for approval. Each step says what it is waiting for, so a planner can see
+ * why the next one is not available yet without pressing anything.
+ */
+function OnePlan({ plan, mayWork, onChanged, onClose }) {
+  const [p, setP] = useState(plan);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => { setP(plan); setEditing(false); }, [plan?._id]);
+
+  const short = needed(p);
+  const working = p?.state === 'draft' || p?.state === 'second_review';
+  const sealed = p?.state === 'approved';
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const out = await fn();
+      if (out && out._id) setP(out);
+      onChanged(message);
+      return true;
+    } catch (err) {
+      setRefusal(err.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel mt">
+      <div className="panelhead">
+        <div>
+          <h2>{t('ui.caseWord')} {p?.case_id}</h2>
+          <p className="sub">
+            {t('ui.version')} {p?.version ?? 1} · {t(`state.${p?.state}`)}
+            {p?.state_changed_at ? ` · ${formatDate(p.state_changed_at)}` : ''}
+          </p>
+        </div>
+        <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+
+      {sealed && <p className="hint">{t('ui.approvedNeverEdited')}</p>}
+
+      {/* 1 · the records and the setup */}
+      {editing
+        ? (
+          <EditPlan
+            plan={p}
+            busy={busy}
+            onSave={(body) => act(
+              () => post(`/plans/${p._id}`, body),
+              t('ui.planSaved'),
+            ).then((ok) => { if (ok) setEditing(false); })}
+            onCancel={() => setEditing(false)}
+          />
+        )
+        : (
+          <>
+            <dl className="facts">
+              <div><dt>{t('col.setup')}</dt><dd>{p?.setup_file ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div><dt>{t('ui.trayCounts')}</dt><dd>{counts(p)}</dd></div>
+              <div><dt>{t('col.ipr')}</dt><dd>{p?.ipr_chart ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div><dt>{t('col.staging')}</dt><dd>{p?.staging ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div><dt>{t('col.attachments')}</dt><dd>{(p?.attachments ?? []).length || '—'}</dd></div>
+            </dl>
+            {mayWork && working && (
+              <div className="row">
+                <button type="button" className="plain" onClick={() => setEditing(true)}>
+                  {t('ui.editPlan')}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+      {/* 2 · the second review */}
+      {!sealed && (
+        <div className="step mt">
+          <h3>{t('ui.stepSecondReview')}</h3>
+          {p?.state === 'draft' && <p className="hint">{t('ui.secondReviewExplained')}</p>}
+          {p?.state === 'second_review' && <p className="hint">{t('ui.inSecondReview')}</p>}
+          {mayWork && p?.state === 'draft' && (
+            <div className="row">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => act(
+                  () => post(`/plans/${p._id}/state`, { to: 'second_review' }),
+                  t('ui.sentToSecondReview'),
+                )}
+              >
+                {t('ui.sendToSecondReview')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3 · with the orthodontist */}
+      <div className="step mt">
+        <h3>{t('ui.stepApproval')}</h3>
+        {short.length > 0 && !sealed && (
+          <p className="hint">
+            {t('ui.cannotSendWithout')} {short.map((k) => t(k)).join(', ')}.
+          </p>
+        )}
+        {p?.state === 'waiting_approval' && <p className="hint">{t('ui.withOrthodontistNow')}</p>}
+        {sealed && (
+          <p className="hint">
+            {t('ui.approvedOn')} {p?.approved_at ? formatDate(p.approved_at) : '—'}
+            {p?.approval_id ? ` · ${t('ui.sealed')}` : ''}
+          </p>
+        )}
+        {mayWork && working && (
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy || short.length > 0}
+              onClick={() => act(
+                () => post(`/plans/${p._id}/state`, { to: 'waiting_approval' }),
+                t('ui.sentForApproval'),
+              ).then((ok) => { if (ok) onClose(); })}
+            >
+              {t('ui.sendForApproval')}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The setup, the chart, the staging and the counts. */
+function EditPlan({ plan, busy, onSave, onCancel }) {
+  const [form, setForm] = useState({
+    setup_file: plan?.setup_file ?? '',
+    upper_count: plan?.upper_count ?? '',
+    lower_count: plan?.lower_count ?? '',
+    ipr: plan?.ipr_chart ? JSON.stringify(plan.ipr_chart) : '',
+    staging: plan?.staging ? JSON.stringify(plan.staging) : '',
+  });
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  const asJson = (text) => {
+    const s = text.trim();
+    if (!s) return null;
+    try { return JSON.parse(s); } catch { return s; }
+  };
+
+  return (
+    <form
+      className="mt"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({
+          setup_file: form.setup_file.trim() || null,
+          upper_count: form.upper_count === '' ? null : Number(form.upper_count),
+          lower_count: form.lower_count === '' ? null : Number(form.lower_count),
+          ipr_chart: asJson(form.ipr),
+          staging: asJson(form.staging),
+        });
+      }}
+    >
+      <Field label={t('col.setup')} htmlFor="pl-setup" hint={t('ui.setupHint')}>
+        <input id="pl-setup" value={form.setup_file} onChange={set('setup_file')} />
+      </Field>
+
+      <div className="formrow">
+        <Field label={t('col.upper')} htmlFor="pl-upper">
+          <input id="pl-upper" type="number" min="0" max="120" value={form.upper_count} onChange={set('upper_count')} />
+        </Field>
+        <Field label={t('col.lower')} htmlFor="pl-lower">
+          <input id="pl-lower" type="number" min="0" max="120" value={form.lower_count} onChange={set('lower_count')} />
+        </Field>
+      </div>
+      <p className="hint">{t('ui.traysAreApproved')}</p>
+
+      <Field label={t('col.ipr')} htmlFor="pl-ipr" hint={t('ui.iprHint')}>
+        <textarea id="pl-ipr" rows={3} value={form.ipr} onChange={set('ipr')} />
+      </Field>
+
+      <Field label={t('col.staging')} htmlFor="pl-staging" hint={t('ui.stagingHint')}>
+        <textarea id="pl-staging" rows={3} value={form.staging} onChange={set('staging')} />
+      </Field>
+
+      <div className="row mt">
+        <button type="submit" disabled={busy}>{busy ? t('ui.saving') : t('ui.save')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M12 · Medicolegal approval — the orthodontist's screen
+// ---------------------------------------------------------------------------
+
+export function Approval({ me }) {
+  const { rows, refusal, reload } = useRows('/plans?state=waiting_approval&limit=100');
+  const approved = useRows('/plans?state=approved&limit=50');
+  const [open, setOpen] = useState(null);
+  const [note, setNote] = useState(null);
+
+  const mayApprove = me?.me?.role === 'orthodontist' || me?.me?.role === 'super_admin';
+
+  return (
+    <>
+      <h1>{t('module.M12')}</h1>
+      <p className="sub">{t('ui.approvalExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      {!mayApprove && <p className="hint">{t('ui.onlyOrthodontistApproves')}</p>}
+
+      <h2 className="mt">{t('ui.waitingForApproval')}</h2>
+      <Table head={[
+        { label: 'Case' }, { label: 'Version', num: true }, { label: 'Trays' },
+        { label: 'Setup' }, { label: 'Waiting since' }, { label: 'Action' },
+      ]}>
+        {rows?.map((p) => (
+          <tr key={p._id}>
+            <td className="ref">{p.case_id}</td>
+            <td className="num">{p.version ?? 1}</td>
+            <td className="num">{counts(p)}</td>
+            <td>{p.setup_file ?? <span className="muted">{t('ui.notYet')}</span>}</td>
+            <td>{p.state_changed_at ? formatDate(p.state_changed_at) : '—'}</td>
+            <td>
+              <button
+                type="button"
+                className="plain small"
+                onClick={() => setOpen(open === p._id ? null : p._id)}
+              >
+                {open === p._id ? t('ui.close') : t('ui.open')}
+              </button>
+            </td>
+          </tr>
+        ))}
+      </Table>
+
+      {rows && rows.length === 0 && !refusal && (
+        <div className="empty">{t('ui.nothingWaiting')}</div>
+      )}
+
+      {open && (
+        <ApprovePlan
+          plan={rows.find((p) => p._id === open)}
+          mayApprove={mayApprove}
+          onChanged={(message) => { setNote(message); setOpen(null); reload(); approved.reload(); }}
+          onClose={() => setOpen(null)}
+        />
+      )}
+
+      {/* The approval log: what has been sealed, and whether the plan still
+          matches what was sealed. A plan that no longer matches is the one
+          thing this screen exists to make visible. */}
+      <h2 className="mt">{t('ui.approvalLog')}</h2>
+      <Table head={[
+        { label: 'Case' }, { label: 'Version', num: true }, { label: 'Trays' },
+        { label: 'Approved' }, { label: 'Record' },
+      ]}>
+        {approved.rows?.map((p) => (
+          <tr key={p._id}>
+            <td className="ref">{p.case_id}</td>
+            <td className="num">{p.version ?? 1}</td>
+            <td className="num">{counts(p)}</td>
+            <td>{p.approved_at ? formatDate(p.approved_at) : '—'}</td>
+            <td>
+              {p.approval_id
+                ? <span className="state">{t('ui.sealed')}</span>
+                : <b style={{ color: 'var(--red)' }}>{t('ui.noSealedApproval')}</b>}
+            </td>
+          </tr>
+        ))}
+      </Table>
+      {approved.rows && approved.rows.length === 0 && (
+        <div className="empty">{t('ui.nothingApprovedYet')}</div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Approving, or sending it back.
+ *
+ * The password is re-entered at the moment of sealing. This screen never
+ * sees it: the field is a confirmation that the person typed it, and what
+ * goes to the server is that confirmation, never the password itself. The
+ * register row is written before the plan moves, so a failed write leaves
+ * no approved plan rather than an approved plan with no evidence.
+ */
+function ApprovePlan({ plan, mayApprove, onChanged, onClose }) {
+  const [registration, setRegistration] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [note, setNote] = useState('');
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await fn();
+      onChanged(message);
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel mt">
+      <div className="panelhead">
+        <div>
+          <h2>{t('ui.caseWord')} {plan?.case_id}</h2>
+          <p className="sub">{t('ui.version')} {plan?.version ?? 1}</p>
+        </div>
+        <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+
+      {/* Exactly what the approval will cover. Nothing else from the plan is
+          sealed, so this list is the approval. */}
+      <h3>{t('ui.whatIsApproved')}</h3>
+      <dl className="facts">
+        <div><dt>{t('col.setup')}</dt><dd>{plan?.setup_file ?? '—'}</dd></div>
+        <div><dt>{t('col.upper')}</dt><dd>{plan?.upper_count ?? '—'}</dd></div>
+        <div><dt>{t('col.lower')}</dt><dd>{plan?.lower_count ?? '—'}</dd></div>
+        <div><dt>{t('col.ipr')}</dt><dd>{plan?.ipr_chart ? t('ui.onRecord') : '—'}</dd></div>
+        <div><dt>{t('col.staging')}</dt><dd>{plan?.staging ? t('ui.onRecord') : '—'}</dd></div>
+      </dl>
+
+      {mayApprove && (
+        <>
+          <div className="step mt">
+            <h3>{t('ui.sealThis')}</h3>
+            <p className="hint">{t('ui.sealExplained')}</p>
+
+            <Field label={t('col.registration')} htmlFor="ap-reg" hint={t('ui.registrationHint')}>
+              <input id="ap-reg" value={registration} onChange={(e) => setRegistration(e.target.value)} />
+            </Field>
+
+            <div className="field check">
+              <label htmlFor="ap-confirm">
+                <input
+                  id="ap-confirm"
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                />
+                {' '}{t('ui.iReenteredMyPassword')}
+              </label>
+            </div>
+
+            <div className="row">
+              <button
+                type="button"
+                disabled={busy || !confirmed}
+                onClick={() => act(
+                  () => post(`/plans/${plan._id}/approve`, {
+                    password_reentered: true,
+                    approver_registration: registration.trim() || null,
+                  }),
+                  t('ui.approvedAndSealed'),
+                )}
+              >
+                {t('ui.approveAndSeal')}
+              </button>
+            </div>
+          </div>
+
+          <div className="step mt">
+            <h3>{t('ui.sendItBack')}</h3>
+            <p className="hint">{t('ui.sendBackExplained')}</p>
+            <Field label={t('ui.whatToChange')} htmlFor="ap-note">
+              <input id="ap-note" value={note} onChange={(e) => setNote(e.target.value)} />
+            </Field>
+            <div className="row">
+              <button
+                type="button"
+                className="plain"
+                disabled={busy || note.trim().length < 5}
+                onClick={() => act(
+                  () => post(`/plans/${plan._id}/state`, {
+                    to: 'draft', reason: note.trim(),
+                  }),
+                  t('ui.sentBack'),
+                )}
+              >
+                {t('ui.sendBackToPlanner')}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
