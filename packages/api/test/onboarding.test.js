@@ -110,12 +110,84 @@ test('a sales head reviews but cannot make an account live', async () => {
   assert.equal(review.status, 200);
   assert.equal(review.body.reviewed_by, 'u-05');
 
-  // Reviewing is not approving. Only Admin makes it live.
+  // Reviewing is not approving. A regional sales head does not empanel.
   const live = await call(app, 'POST', '/api/partners/CP-0003/state', {
     as: 'salesHead', body: { to: 'live' },
   });
   assert.equal(live.status, 403);
   assert.match(live.body.error, /is for admin/);
+});
+
+test('the program head empanels an account, and nobody signs after her', async () => {
+  const { app, store } = seed();
+
+  const live = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'live' },
+  });
+  assert.equal(live.status, 200);
+  assert.equal(live.body.state, 'live');
+
+  // There is no second step waiting behind her: the account is live now.
+  const row = store._data.partners.find((p) => p._id === 'p-coastal');
+  assert.equal(row.state, 'live');
+});
+
+test('the program head still cannot empanel an incomplete onboarding', async () => {
+  const { app } = seed();
+
+  // Her approval finishes the process; it does not excuse it. The guards are
+  // the same whoever makes the move.
+  const noNda = await call(app, 'POST', '/api/partners/CP-0002/state', {
+    as: 'programHead', body: { to: 'live' },
+  });
+  assert.equal(noNda.status, 409);
+
+  const unreviewed = await call(app, 'POST', '/api/partners/CP-0003/state', {
+    as: 'programHead', body: { to: 'live' },
+  });
+  assert.equal(unreviewed.status, 409);
+});
+
+test('an account carries the credit of the lead it grew out of', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      partners: [],
+      leads: [
+        // Found by the field, nurtured by the call centre: both are credited.
+        { _id: 'l-9', name: 'Deccan Dental Depot', city: 'Pune', state: 'with_sales',
+          territory: 'west', contact_consent: true, owner_id: 'u-06',
+          desk: 'sales', sourced_by: 'u-06', sourced_desk: 'sales',
+          nurtured_by: ['u-04'], nurtured_desks: ['bizdev'],
+          created_at: new Date('2026-11-20'), created_by: 'u-06' },
+      ],
+    },
+  });
+
+  const made = await call(app, 'POST', '/api/partners', {
+    as: 'programHead',
+    body: {
+      name: 'Deccan Dental Depot', type: 'distributor', territory: 'west',
+      city: 'Pune', from_lead: 'l-9',
+    },
+  });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.sourced_by, 'u-06');
+  assert.equal(made.body.sourced_desk, 'sales');
+  assert.deepEqual(made.body.nurtured_by, ['u-04']);
+  assert.deepEqual(made.body.credit_desks.sort(), ['bizdev', 'sales']);
+  assert.equal(made.body.from_lead_id, 'l-9');
+});
+
+test('an account onboarded cold carries no credit it did not earn', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/partners', {
+    as: 'programHead',
+    body: { name: 'Walk In Dental', type: 'oem', territory: 'west', city: 'Thane' },
+  });
+  assert.equal(made.status, 201);
+  assert.ok(!made.body.sourced_by, 'a cold account was credited to somebody');
+  assert.deepEqual(made.body.credit_desks ?? [], []);
 });
 
 test('a sales member can build an onboarding but not review it', async () => {

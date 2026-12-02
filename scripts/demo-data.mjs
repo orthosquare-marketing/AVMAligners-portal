@@ -587,14 +587,19 @@ made['r10_receipts'] = payments.length;
 
 // --- leads, tickets, quality, documents -----------------------------------
 
+// Both roads in: the ones marketing sent to the call centre, and the ones the
+// field went out and found. The last pair show shared credit — sourced by one
+// desk and nurtured by the other.
 await add(ALL_RECORDS.Lead, [
-  ['Harmony Dental', 'Pune', 'West', 'referral', 'won'],
-  ['BrightSmile Clinic', 'Nagpur', 'West', 'webinar', 'qualified'],
-  ['CityCare Dental', 'Jaipur', 'North', 'website', 'contacted'],
-  ['Perfect32', 'Hyderabad', 'South', 'webinar', 'new'],
-  ['OraCare', 'Kochi', 'South', 'referral', 'new'],
-  ['DentPro', 'Indore', 'West', 'website', 'lost'],
-].map(([name, city, territory, source, state], i) => ({
+  ['Harmony Dental', 'Pune', 'West', 'referral', 'won', 'sales', 'sales'],
+  ['BrightSmile Clinic', 'Nagpur', 'West', 'webinar', 'qualified', 'bizdev', 'bizdev'],
+  ['CityCare Dental', 'Jaipur', 'North', 'website', 'contacted', 'bizdev', 'bizdev'],
+  ['Perfect32', 'Hyderabad', 'South', 'webinar', 'new', 'bizdev', 'bizdev'],
+  ['OraCare', 'Kochi', 'South', 'field visit', 'new', 'sales', 'sales'],
+  ['DentPro', 'Indore', 'West', 'website', 'lost', 'bizdev', 'bizdev'],
+  // Found on the road, handed to the call centre to ring: both are credited.
+  ['Deccan Dental Depot', 'Kolhapur', 'West', 'field visit', 'contacted', 'sales', 'bizdev'],
+].map(([name, city, territory, source, state, sourcedDesk, desk], i) => ({
   name, city, territory, source,
   phone: `+91 90000 0${String(1000 + i).slice(-4)}`,
   campaign_tag: 'demo-q4',
@@ -602,6 +607,9 @@ await add(ALL_RECORDS.Lead, [
   contact_consent: true,
   next_follow_up: day(-(3 + i)),
   lost_reason: state === 'lost' ? 'Went with another supplier' : null,
+  desk,
+  sourced_desk: sourcedDesk,
+  nurtured_desks: state === 'new' ? [] : [...new Set([sourcedDesk, desk])],
   ...lived(state, day(25 - i * 2)), ...stamp(day(25 - i * 2)),
 })));
 

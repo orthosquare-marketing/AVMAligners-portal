@@ -9,9 +9,9 @@ import { USERS } from './fixtures.js';
 
 // --- the shape of the spine itself -----------------------------------------
 
-test('nineteen logins, each key its own', () => {
-  assert.equal(LOGINS.length, 19);
-  assert.equal(new Set(LOGIN_KEYS).size, 19);
+test('twenty logins, each key its own', () => {
+  assert.equal(LOGINS.length, 20);
+  assert.equal(new Set(LOGIN_KEYS).size, 20);
 });
 
 test('there is no dentist, clinic staff or patient login', () => {

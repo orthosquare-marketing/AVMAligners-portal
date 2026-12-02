@@ -429,6 +429,85 @@ check('and is created with it', lead.status === 201, lead.data);
 const leadsUnseen = await call('GET', '/leads?limit=5');
 check('another user cannot see the enquiries', leadsUnseen.status === 401, leadsUnseen.status);
 
+// --- the two desks --------------------------------------------------------
+// A lead belongs to one desk at a time, carries the credit of everybody who
+// worked it, and moves between desks on one person's say-so.
+
+const bdToken = await signIn('bizdev@avmsmiles.com', PASSWORD);
+const salesToken = await signIn('sales@avmsmiles.com', PASSWORD);
+const programToken = await signIn('programhead@avmsmiles.com', PASSWORD);
+
+const inbound = await call('POST', '/leads', {
+  token: bdToken,
+  body: { name: `E2E Inbound ${tag}`, city: 'Nagpur', contact_consent: true },
+});
+check('a lead the call centre enters starts on its own desk',
+  inbound.status === 201 && inbound.data.desk === 'bizdev', inbound.data);
+
+const outbound = await call('POST', '/leads', {
+  token: salesToken,
+  body: { name: `E2E Outbound ${tag}`, city: 'Kolhapur', contact_consent: true },
+});
+check('a lead the field enters starts on the sales desk',
+  outbound.status === 201 && outbound.data.desk === 'sales', outbound.data);
+
+const outboundId = outbound.data?._id;
+if (outboundId) {
+  const worked = await call('POST', `/leads/${outboundId}/call`, {
+    token: salesToken, body: { outcome: 'interested', note: 'met at the shop' },
+  });
+  check('the field can work a lead it sourced itself', worked.status === 200, worked.data);
+  check('working a lead credits the desk that worked it',
+    (worked.data?.nurtured_desks ?? []).includes('sales'), worked.data?.nurtured_desks);
+
+  const otherDesk = await call('POST', `/leads/${outboundId}/call`, {
+    token: bdToken, body: { outcome: 'interested' },
+  });
+  check('the other desk cannot reach it at all', otherDesk.status === 404, otherDesk.status);
+
+  const notMine = await call('POST', `/leads/${outboundId}/transfer`, {
+    token: salesToken, body: { to_desk: 'bizdev', reason: 'wants a call' },
+  });
+  check('a sales person cannot move a lead between desks',
+    notMine.status === 403, notMine.data);
+
+  const moved = await call('POST', `/leads/${outboundId}/transfer`, {
+    token: programToken, body: { to_desk: 'bizdev', reason: 'needs phone nurturing' },
+  });
+  check('the program head moves it to the other desk',
+    moved.status === 200 && moved.data.desk === 'bizdev', moved.data);
+
+  const stillSeen = await call('GET', '/leads?limit=100', { token: salesToken });
+  check('whoever sourced it still sees it afterwards',
+    (stillSeen.data?.rows ?? []).some((l) => l._id === outboundId), stillSeen.status);
+
+  const nowBlocked = await call('POST', `/leads/${outboundId}/call`, {
+    token: salesToken, body: { outcome: 'interested' },
+  });
+  check('but cannot work it while the other desk has it',
+    nowBlocked.status === 409 && nowBlocked.data.code === 'OTHER_DESK', nowBlocked.data);
+
+  const theirsNow = await call('POST', `/leads/${outboundId}/call`, {
+    token: bdToken, body: { outcome: 'call_back', note: 'ringing Monday' },
+  });
+  check('and the desk it moved to can work it', theirsNow.status === 200, theirsNow.data);
+  check('the credit now names both desks',
+    ['sales', 'bizdev'].every((d) => (theirsNow.data?.nurtured_desks ?? []).includes(d)),
+    theirsNow.data?.nurtured_desks);
+
+  const partnerFromLead = await call('POST', '/partners', {
+    token: programToken,
+    body: {
+      name: `E2E Empanelled ${tag}`, type: 'distributor',
+      territory: 'West', city: 'Kolhapur', from_lead: outboundId,
+    },
+  });
+  check('an account empanelled from a lead carries both desks credit',
+    partnerFromLead.status === 201
+      && ['sales', 'bizdev'].every((d) => (partnerFromLead.data?.credit_desks ?? []).includes(d)),
+    partnerFromLead.data);
+}
+
 const ticket = await call('POST', '/tickets', {
   token, body: { type: 'product', subject: `E2E ticket ${tag}` },
 });

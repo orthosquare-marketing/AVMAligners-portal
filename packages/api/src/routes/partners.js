@@ -13,7 +13,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { creditOf } from '@avm/core';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -34,6 +35,10 @@ const newPartner = z.object({
   nda: z.string().nullish(),
   brand_profile: z.string().nullish(),
   supply_type_default: z.enum(['full', 'phased']).default('full'),
+  // The lead this account came out of, where it came out of one. Naming it
+  // is what carries the credit across; an account onboarded cold simply
+  // leaves it out.
+  from_lead: z.string().nullish(),
 });
 
 // What may be changed, and by whom, is decided by the access grid. What may
@@ -53,10 +58,38 @@ export function partnerRoutes() {
     authorize('partners', 'read'),
     get());
 
+  /**
+   * Onboarding an account.
+   *
+   * Where it grew out of a lead, the lead's credit is copied onto the account
+   * here and then left alone. Two names can be on it: the desk that sourced
+   * the lead always, and any desk that nurtured it as well — that is the
+   * 02-12-2026 rule, and copying it rather than looking it up later is what
+   * keeps it true after somebody changes desks or leaves.
+   */
   r.post('/',
     authorize('partners', 'create'),
     validate(newPartner),
-    create({ entity: 'partner', refKind: 'partner', scopeField: 'owner_id' }));
+    async (req, res, next) => {
+      try {
+        const fromLead = req.body.from_lead ?? null;
+        delete req.body.from_lead;
+
+        if (fromLead) {
+          const lead = await req.db.findOne('leads', req.scoped({ _id: fromLead }));
+          if (!lead) {
+            return res.status(400).json({ error: 'No such lead, or it is not yours.' });
+          }
+          const credit = creditOf(lead);
+          req.body.from_lead_id = String(lead._id);
+          req.body.sourced_by = credit.sourced_by;
+          req.body.sourced_desk = credit.sourced_desk;
+          req.body.nurtured_by = credit.nurtured_by;
+          req.body.credit_desks = credit.desks;
+        }
+        return create({ entity: 'partner', refKind: 'partner', scopeField: 'owner_id' })(req, res, next);
+      } catch (e) { next(e); }
+    });
 
   r.post('/:ref',
     authorize('partners', 'update'),
@@ -117,9 +150,11 @@ export function partnerRoutes() {
       } catch (e) { next(e); }
     });
 
-  // Live, on hold, dormant, closed. The guards decide, not this route.
+  // Live, on hold, dormant, closed. The guards decide, not this route, and
+  // the lifecycle's own list decides who: the program head empanels, and
+  // nobody signs after her.
   r.post('/:ref/state',
-    authorize('partners', 'update'),
+    authorizeMove('partners'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     changeState({ entity: 'partner' }));
 

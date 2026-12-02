@@ -49,6 +49,7 @@ const store = memoryStore({
     person('u-09', 'Dr. A', 'ortho@avmsmiles.com', 'orthodontist'),
     person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
     person('u-04', 'Call Centre', 'bizdev@avmsmiles.com', 'bizdev'),
+    person('u-21', 'BD Head', 'bdhead@avmsmiles.com', 'bizdev_head'),
     person('u-05', 'Sales Head', 'saleshead@avmsmiles.com', 'sales_head', { territories: ['West'] }),
     person('u-06', 'Sales Member', 'sales@avmsmiles.com', 'sales_member'),
     person('u-20', 'Program Head', 'programhead@avmsmiles.com', 'sales_program_head'),

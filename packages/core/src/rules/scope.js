@@ -58,17 +58,33 @@ export function scopeFor(user, collection) {
       if (collection === 'territories') return { name: { $in: user.territories } };
       return { territory: { $in: user.territories } };
 
-    // A sales member sees only what they own.
+    // A sales member sees what they own, and keeps seeing a lead they
+    // sourced after the program head moves it to the Business Development
+    // desk. They cannot work it there — rules/desk.js refuses that — but the
+    // credit is theirs and a lead that disappears the moment somebody else
+    // picks it up is a lead nobody reports honestly again.
     case 'own_records':
       if (!user.id) return MATCH_NOTHING;
       if (!SALES_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      if (collection === 'leads') {
+        return { $or: [{ owner_id: user.id }, { sourced_by: user.id }] };
+      }
       return { owner_id: user.id };
 
-    // Business Development sees enquiries, and only until one is qualified
-    // and handed to sales.
+    // Business Development sees the leads on its own desk, and only until one
+    // is qualified and handed to sales. The desk test is what keeps the call
+    // centre's board clear of the field's outbound list.
     case 'own_enquiries':
       if (collection !== 'leads') return MATCH_NOTHING;
-      return { state: { $in: ['new', 'contacted', 'qualified'] } };
+      return { desk: 'bizdev', state: { $in: ['new', 'contacted', 'qualified'] } };
+
+    // The head of the Business Development desk sees the desk's whole board,
+    // in every state, plus the leads the desk nurtured and handed on — those
+    // are the desk's shared credit, and a head who cannot see them cannot
+    // answer for the month.
+    case 'leads_desk':
+      if (collection !== 'leads') return MATCH_NOTHING;
+      return { $or: [{ desk: 'bizdev' }, { nurtured_desks: 'bizdev' }] };
 
     // A planner sees cases assigned to them, plus anything in a planning
     // state that nobody has picked up.

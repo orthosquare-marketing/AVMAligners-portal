@@ -36,7 +36,7 @@ nothing about HTTP. Four things live there:
 **Areas** (12) — the books of the business: access, partners, leads, sales,
 cases, approval, production, quality, stock, dispatch, money, support.
 
-**Logins** (19) over 16 roles, each with one row in `ACCESS_GRID`: twelve
+**Logins** (20) over 16 roles, each with one row in `ACCESS_GRID`: twelve
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
@@ -78,6 +78,35 @@ write in that record's book. Scope is unchanged.
 The test `every lifecycle move can be made by the roles it names` holds the
 two halves together: it walks every lifecycle move against every role named
 in it and fails when one of them cannot reach the records.
+
+## The two desks
+
+A lead reaches the business down one of two roads. Marketing runs campaigns at
+channel partners and the answers land with Business Development, who call
+them. Sales go out and find distributors themselves. Both roads end at the
+same door — an empanelment the Sales Program Head approves — so both are one
+record with a `desk` on it, rather than two pipelines that have to be
+reconciled afterwards.
+
+Three rules hold it together, all stated on 02-12-2026:
+
+- **The desk is taken, not chosen.** A lead starts on the desk of whoever
+  entered it. A desk picked from a list is a desk picked wrong on a busy
+  afternoon.
+- **One desk works a lead at a time.** The person who sourced a lead keeps
+  seeing it after it moves — they are credited for it, and a lead that
+  disappears when somebody else picks it up is a lead nobody reports honestly
+  again — but they cannot work it there. Two desks on one lead is how a lead
+  gets rung twice in an afternoon.
+- **Credit is shared and does not move.** Whoever sourced a lead is credited
+  for it whatever happens next; every desk that nurtured it shares that
+  credit. Both are copied onto the partner account at empanelment and never
+  recalculated, because a credit that changes when somebody moves desks is not
+  a credit anybody can be paid on.
+
+Moving a lead between the desks decides who is paid for it, so it belongs to
+one person: it is in `SOLE_AUTHORITY` beside judging a quality result and
+sealing an approval, and it is the Sales Program Head's.
 
 ## Two rules that keep Admin below Super Admin
 

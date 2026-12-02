@@ -6,7 +6,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, can } from '@avm/core';
+import { move, can, deskOf, mayWork, mayTransfer, withNurturer, DESK_NAMES } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
@@ -170,7 +170,15 @@ export function leadRoutes() {
       if (match) req.body.territory = match.name;
     }
 
+    // The desk a lead starts on is the desk of whoever entered it: a lead
+    // typed in by a caller is inbound, one typed in by the field is outbound.
+    // Nobody picks it from a list, because a desk chosen by hand is a desk
+    // that gets chosen wrong on a busy afternoon. The program head, who is on
+    // both desks, puts a lead she enters herself on the sales desk.
     req.body.owner_id = req.user.id;
+    req.body.desk = deskOf(req.user.role) ?? 'sales';
+    req.body.sourced_by = req.user.id;
+    req.body.sourced_desk = req.body.desk;
     return create({ entity: 'lead', refKind: null, scopeField: null })(req, res, next);
   });
 
@@ -187,6 +195,12 @@ export function leadRoutes() {
         const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
         if (!found) return notYours(res);
 
+        // Scope let this record through — the sales person who sourced it can
+        // see it on the other desk — but seeing is not working. Two desks
+        // calling one lead is how a lead gets rung twice in an afternoon.
+        const mine = mayWork(req.user, found);
+        if (!mine.ok) return res.status(409).json({ error: mine.reason, code: mine.code });
+
         const outcomes = [...(found.call_outcomes ?? []), {
           at: new Date(),
           by: req.user.id,
@@ -194,8 +208,12 @@ export function leadRoutes() {
           note: req.body.note ?? null,
         }];
 
+        // Working a lead is what earns a share of the credit for it, so the
+        // caller is added to its credit here rather than at empanelment,
+        // where whoever happens to be holding the lead would take it all.
         const updated = await req.db.update('leads', { _id: found._id }, {
           call_outcomes: outcomes,
+          ...withNurturer(found, req.user),
           next_follow_up: req.body.next_follow_up ?? found.next_follow_up ?? null,
           updated_at: new Date(),
           updated_by: req.user.id,
@@ -214,9 +232,15 @@ export function leadRoutes() {
       if (found.state !== 'qualified') {
         return res.status(409).json({ error: 'Only a qualified lead is accepted.', code: 'WRONG_STATE' });
       }
+      // Taking the lead moves it onto the sales desk, because that is what
+      // taking it means. This is the ordinary end of the inbound road and not
+      // the program head's transfer: she moves a lead that is still being
+      // worked, this hands over one that is ready. Whoever nurtured it keeps
+      // their share of the credit either way.
       const updated = await req.db.update('leads', { _id: found._id }, {
         accepted_by: req.user.id,
         owner_id: req.user.id,
+        desk: 'sales',
         updated_at: new Date(),
         updated_by: req.user.id,
       });
@@ -225,12 +249,73 @@ export function leadRoutes() {
     } catch (e) { next(e); }
   });
 
+  /**
+   * Moving a lead between the desks.
+   *
+   * Not a lifecycle move: the lead stays in the state it is in, and what
+   * changes is who is working it. A lead the field sourced goes to the call
+   * centre for phone nurturing and comes back if it needs a visit, and the
+   * credit for it is unaffected by where it happens to sit — sourcing is
+   * sourcing whoever finishes the job.
+   *
+   * One person may make the move, and it is not either desk: see
+   * SOLE_AUTHORITY in the spine.
+   */
+  r.post('/:ref/transfer', authorize('leads', 'update'),
+    validate(z.object({
+      to_desk: z.enum(['bizdev', 'sales']),
+      reason: z.string().min(2),
+    })),
+    async (req, res, next) => {
+      try {
+        const allowed = mayTransfer(req.user);
+        if (!allowed.ok) return res.status(403).json({ error: allowed.reason, code: allowed.code });
+
+        const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        if ((found.desk ?? 'bizdev') === req.body.to_desk) {
+          return res.status(409).json({
+            error: `This lead is already with ${req.body.to_desk === 'bizdev' ? 'Business Development' : 'the sales team'}.`,
+            code: 'WRONG_STATE',
+          });
+        }
+        if (['won', 'lost'].includes(found.state)) {
+          return res.status(409).json({
+            error: 'A lead that is won or lost is not moved between desks.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const updated = await req.db.update('leads', { _id: found._id }, {
+          desk: req.body.to_desk,
+          desk_moved_at: new Date(),
+          desk_moved_by: req.user.id,
+          desk_move_reason: req.body.reason,
+          // The lead needs an owner on the desk it lands on, and nobody on
+          // that desk has picked it up yet, so it is hers until somebody
+          // does. Leaving the old desk's owner on it would hide it from the
+          // board it just arrived on.
+          owner_id: req.user.id,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('lead.transfer', 'lead', found._id, {
+          before: found.desk ?? 'bizdev', after: req.body.to_desk, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
   r.post('/:ref/state', authorizeMove('leads'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
         if (!found) return notYours(res);
+
+        const mine = mayWork(req.user, found);
+        if (!mine.ok) return res.status(409).json({ error: mine.reason, code: mine.code });
 
         const out = move('lead', found, req.body.to, req.user, {
           reason: req.body.reason,
