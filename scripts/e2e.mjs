@@ -31,6 +31,12 @@ const ok = (s) => { passed += 1; console.log(`  ok    ${s}`); };
 const bad = (s, extra) => { failed += 1; console.log(`  FAIL  ${s}`, extra ?? ''); };
 const check = (s, cond, extra) => (cond ? ok(s) : bad(s, extra));
 
+// A section this deployment cannot run. Counted as neither passed nor failed
+// and printed loudly, because a check that quietly stops running is worse
+// than one that fails: nobody notices it has stopped protecting anything.
+let skipped = 0;
+const skip = (s, why) => { skipped += 1; console.log(`  SKIP  ${s} — ${why}`); };
+
 async function call(method, path, { token, body } = {}) {
   const res = await fetch(`${PORTAL}/api${path}`, {
     method,
@@ -433,9 +439,21 @@ check('another user cannot see the enquiries', leadsUnseen.status === 401, leads
 // A lead belongs to one desk at a time, carries the credit of everybody who
 // worked it, and moves between desks on one person's say-so.
 
-const bdToken = await signIn('bizdev@avmsmiles.com', PASSWORD);
-const salesToken = await signIn('sales@avmsmiles.com', PASSWORD);
-const programToken = await signIn('programhead@avmsmiles.com', PASSWORD);
+// These checks need three people on three different desks, and the only
+// account this script is given is the Super Admin's — who is on neither desk
+// and so cannot demonstrate the rule at all. Where the dev portal's sample
+// logins exist they are used; anywhere else the section says it did not run
+// rather than passing on a technicality. The desk rules themselves are held
+// by the unit tests, which do not need a deployment.
+const [bdToken, salesToken, programToken] = await Promise.all([
+  signIn('bizdev@avmsmiles.com', PASSWORD),
+  signIn('sales@avmsmiles.com', PASSWORD),
+  signIn('programhead@avmsmiles.com', PASSWORD),
+]);
+
+if (!bdToken || !salesToken || !programToken) {
+  skip('the two desks', 'this portal has no sample desk logins to sign in as');
+} else {
 
 const inbound = await call('POST', '/leads', {
   token: bdToken,
@@ -506,6 +524,8 @@ if (outboundId) {
     partnerFromLead.status === 201
       && ['sales', 'bizdev'].every((d) => (partnerFromLead.data?.credit_desks ?? []).includes(d)),
     partnerFromLead.data);
+}
+
 }
 
 const ticket = await call('POST', '/tickets', {
@@ -623,8 +643,12 @@ const closed = await call('POST', `/partners/${partnerRef}/state`, {
 });
 check('the test partner is closed, not deleted', closed.status === 200, closed.data);
 
-console.log(`\n  ${passed} passed, ${failed} failed`);
+console.log(`\n  ${passed} passed, ${failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
 if (failed === 0) {
-  console.log('  The running portal behaves the way the tests say it should.\n');
+  console.log('  The running portal behaves the way the tests say it should.');
+  if (skipped) {
+    console.log(`  ${skipped} section${skipped === 1 ? '' : 's'} could not run here — see SKIP above.`);
+  }
+  console.log('');
 }
 process.exit(failed ? 1 : 0);
