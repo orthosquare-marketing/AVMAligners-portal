@@ -20,23 +20,38 @@ const seed = () => portal({
         rates: [], created_at: new Date('2026-11-25'), created_by: 'u-18' },
     ],
     leads: [
+      // Inbound: marketing sent these in and the call centre is on them.
       { _id: 'l-1', name: 'Smile Studio', city: 'Nashik', phone: '0000000000',
         source: 'meta', campaign_tag: 'b2b-nov', state: 'new', territory: 'west',
         contact_consent: true, call_outcomes: [], owner_id: 'u-04',
+        desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
         created_at: new Date('2026-11-27'), created_by: 'u-04' },
       { _id: 'l-2', name: 'Bright Dental', city: 'Surat', phone: '0000000001',
         source: 'webinar', state: 'contacted', territory: 'west',
         contact_consent: true, owner_id: 'u-04',
+        desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
+        nurtured_by: ['u-04'], nurtured_desks: ['bizdev'],
         call_outcomes: [{ at: new Date('2026-11-28'), by: 'u-04', outcome: 'interested' }],
         created_at: new Date('2026-11-26'), created_by: 'u-04' },
       { _id: 'l-4', name: 'Rang Once', city: 'Rajkot', state: 'contacted',
         territory: 'west', contact_consent: true, owner_id: 'u-04',
+        desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
         call_outcomes: [],
         created_at: new Date('2026-11-27'), created_by: 'u-04' },
+      // Sourced inbound, nurtured by the call centre, now with sales: the
+      // credit on it names both desks.
       { _id: 'l-3', name: 'Gone Quiet', city: 'Indore', state: 'with_sales',
         territory: 'west', contact_consent: true, owner_id: 'u-06',
+        desk: 'sales', sourced_by: 'u-04', sourced_desk: 'bizdev',
+        nurtured_by: ['u-04'], nurtured_desks: ['bizdev'],
         accepted_by: 'u-06', call_outcomes: [{ outcome: 'interested' }],
         created_at: new Date('2026-11-20'), created_by: 'u-04' },
+      // Outbound: the field found this one itself and is working it.
+      { _id: 'l-5', name: 'Deccan Dental Depot', city: 'Pune', state: 'new',
+        territory: 'west', contact_consent: true, owner_id: 'u-06',
+        desk: 'sales', sourced_by: 'u-06', sourced_desk: 'sales',
+        call_outcomes: [],
+        created_at: new Date('2026-11-29'), created_by: 'u-06' },
     ],
   },
 });
@@ -200,11 +215,12 @@ test('a lost lead carries its reason', async () => {
   assert.equal(r.body.lost_reason, 'already with another supplier');
 });
 
-test('a sales member sees only the leads they own', async () => {
+test('a sales member sees the leads they own and the ones they sourced', async () => {
   const { app } = seed();
   const { body } = await call(app, 'GET', '/api/leads', { as: 'salesMember' });
-  assert.equal(body.rows.length, 1);
-  assert.equal(body.rows[0].owner_id, 'u-06');
+  const ids = body.rows.map((l) => l._id).sort();
+  assert.deepEqual(ids, ['l-3', 'l-5']);
+  assert.ok(!ids.includes('l-1'), 'the call centre board was on a sales member list');
 });
 
 test('a channel partner never sees the lead pipeline', async () => {
@@ -227,4 +243,171 @@ test('phase 1 and phase 2 are built, phase 3 and 4 are named gaps', async () => 
     assert.ok(g.phase >= 3, `${g.key} is unbuilt but in phase ${g.phase}`);
     assert.ok(g.name.length > 0);
   }
+});
+
+// --- the two desks --------------------------------------------------------
+// Leads reach the business down two roads: marketing sends channel partners
+// in to Business Development, and the field goes out and finds distributors.
+// One record, one field saying which desk is on it, and credit that names
+// everybody who worked it.
+
+test('a lead takes the desk of whoever entered it', async () => {
+  const { app } = seed();
+
+  const inbound = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: { name: 'Meta Enquiry', city: 'Nagpur', contact_consent: true },
+  });
+  assert.equal(inbound.status, 201);
+  assert.equal(inbound.body.desk, 'bizdev');
+  assert.equal(inbound.body.sourced_by, 'u-04');
+
+  const outbound = await call(app, 'POST', '/api/leads', {
+    as: 'salesMember',
+    body: { name: 'Depot Found On The Road', city: 'Kolhapur', contact_consent: true },
+  });
+  assert.equal(outbound.status, 201);
+  assert.equal(outbound.body.desk, 'sales');
+  assert.equal(outbound.body.sourced_desk, 'sales');
+});
+
+test('the sales team can work a lead it sourced itself', async () => {
+  const { app } = seed();
+
+  const called = await call(app, 'POST', '/api/leads/l-5/call', {
+    as: 'salesMember', body: { outcome: 'interested', note: 'met at the shop' },
+  });
+  assert.equal(called.status, 200);
+
+  const moved = await call(app, 'POST', '/api/leads/l-5/state', {
+    as: 'salesMember', body: { to: 'contacted' },
+  });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.state, 'contacted');
+});
+
+test('neither desk can work the other desk\'s lead', async () => {
+  const { app } = seed();
+
+  // The call centre cannot reach the field's lead at all: it is not on their
+  // board, so it does not exist for them.
+  const bd = await call(app, 'POST', '/api/leads/l-5/call', {
+    as: 'bizdev', body: { outcome: 'interested' },
+  });
+  assert.equal(bd.status, 404);
+
+  // The sales member can see l-3's history because they own it, but l-1 is
+  // the call centre's and is not theirs to touch.
+  const sales = await call(app, 'POST', '/api/leads/l-1/call', {
+    as: 'salesMember', body: { outcome: 'interested' },
+  });
+  assert.equal(sales.status, 404);
+});
+
+test('only the program head moves a lead between desks', async () => {
+  const { app } = seed();
+
+  for (const who of ['bizdev', 'salesMember', 'salesHead', 'admin', 'super']) {
+    const r = await call(app, 'POST', '/api/leads/l-5/transfer', {
+      as: who, body: { to_desk: 'bizdev', reason: 'needs phone nurturing' },
+    });
+    assert.ok(r.status === 403 || r.status === 404,
+      `${who} was able to move a lead between desks (${r.status})`);
+  }
+
+  const ok = await call(app, 'POST', '/api/leads/l-5/transfer', {
+    as: 'programHead', body: { to_desk: 'bizdev', reason: 'needs phone nurturing' },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.desk, 'bizdev');
+  assert.equal(ok.body.desk_move_reason, 'needs phone nurturing');
+});
+
+test('a lead moved to the other desk stays visible to whoever sourced it, and read only', async () => {
+  const { app } = seed();
+
+  await call(app, 'POST', '/api/leads/l-5/transfer', {
+    as: 'programHead', body: { to_desk: 'bizdev', reason: 'phone nurturing' },
+  });
+
+  // Still on the sales member's list: they sourced it and are credited.
+  const { body } = await call(app, 'GET', '/api/leads', { as: 'salesMember' });
+  assert.ok(body.rows.map((l) => l._id).includes('l-5'));
+
+  // But not theirs to work while the other desk has it.
+  const blocked = await call(app, 'POST', '/api/leads/l-5/call', {
+    as: 'salesMember', body: { outcome: 'interested' },
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.code, 'OTHER_DESK');
+
+  const alsoBlocked = await call(app, 'POST', '/api/leads/l-5/state', {
+    as: 'salesMember', body: { to: 'contacted' },
+  });
+  assert.equal(alsoBlocked.status, 409);
+
+  // And the call centre can now work it.
+  const theirs = await call(app, 'POST', '/api/leads/l-5/call', {
+    as: 'bizdev', body: { outcome: 'interested' },
+  });
+  assert.equal(theirs.status, 200);
+});
+
+test('a lead that is won or lost is not shuffled between desks', async () => {
+  const { app } = seed();
+
+  // While it is still being worked, moving it is exactly the point.
+  const live = await call(app, 'POST', '/api/leads/l-3/transfer', {
+    as: 'programHead', body: { to_desk: 'bizdev', reason: 'wants a call first' },
+  });
+  assert.equal(live.status, 200);
+
+  await call(app, 'POST', '/api/leads/l-3/transfer', {
+    as: 'programHead', body: { to_desk: 'sales', reason: 'ready for the visit' },
+  });
+  const won = await call(app, 'POST', '/api/leads/l-3/state', {
+    as: 'salesHead', body: { to: 'won' },
+  });
+  assert.equal(won.status, 200);
+
+  // Once it is finished, it is finished. Moving a closed lead moves who is
+  // credited for it, which is not a thing anybody should be able to do after
+  // the fact.
+  const after = await call(app, 'POST', '/api/leads/l-3/transfer', {
+    as: 'programHead', body: { to_desk: 'bizdev', reason: 'second thoughts' },
+  });
+  assert.equal(after.status, 409);
+});
+
+test('the Business Development head sees the desk board and what the desk handed on', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/leads', { as: 'bizdevHead' });
+  const ids = body.rows.map((l) => l._id);
+
+  assert.ok(ids.includes('l-1'), 'the head could not see their own desk');
+  // l-3 left the desk for sales, and the desk still shares the credit for it.
+  assert.ok(ids.includes('l-3'), 'the head lost sight of a lead the desk nurtured');
+  // l-5 is the field's own, sourced and worked outside the desk entirely.
+  assert.ok(!ids.includes('l-5'), 'the head could see the field\'s own lead');
+});
+
+test('working a lead earns a share of the credit for it', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/leads/l-1/call', {
+    as: 'bizdev', body: { outcome: 'interested' },
+  });
+  const row = store._data.leads.find((l) => l._id === 'l-1');
+  assert.deepEqual(row.nurtured_by, ['u-04']);
+  assert.deepEqual(row.nurtured_desks, ['bizdev']);
+});
+
+test('taking a qualified lead moves it onto the sales desk', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/leads/l-2/state', { as: 'bizdev', body: { to: 'qualified' } });
+  await call(app, 'POST', '/api/leads/l-2/accept', { as: 'salesHead' });
+
+  const row = store._data.leads.find((l) => l._id === 'l-2');
+  assert.equal(row.desk, 'sales');
+  // The call centre keeps its share of the credit for having nurtured it.
+  assert.deepEqual(row.nurtured_desks, ['bizdev']);
 });

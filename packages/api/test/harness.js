@@ -37,6 +37,8 @@ export const USERS = {
   admin:        { sub: 'u-02', name: 'Admin', role: 'admin', level: 90 },
   management:   { sub: 'u-03', name: 'Management', role: 'management', level: 85 },
   bizdev:       { sub: 'u-04', name: 'Call Centre', role: 'bizdev', level: 40 },
+  bizdevHead:   { sub: 'u-21', name: 'BD Head', role: 'bizdev_head', level: 60 },
+  programHead:  { sub: 'u-20', name: 'Program Head', role: 'sales_program_head', level: 70 },
   salesHead:    { sub: 'u-05', name: 'Namrata D.', role: 'sales_head', level: 60, territories: ['west', 'south', 'north'] },
   salesMember:  { sub: 'u-06', name: 'Sales Member', role: 'sales_member', level: 40 },
   partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },

@@ -140,8 +140,22 @@ day and never looked up again.
 |---|---|---|
 | GET/POST | `/api/leads` · `/:ref` · `/:ref/state` | not created without contact consent |
 | POST | `/api/leads/:ref/call` | an outcome from a fixed list, appended |
-| POST | `/api/leads/:ref/accept` | sales takes it by name before it moves |
+| POST | `/api/leads/:ref/accept` | sales takes it by name, and the lead moves to the sales desk |
+| POST | `/api/leads/:ref/transfer` | `{ to_desk, reason }` — the Sales Program Head's alone |
 | GET/POST | `/api/territories` | |
+
+A lead sits on one of two desks. `bizdev` is what marketing sends in and the
+call centre works; `sales` is what the field goes out and finds. The desk is
+taken from whoever enters the lead and is changed by nobody but the Sales
+Program Head — 403 `SOLE_AUTHORITY` for everyone else, 409 for a lead that is
+won or lost. Working a lead on the other desk comes back 409 `OTHER_DESK`:
+whoever sourced a lead keeps seeing it wherever it goes, and reading it is not
+working it.
+
+Credit follows the lead and is copied onto the partner at empanelment, where
+`POST /api/partners` is given `from_lead`. `sourced_by` and `sourced_desk` are
+whoever found it; `nurtured_by` and `credit_desks` add everybody who worked
+it. It is copied, not looked up again, so it survives people changing desks.
 | GET/POST | `/api/tickets` · `/:ref` · `/:ref/own` · `/:ref/state` | not resolved without saying what was done |
 
 ## A note on state routes

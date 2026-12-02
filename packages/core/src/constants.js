@@ -14,7 +14,16 @@
 // ---------------------------------------------------------------------------
 // 1. Logins
 // ---------------------------------------------------------------------------
-// Fifteen roles, eighteen logins: Sales, Planning and Production each have two.
+// Sixteen roles, twenty logins: Business Development, Planning and Production
+// each have a head beside the people doing the work, and sales has a member, a
+// head and the program head above both desks. A head is a separate login
+// rather than a flag because what makes somebody a head here is scope — the
+// board instead of a list — and scope is chosen by login.
+//
+// A role whose chair is empty is still declared. On 02-12-2026 the program
+// head covers the Business Development head and the sales head herself; the
+// rows stay, so filling them later is a user record and not a rebuild.
+//
 // There is no dentist, clinic-staff or patient login. A dentist and a patient
 // are records, entered by the partner. A channel partner has one login and no
 // staff logins; distributor, channel partner and OEM partner are the same
@@ -29,6 +38,14 @@ export const LOGINS = [
   { key: 'admin',         no: '02', name: 'Admin',                     level: 90,  scope: 'all' },
   { key: 'management',    no: '03', name: 'Management',                level: 85,  scope: 'all' },
   { key: 'bizdev',        no: '04', name: 'Business Development',      level: 40,  scope: 'own_enquiries' },
+  // The person the Business Development callers report to. The role exists
+  // whether or not anybody holds it: on 02-12-2026 the program head covers it
+  // herself, and an empty chair is better declared than improvised, because a
+  // role invented later is a grid row, a scope and a lifecycle to retrofit.
+  // Their scope is the Business Development desk — every lead the desk is
+  // working now, and every lead it nurtured, so the desk's credit stays
+  // visible after a lead moves on.
+  { key: 'bizdev_head',   no: '20', name: 'Business Development — Head', level: 60, scope: 'leads_desk' },
   { key: 'sales_head',    no: '05', name: 'Sales Team — Head',         level: 60,  scope: 'territory' },
   // The person the sales heads report to. Their scope is a territory; hers
   // is the business, so she reads every area the work touches without being
@@ -87,6 +104,10 @@ const GRID = {
   admin:           'FFRRRRRRRRFF',
   management:      'RRRRRRRRRRRR',
   bizdev:          '--F---------',
+  // The head of the desk may do what the desk may do. What makes the role a
+  // head is scope — the desk's whole board instead of one caller's list — not
+  // a wider letter here.
+  bizdev_head:     '--F---------',
   // A sales head's scope is their own territories, and scope reaches only
   // partners, leads and territories there. The row used to promise R on
   // cases, production, dispatch, money and support as well, and every one of
@@ -145,6 +166,11 @@ export const RESERVED = ['roles:update', 'settings:update', 'records:delete'];
 export const SOLE_AUTHORITY = {
   'quality:judge': 'quality',          // pass or reject a set
   'approval:seal': 'orthodontist',     // the medicolegal approval
+  // Moving a lead between the two desks. A lead the field found and the call
+  // centre then nurtured is credited to both, so whoever may move it decides
+  // who is paid for it. That is one person's call, and on 02-12-2026 it was
+  // put with the program head rather than with either desk.
+  'leads:transfer': 'sales_program_head',
 };
 
 export function hasSoleAuthority(user, act) {
@@ -228,16 +254,45 @@ export const MODULES = [
 // by    — the logins that may make the move (a capability test still applies)
 // needs — a guard that must pass first (see ./rules/guards.js)
 
+// ---------------------------------------------------------------------------
+// The two desks
+// ---------------------------------------------------------------------------
+// A lead reaches the business down one of two roads. Marketing runs campaigns
+// at channel partners and the answers land with Business Development, who
+// call them. Sales go out and find distributors themselves. Both roads end at
+// the same door — an empanelment the program head approves — so both are the
+// same record, with a field saying which desk is on it.
+//
+// Keeping it one record is what makes shared credit possible: a lead the
+// field sourced and the call centre nurtured carries both names, and neither
+// desk has to argue the case afterwards from a spreadsheet.
+
+export const DESK = {
+  bizdev: ['bizdev', 'bizdev_head'],
+  sales: ['sales_member', 'sales_head'],
+};
+
+// The program head sits above both and is on neither: she can see and move
+// anything, which is why she is not listed in either desk.
+export const BOTH_DESKS = 'sales_program_head';
+
+const DESKS = [...DESK.bizdev, ...DESK.sales, BOTH_DESKS];
+
 export const LIFECYCLES = {
   lead: {
     start: 'new',
     states: ['new', 'contacted', 'qualified', 'with_sales', 'won', 'lost'],
     moves: [
-      { from: ['new'], to: 'contacted', by: ['bizdev'] },
-      { from: ['contacted'], to: 'qualified', by: ['bizdev'], needs: ['lead_has_outcome'] },
-      { from: ['qualified'], to: 'with_sales', by: ['bizdev', 'sales_head'], needs: ['lead_accepted'] },
-      { from: ['with_sales'], to: 'won', by: ['sales_head', 'sales_member'] },
-      { from: ['new', 'contacted', 'qualified', 'with_sales'], to: 'lost', by: ['bizdev', 'sales_head', 'sales_member'], needs: ['reason_given'] },
+      // Both desks work leads. Business Development works what marketing
+      // sends in; sales works what the field goes out and finds. The lead
+      // carries which desk is on it, and a person may only move a lead their
+      // own desk holds — see rules/desk.js. So the names below open the move
+      // to both desks without letting either reach into the other's board.
+      { from: ['new'], to: 'contacted', by: DESKS },
+      { from: ['contacted'], to: 'qualified', by: DESKS, needs: ['lead_has_outcome'] },
+      { from: ['qualified'], to: 'with_sales', by: ['bizdev', 'bizdev_head', 'sales_head', 'sales_program_head'], needs: ['lead_accepted'] },
+      { from: ['with_sales'], to: 'won', by: ['sales_head', 'sales_member', 'sales_program_head'] },
+      { from: ['new', 'contacted', 'qualified', 'with_sales'], to: 'lost', by: DESKS, needs: ['reason_given'] },
     ],
   },
 
@@ -245,7 +300,11 @@ export const LIFECYCLES = {
     start: 'in_onboarding',
     states: ['in_onboarding', 'live', 'on_hold', 'dormant', 'closed'],
     moves: [
-      { from: ['in_onboarding'], to: 'live', by: ['admin'], needs: ['onboarding_reviewed', 'documents_complete'] },
+      // Empanelment. Until 02-12-2026 this was Admin's alone and the sales
+      // side could only hand the file over; now the program head finishes it
+      // herself and nobody signs after her. Admin keeps the move because the
+      // account still has to be unblocked when she is away.
+      { from: ['in_onboarding'], to: 'live', by: ['admin', 'sales_program_head'], needs: ['onboarding_reviewed', 'documents_complete'] },
       { from: ['live'], to: 'on_hold', by: ['admin'], needs: ['reason_given'] },
       { from: ['on_hold'], to: 'live', by: ['admin'], needs: ['reason_given'] },
       { from: ['live', 'on_hold'], to: 'dormant', by: ['admin'] },

@@ -28,22 +28,73 @@ const OUTCOMES = [
   { key: 'wrong_number', word: 'ui.outcome_wrong_number' },
 ];
 
-/** Moves the lead lifecycle allows, by role. */
+// Which desk a role is on. The same two lists as the spine's DESK, written
+// again here because the front end never imports the spine: it is told what
+// it holds and works out what to offer from that.
+const BIZDEV_DESK = ['bizdev', 'bizdev_head'];
+const SALES_DESK = ['sales_member', 'sales_head'];
+const PROGRAM_HEAD = 'sales_program_head';
+
+const deskOf = (role) => {
+  if (BIZDEV_DESK.includes(role)) return 'bizdev';
+  if (SALES_DESK.includes(role)) return 'sales';
+  return null;
+};
+
+/**
+ * Is this lead on my desk?
+ *
+ * A sales person keeps seeing a lead they sourced after it moves to the call
+ * centre, so a lead on the list is not necessarily a lead to work. This is
+ * what turns the buttons off, with the reason beside them, instead of letting
+ * somebody press one and be refused.
+ */
+const onMyDesk = (role, lead) => {
+  if (role === PROGRAM_HEAD || role === 'super_admin') return true;
+  const mine = deskOf(role);
+  if (!mine) return true;
+  return (lead?.desk ?? 'bizdev') === mine;
+};
+
+const WORKERS = [...BIZDEV_DESK, ...SALES_DESK, PROGRAM_HEAD, 'super_admin'];
+
+const deskName = (desk) => (desk === 'sales' ? t('ui.salesDesk') : t('ui.bizdevDesk'));
+
+/**
+ * Who is credited with a lead, named by desk.
+ *
+ * Sourcing is always credited; a desk that nurtured it shares the credit. The
+ * people are held as user ids, and a user id is never shown to anybody, so
+ * this says which desks earned it — which is what the credit is settled
+ * between in any case.
+ */
+const credit = (l) => {
+  const desks = [...new Set([l?.sourced_desk, ...(l?.nurtured_desks ?? [])].filter(Boolean))];
+  if (desks.length === 0) return '—';
+  const sourced = l?.sourced_desk ? deskName(l.sourced_desk) : null;
+  const shared = desks.filter((d) => d !== l?.sourced_desk).map(deskName);
+  if (!sourced) return shared.join(', ');
+  return shared.length
+    ? `${sourced} (${t('ui.sourced')}), ${shared.join(', ')} (${t('ui.nurtured')})`
+    : `${sourced} (${t('ui.sourced')})`;
+};
+
+/** Moves the lead lifecycle allows, by role. Both desks work leads. */
 const LEAD_MOVES = {
-  new: [{ to: 'contacted', word: 'ui.markContacted', roles: ['bizdev', 'super_admin'] }],
-  contacted: [{ to: 'qualified', word: 'ui.markQualified', roles: ['bizdev', 'super_admin'], needsCall: true }],
+  new: [{ to: 'contacted', word: 'ui.markContacted', roles: WORKERS }],
+  contacted: [{ to: 'qualified', word: 'ui.markQualified', roles: WORKERS, needsCall: true }],
   qualified: [{
     to: 'with_sales', word: 'ui.sendToSales',
-    roles: ['bizdev', 'sales_head', 'super_admin'], needsOwner: true,
+    roles: [...BIZDEV_DESK, 'sales_head', PROGRAM_HEAD, 'super_admin'], needsOwner: true,
   }],
-  with_sales: [{ to: 'won', word: 'ui.markWon', roles: ['sales_head', 'sales_member', 'super_admin'] }],
+  with_sales: [{ to: 'won', word: 'ui.markWon', roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'] }],
   won: [],
   lost: [],
 };
 
 const LOSE = {
   to: 'lost', word: 'ui.markLost',
-  roles: ['bizdev', 'sales_head', 'sales_member', 'super_admin'], needsReason: true,
+  roles: WORKERS, needsReason: true,
 };
 
 const TICKET_MOVES = {
@@ -108,7 +159,7 @@ export function Leads({ me }) {
 
       <div className="mt">
         <Table head={[
-          { label: 'Name' }, { label: 'City' }, { label: 'Source' },
+          { label: 'Name' }, { label: 'City' }, { label: 'Source' }, { label: 'Desk' },
           { label: 'Calls' }, { label: 'Follow up' }, { label: 'State' }, { label: 'Action' },
         ]}>
           {rows?.map((l) => (
@@ -121,6 +172,10 @@ export function Leads({ me }) {
               </td>
               <td>{l.city ?? '—'}</td>
               <td>{l.source ?? '—'}</td>
+              <td>
+                {deskName(l.desk)}
+                {!onMyDesk(role, l) && <> · <span className="sub">{t('ui.viewOnly')}</span></>}
+              </td>
               <td className="num">{l.call_outcomes?.length ?? 0}</td>
               <td>{l.next_follow_up ? formatDate(l.next_follow_up) : '—'}</td>
               <td>{state(l.state)}</td>
@@ -148,6 +203,51 @@ export function Leads({ me }) {
         />
       )}
     </>
+  );
+}
+
+/**
+ * Moving a lead between the two desks.
+ *
+ * One person may do this, and the screen only draws it for her — but the
+ * server refuses it for everybody else in any case, because a control nobody
+ * can see is not a rule.
+ */
+function MoveDesk({ lead, busy, onMoved, onRefused }) {
+  const [reason, setReason] = useState('');
+  const to = (lead?.desk ?? 'bizdev') === 'bizdev' ? 'sales' : 'bizdev';
+  const ready = reason.trim().length >= 2;
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.moveDesk')}</h3>
+      <p className="sub">{t('ui.moveDeskExplained')}</p>
+      <Field label={t('col.reason')} htmlFor="l-deskreason">
+        <input
+          id="l-deskreason" value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </Field>
+      <div className="row">
+        <button
+          type="button" disabled={busy || !ready}
+          onClick={async () => {
+            try {
+              const out = await post(`/leads/${lead._id}/transfer`, {
+                to_desk: to, reason: reason.trim(),
+              });
+              setReason('');
+              onMoved(out, t('ui.deskMoved'));
+            } catch (err) {
+              onRefused(err.message);
+            }
+          }}
+        >
+          {to === 'sales' ? t('ui.moveToSales') : t('ui.moveToBizdev')}
+        </button>
+        {!ready && <span className="sub">{t('ui.moveDeskNeedsReason')}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -244,10 +344,19 @@ function OneLead({ lead, role, onChanged, onClose }) {
   }, [lead?._id]);
 
   const calls = l?.call_outcomes ?? [];
-  const moves = (LEAD_MOVES[l?.state] ?? []).filter((m) => m.roles.includes(role));
-  const mayLose = !['won', 'lost'].includes(l?.state) && LOSE.roles.includes(role);
-  const mayCall = ['bizdev', 'super_admin'].includes(role) && !['won', 'lost'].includes(l?.state);
-  const mayAccept = l?.state === 'qualified' && ['sales_head', 'sales_member', 'super_admin'].includes(role);
+  // A lead on your list is not always a lead to work: you keep seeing one you
+  // sourced after it moves to the other desk. Everything below is held back
+  // by that, with the reason shown, rather than refused after the press.
+  const mine = onMyDesk(role, l);
+  const otherDesk = (l?.desk ?? 'bizdev') === 'bizdev'
+    ? t('ui.withBizdevDesk') : t('ui.withSalesDesk');
+
+  const moves = mine ? (LEAD_MOVES[l?.state] ?? []).filter((m) => m.roles.includes(role)) : [];
+  const mayLose = mine && !['won', 'lost'].includes(l?.state) && LOSE.roles.includes(role);
+  const mayCall = mine && WORKERS.includes(role) && !['won', 'lost'].includes(l?.state);
+  const mayAccept = l?.state === 'qualified'
+    && [...SALES_DESK, PROGRAM_HEAD, 'super_admin'].includes(role);
+  const mayTransfer = role === PROGRAM_HEAD && !['won', 'lost'].includes(l?.state);
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -270,7 +379,12 @@ function OneLead({ lead, role, onChanged, onClose }) {
           <h2>{l?.name}</h2>
           <p className="sub">
             {l?.city ?? '—'} · {t(`state.${l?.state}`)}
-            {l?.owner_id ? ` · ${t('ui.withSalesOwner')}` : ''}
+            {/* Somebody owns every lead, on either desk, so an owner is not
+                what makes a lead "with sales" — being on the sales desk is.
+                The line used to appear on every lead that had an owner at
+                all, which said "with sales" over the call centre's own
+                board. */}
+            {l?.desk === 'sales' && l?.owner_id ? ` · ${t('ui.withSalesOwner')}` : ''}
           </p>
         </div>
         <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
@@ -290,7 +404,31 @@ function OneLead({ lead, role, onChanged, onClose }) {
               : <b style={{ color: 'var(--red)' }}>{t('ui.noConsent')}</b>}
           </dd>
         </div>
+        <div>
+          <dt>{t('col.desk')}</dt>
+          <dd>{deskName(l?.desk)}</dd>
+        </div>
+        {/* Credit, named by desk rather than by person: who worked a lead is
+            a user id, and a user id is never put in front of anybody. The
+            desks are what the credit is settled between anyway. */}
+        <div>
+          <dt>{t('col.credit')}</dt>
+          <dd>{credit(l)}</dd>
+        </div>
       </dl>
+
+      {!mine && (
+        <p className="sub">{t('ui.notYourDesk')} {otherDesk}</p>
+      )}
+
+      {mayTransfer && (
+        <MoveDesk
+          lead={l}
+          busy={busy}
+          onMoved={(out, message) => { setL(out); onChanged(message); }}
+          onRefused={setRefusal}
+        />
+      )}
 
       {mayCall && (
         l?.contact_consent ? (

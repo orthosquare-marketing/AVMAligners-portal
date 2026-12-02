@@ -94,6 +94,14 @@ export const Partner = model('Partner', 'partners', {
   reviewed_at: { type: Date, default: null },
   review_note: { type: String, default: null },
   supply_type_default: { type: String, enum: ['full', 'phased'], default: 'full' },
+  // Where the account came from, and who is credited for it. Copied from the
+  // lead at empanelment and never recalculated, because a credit that moves
+  // when somebody changes desks is not a credit anybody can be paid on.
+  from_lead_id: { type: String, default: null, index: true },
+  sourced_by: { type: String, default: null, index: true },
+  sourced_desk: { type: String, default: null },
+  nurtured_by: { type: [String], default: [] },
+  credit_desks: { type: [String], default: [] },
 }, [
   [{ territory: 1, state: 1 }],                // the sales head's partner list
   [{ name: 'text', city: 'text' }],            // the search box
@@ -153,9 +161,24 @@ export const Lead = model('Lead', 'leads', {
   next_follow_up: { type: Date, default: null, index: true },
   accepted_by: { type: String, default: null },
   lost_reason: { type: String, default: null },
+  // Which desk is working this lead now: 'bizdev' for a lead marketing sent
+  // in, 'sales' for one the field went out and found. Only the program head
+  // changes it.
+  desk: { type: String, enum: ['bizdev', 'sales'], default: 'bizdev', index: true },
+  // Credit. Whoever sourced the lead keeps that credit whatever happens to it
+  // afterwards; every desk that nurtured it shares the credit. Both travel on
+  // to the partner account when the lead is empanelled.
+  sourced_by: { type: String, default: null, index: true },
+  sourced_desk: { type: String, default: null },
+  nurtured_by: { type: [String], default: [] },
+  nurtured_desks: { type: [String], default: [] },
+  desk_moved_at: { type: Date, default: null },
+  desk_moved_by: { type: String, default: null },
+  desk_move_reason: { type: String, default: null },
 }, [
   [{ state: 1, next_follow_up: 1 }],           // the call centre's day
   [{ owner_id: 1, state: 1 }],                 // a sales member's list
+  [{ desk: 1, state: 1 }],                     // a desk's board
 ]);
 
 // --- cases and plans ------------------------------------------------------
