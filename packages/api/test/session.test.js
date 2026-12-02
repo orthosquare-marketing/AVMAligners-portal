@@ -402,3 +402,153 @@ test('the user list never carries a password hash', async () => {
     assert.ok(!('password_hash' in row), 'a hash came back in the list');
   }
 });
+
+// --- accepting an invitation ---------------------------------------------
+// A new login is created `invited` and sign-in used to ask for `active`,
+// which nothing made anybody. Every account the portal created was handed a
+// temporary password it could never use.
+
+test('a new user can sign in with the temporary password they were given', async () => {
+  const { app, store } = await withUsers();
+  const { body } = await signIn(app, 'admin@avmsmiles.com', 'CorrectHorse99');
+
+  const made = await call(app, 'POST', '/api/users', {
+    as: body.access_token,
+    body: { name: 'New Planner', email: 'planner@avmsmiles.com', role: 'planner' },
+  });
+  assert.equal(made.status, 201);
+  assert.equal(store._data.users.find((u) => u.email === 'planner@avmsmiles.com').state, 'invited');
+
+  const first = await signIn(app, 'planner@avmsmiles.com', made.body.temporary_password);
+  assert.equal(first.status, 200, 'an invited user could not use their invitation');
+  assert.equal(first.body.must_change_password, true);
+
+  // Using the invitation is what accepts it.
+  const row = store._data.users.find((u) => u.email === 'planner@avmsmiles.com');
+  assert.equal(row.state, 'active');
+  assert.ok(store.events.some((e) => e.action === 'user.invited'));
+});
+
+test('a wrong password does not accept somebody else\'s invitation', async () => {
+  const { app, store } = await withUsers();
+  const { body } = await signIn(app, 'admin@avmsmiles.com', 'CorrectHorse99');
+  await call(app, 'POST', '/api/users', {
+    as: body.access_token,
+    body: { name: 'New Planner', email: 'planner@avmsmiles.com', role: 'planner' },
+  });
+
+  const guess = await signIn(app, 'planner@avmsmiles.com', 'NotTheOne99');
+  assert.equal(guess.status, 401);
+  assert.equal(store._data.users.find((u) => u.email === 'planner@avmsmiles.com').state, 'invited');
+});
+
+test('a disabled user is still refused, invitation or not', async () => {
+  const { app } = await withUsers();
+  const r = await signIn(app, 'gone@avmsmiles.com', 'CorrectHorse99');
+  assert.equal(r.status, 401);
+});
+
+// --- resetting a password -------------------------------------------------
+// Nothing anywhere keeps the plain text, so a forgotten password is replaced
+// rather than looked up.
+
+test('a password is reset and the new one is said once', async () => {
+  const { app, store } = await withUsers();
+  const { body } = await signIn(app, 'super@avmsmiles.com', 'CorrectHorse99');
+
+  const r = await call(app, 'POST', '/api/users/u-02/password-reset', {
+    as: body.access_token, body: { reason: 'Forgot it before the Monday meeting' },
+  });
+  assert.equal(r.status, 200);
+  const temp = r.body.temporary_password;
+  assert.ok(temp && temp.length === 16);
+
+  // The old one is gone and the new one works.
+  assert.equal((await signIn(app, 'admin@avmsmiles.com', 'CorrectHorse99')).status, 401);
+  const back = await signIn(app, 'admin@avmsmiles.com', temp);
+  assert.equal(back.status, 200);
+  assert.equal(back.body.must_change_password, true);
+
+  // Stored nowhere, logged nowhere, and the reason is in the trail instead.
+  assert.ok(!JSON.stringify(store._data.users).includes(temp));
+  assert.ok(!JSON.stringify(store.events).includes(temp));
+  const event = store.events.find((e) => e.action === 'user.password_reset');
+  assert.match(event.reason, /Monday meeting/);
+});
+
+test('a reset unlocks an account that locked itself out', async () => {
+  const { app, store } = await withUsers();
+  for (let i = 0; i < 5; i += 1) await signIn(app, 'admin@avmsmiles.com', 'wrong');
+  assert.ok(store._data.users.find((u) => u._id === 'u-02').locked_until);
+
+  const { body } = await signIn(app, 'super@avmsmiles.com', 'CorrectHorse99');
+  const r = await call(app, 'POST', '/api/users/u-02/password-reset', {
+    as: body.access_token, body: { reason: 'Locked out after five tries' },
+  });
+  assert.equal(r.status, 200);
+
+  // Otherwise the reset would not work for another fifteen minutes, which is
+  // the whole reason somebody asked for it.
+  const back = await signIn(app, 'admin@avmsmiles.com', r.body.temporary_password);
+  assert.equal(back.status, 200);
+});
+
+test('a reset ends every session that person had open', async () => {
+  const { app } = await withUsers();
+  const theirs = await signIn(app, 'admin@avmsmiles.com', 'CorrectHorse99');
+  const { body } = await signIn(app, 'super@avmsmiles.com', 'CorrectHorse99');
+
+  await call(app, 'POST', '/api/users/u-02/password-reset', {
+    as: body.access_token, body: { reason: 'Password may have been seen' },
+  });
+
+  // The usual reason for a reset is that somebody else may have the old
+  // password, so leaving their sessions alive defeats it.
+  const refreshed = await call(app, 'POST', '/api/session/refresh', {
+    body: { refresh_token: theirs.body.refresh_token },
+  });
+  assert.equal(refreshed.status, 401);
+});
+
+test('the level rule applies to a reset: an Admin cannot reset a Super Admin', async () => {
+  const { app } = await withUsers();
+  const { body } = await signIn(app, 'admin@avmsmiles.com', 'CorrectHorse99');
+
+  // Resetting somebody's password is taking their account, so it is bounded
+  // exactly like changing their role.
+  const r = await call(app, 'POST', '/api/users/u-01/password-reset', {
+    as: body.access_token, body: { reason: 'Trying it on' },
+  });
+  assert.equal(r.status, 403);
+});
+
+test('nobody resets their own password this way', async () => {
+  const { app } = await withUsers();
+  const { body } = await signIn(app, 'super@avmsmiles.com', 'CorrectHorse99');
+  const r = await call(app, 'POST', '/api/users/u-01/password-reset', {
+    as: body.access_token, body: { reason: 'Resetting my own password' },
+  });
+  assert.equal(r.status, 403);
+});
+
+test('a disabled login is not woken up by a reset', async () => {
+  const { app } = await withUsers();
+  const { body } = await signIn(app, 'super@avmsmiles.com', 'CorrectHorse99');
+
+  // Handing out a working credential for an account somebody turned off on
+  // purpose is how a leaver gets back in.
+  const r = await call(app, 'POST', '/api/users/u-99/password-reset', {
+    as: body.access_token, body: { reason: 'They asked nicely' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /disabled/);
+});
+
+test('a partner cannot reset anybody', async () => {
+  const { app } = await withUsers();
+  const { body } = await signIn(app, 'coastal@example.com', 'CorrectHorse99');
+  const r = await call(app, 'POST', '/api/users/u-02/password-reset', {
+    as: body.access_token, body: { reason: 'Why not' },
+  });
+  assert.ok([403, 404].includes(r.status), r.status);
+});

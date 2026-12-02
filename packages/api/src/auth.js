@@ -135,7 +135,16 @@ export async function signIn(store, { email, password }, { now = new Date() } = 
   const hash = user?.password_hash ?? '$2a$10$0000000000000000000000000000000000000000000000000000';
   const ok = await checkPassword(password, hash);
 
-  if (!user || user.state !== 'active') return { ok: false, reason: WRONG };
+  // An invitation is accepted by using it. A new login is created `invited`
+  // and had no way out of that state: sign-in asked for `active` and nothing
+  // made anybody active, so every account made through the portal was handed
+  // a temporary password it could never use. Signing in for the first time is
+  // what acceptance means, so `invited` is let through here and turned into
+  // `active` below, once the password has actually checked out.
+  //
+  // `disabled` stays refused, and is the only state that keeps somebody out.
+  const SIGNS_IN = ['active', 'invited'];
+  if (!user || !SIGNS_IN.includes(user.state)) return { ok: false, reason: WRONG };
 
   if (user.locked_until && new Date(user.locked_until) > now) {
     return { ok: false, reason: `This account is locked after too many attempts. Try again in ${LOCK_MINUTES} minutes.`, locked: true };
@@ -150,11 +159,22 @@ export async function signIn(store, { email, password }, { now = new Date() } = 
     return { ok: false, reason: WRONG, failed: true, user };
   }
 
+  const accepted = user.state === 'invited';
   await store.update('users', { _id: user._id }, {
-    failed_sign_ins: 0, locked_until: null, last_signed_in_at: now,
+    failed_sign_ins: 0,
+    locked_until: null,
+    last_signed_in_at: now,
+    // The invitation has been used. A wrong password does not do this, so an
+    // invitation somebody else is guessing at stays an invitation.
+    ...(accepted ? { state: 'active', state_changed_at: now } : {}),
   });
 
-  return { ok: true, user, tokens: await issueTokens(store, user) };
+  return {
+    ok: true,
+    user: accepted ? { ...user, state: 'active' } : user,
+    accepted,
+    tokens: await issueTokens(store, user),
+  };
 }
 
 /** Each refresh token works once. A stolen one is spent by whoever uses it

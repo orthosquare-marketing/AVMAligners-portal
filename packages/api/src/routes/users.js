@@ -131,6 +131,78 @@ export function userRoutes() {
     });
 
   /**
+   * Reset somebody's password.
+   *
+   * There is nowhere to look a password up — they are stored as hashes and
+   * nothing anywhere keeps the plain text — so the answer to a forgotten one
+   * is a new one. This issues a fresh temporary password, says it once, and
+   * makes them change it the moment they are in.
+   *
+   * Three things it deliberately does:
+   *
+   * - **The level rule applies.** Resetting somebody's password is taking
+   *   their account: whoever does it reads the new password and could sign in
+   *   as them. So it is bounded exactly like changing their role — only for
+   *   users below your own level, which also means nobody resets their own
+   *   this way. Their own is `POST /api/session/password`, which asks for the
+   *   current one.
+   * - **It unlocks.** Somebody who has forgotten their password has usually
+   *   just spent five attempts proving it, so a reset that left the lock on
+   *   would be a reset that does not work for twenty minutes.
+   * - **It does not wake a disabled account.** Handing out a working
+   *   credential for an account somebody deliberately turned off is how a
+   *   leaver gets back in. Re-enable first, on purpose, in its own audit
+   *   event.
+   */
+  r.post('/:id/password-reset',
+    authorize('access', 'update'),
+    validate(z.object({ reason: z.string().min(5) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('users', req.scoped({ _id: req.params.id }));
+        if (!found) return notYours(res);
+
+        const level = canManageUser(req.user, found.role);
+        if (!level.ok) return res.status(403).json({ error: level.reason, code: level.code });
+
+        if (found.state === 'disabled') {
+          return res.status(409).json({
+            error: 'This login is disabled. Turn it back on first, then reset the password.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const temp = temporaryPassword();
+        const now = new Date();
+        await req.db.update('users', { _id: found._id }, {
+          password_hash: await hashPassword(temp),
+          must_change_password: true,
+          failed_sign_ins: 0,
+          locked_until: null,
+          updated_at: now,
+          updated_by: req.user.id,
+        });
+
+        // Every session they have open dies with the reset. A password reset
+        // that leaves somebody signed in on a device is not a reset, and this
+        // is the one route where that matters most: the usual reason for
+        // resetting is that somebody else may have the old password.
+        await req.db.updateMany('refresh_tokens', { user_id: String(found._id), revoked_at: null }, { revoked_at: now });
+
+        // The reason is in the trail. The password never is.
+        await req.audit('user.password_reset', 'user', found.email, {
+          reason: req.body.reason,
+        });
+
+        res.json({
+          user: req.redact({ name: found.name, email: found.email, role: found.role }),
+          temporary_password: temp,
+          note: 'Give this to them now. It is not stored anywhere and cannot be looked up again. They must change it when they sign in.',
+        });
+      } catch (e) { next(e); }
+    });
+
+  /**
    * Give somebody access beyond their role, on one module.
    *
    * The rules are in @avm/core: a grant only raises, reaches view or edit
