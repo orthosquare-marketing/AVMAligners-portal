@@ -725,6 +725,22 @@ select:focus {
   color: var(--ink-faint);
 }
 
+/* A value that is said once and never again — a temporary password. It is
+   read off the screen, often down a telephone, so it is set large, spaced,
+   and in a face where a 5 cannot be mistaken for an S. */
+.big.mono {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken, rgba(127, 127, 127, 0.08));
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 22px;
+  letter-spacing: 0.14em;
+  word-break: break-all;
+  user-select: all;
+}
+
 /* A row of controls that becomes a column when there is no room for one. */
 .formrow {
   display: flex;

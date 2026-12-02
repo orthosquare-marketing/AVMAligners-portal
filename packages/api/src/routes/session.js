@@ -52,6 +52,14 @@ export function sessionRoutes({ rateLimited = true } = {}) {
         }
         req.user = { id: String(out.user._id), role: out.user.role, name: out.user.name };
         await req.audit('sign_in', 'user', out.user.email, {});
+        // Accepting an invitation is a state change on a user, and every
+        // state change on a user is in the trail. It is written separately so
+        // it reads as what it is rather than as an ordinary sign-in.
+        if (out.accepted) {
+          await req.audit('user.invited', 'user', out.user.email, {
+            before: 'invited', after: 'active', reason: 'Signed in for the first time.',
+          });
+        }
         res.json({
           ...out.tokens,
           must_change_password: out.user.must_change_password === true,

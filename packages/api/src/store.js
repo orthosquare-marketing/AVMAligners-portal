@@ -87,6 +87,18 @@ export function mongoStore(models) {
       } catch (e) { return nothingFound(e, null); }
     },
 
+    // Every row that matches, in one step. Used where a single act has to
+    // reach a set — revoking somebody's open sessions when their password is
+    // reset, say, where doing it one row at a time would leave a window with
+    // some sessions dead and others alive.
+    async updateMany(collection, query, patch) {
+      if (blocked(query)) return 0;
+      try {
+        const out = await of(collection).updateMany(query, { $set: patch });
+        return out.modifiedCount ?? 0;
+      } catch (e) { return nothingFound(e, 0); }
+    },
+
     // The reference counter. One atomic step, so two people creating a case
     // in the same second cannot both be handed AVM-2026-0884.
     async nextSeq(key) {
@@ -179,6 +191,15 @@ export function memoryStore(seed = {}) {
       if (!d) return null;
       Object.assign(d, patch);
       return { ...d };
+    },
+
+    async updateMany(collection, query, patch) {
+      if (blocked(query)) return 0;
+      let changed = 0;
+      for (const d of rows(collection)) {
+        if (matches(d, query)) { Object.assign(d, patch); changed += 1; }
+      }
+      return changed;
     },
 
     async nextSeq(key) {

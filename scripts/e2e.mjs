@@ -638,6 +638,55 @@ if (granteeId) {
   check('an unused invitation can be withdrawn', off.status === 200, off.data);
 }
 
+// --- passwords ------------------------------------------------------------
+// A password is replaced, never looked up. The user made earlier in this run
+// is the one reset, so nothing real is touched.
+
+// A login of its own: the grantee above has had its invitation withdrawn by
+// now, and a withdrawn login is deliberately not resettable.
+const forReset = await call('POST', '/users', {
+  token,
+  body: {
+    name: `E2E Reset ${tag}`,
+    email: `e2e.reset.${tag}@example.test`,
+    role: 'logistics', territories: [], stations: [],
+  },
+});
+const madeUserId = forReset.data?.user?._id;
+const madeUserEmail = forReset.data?.user?.email;
+
+if (madeUserId) {
+  const noReason = await call('POST', `/users/${madeUserId}/password-reset`, {
+    token, body: { reason: 'x' },
+  });
+  check('a reset without a reason is refused', noReason.status === 400, noReason.status);
+
+  const reset = await call('POST', `/users/${madeUserId}/password-reset`, {
+    token, body: { reason: `end-to-end check ${tag}` },
+  });
+  check('a password is reset and the new one is said once',
+    reset.status === 200 && typeof reset.data.temporary_password === 'string',
+    reset.data);
+
+  const fresh = reset.data?.temporary_password;
+  if (fresh) {
+    const theirs = await call('POST', '/session/sign-in', {
+      body: { email: madeUserEmail, password: fresh },
+    });
+    check('the new password signs them in',
+      theirs.status === 200, theirs.data);
+    check('and they are made to change it',
+      theirs.data?.must_change_password === true, theirs.data);
+  }
+
+  const trail = await call('GET', '/audit?limit=100', { token });
+  const event = (trail.data?.rows ?? []).find((e) => e.action === 'user.password_reset');
+  check('the reset is in the audit trail with its reason',
+    event && String(event.reason ?? '').includes(tag), event);
+  check('and the audit trail does not carry the password',
+    !JSON.stringify(trail.data ?? {}).includes(fresh ?? '\u0000'), 'a password reached the trail');
+}
+
 const closed = await call('POST', `/partners/${partnerRef}/state`, {
   token, body: { to: 'closed', reason: `end-to-end check ${tag}` },
 });

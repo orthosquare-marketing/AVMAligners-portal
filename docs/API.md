@@ -32,6 +32,19 @@ Five wrong attempts lock the account. A user on a temporary password can do
 nothing else until it is changed. Temporary passwords are returned once, in
 the response that creates them, and never stored or logged.
 
+A new login is created `invited`, and signing in with the temporary password
+is what accepts the invitation: the account becomes `active` on the first
+successful sign-in, written to the trail as `user.invited`. A wrong password
+does not accept it, and a `disabled` login is refused whatever it is given.
+
+A forgotten password is replaced, not recovered — nothing keeps the plain
+text. `POST /api/users/:id/password-reset` issues a new temporary one, says
+it once, forces a change at next sign-in, clears the lock-out, and revokes
+every session that person had open. It is bounded by the level rule, since
+resetting somebody's password is taking their account, so nobody resets their
+own this way or anybody at or above their own level. A `disabled` login comes
+back 409: turn it back on first, in its own audit event.
+
 ## What the signed-in person may see — `/api/meta`
 
 Returns the person, their menu (one entry per module they hold, with the
@@ -46,6 +59,7 @@ offer from this and never from a role name.
 | POST | `/api/users` | access create. Returns a temporary password once |
 | POST | `/api/users/:id/role` | access update, and the level rule |
 | POST | `/api/users/:id/state` | the user lifecycle |
+| POST | `/api/users/:id/password-reset` | a new temporary password, returned once. The level rule applies |
 | POST | `/api/users/:id/grant` · `/revoke` | a module grant, with a reason |
 | GET | `/api/users/:id/access` | what this person holds, and whether their scope reaches it |
 | GET | `/api/roles` · `/api/roles/matrix` | the grid, as the screen draws it |

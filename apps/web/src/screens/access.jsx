@@ -278,6 +278,8 @@ function ManageUser({ user, me, onChanged, onClose }) {
 
       <ChangeRole user={user} onAct={act} busy={busy} />
 
+      <ResetPassword user={user} busy={busy} onRefused={setRefusal} />
+
       <div className="row mt">
         {nextState && (
           <button
@@ -305,6 +307,95 @@ function ManageUser({ user, me, onChanged, onClose }) {
       </div>
 
       {access && <Grants user={user} access={access} onAct={act} busy={busy} />}
+    </div>
+  );
+}
+
+/**
+ * Reset somebody's password.
+ *
+ * The new password is shown here and nowhere else, ever again — it is not
+ * stored and cannot be looked up — so it is put on the screen plainly, with a
+ * copy button and a warning, rather than in a toast that slides away while
+ * somebody is still reaching for a pen.
+ *
+ * A disabled login is not offered the button at all: the server refuses it,
+ * and the reason is printed where the button would have been.
+ */
+function ResetPassword({ user, busy, onRefused }) {
+  const [reason, setReason] = useState('');
+  const [issued, setIssued] = useState(null);
+  const [working, setWorking] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const ready = reason.trim().length >= 5;
+  const off = user.state === 'disabled';
+
+  return (
+    <div className="subpanel">
+      <h3>{t('ui.resetPassword')}</h3>
+      <p className="sub">{t('ui.resetPasswordExplained')}</p>
+
+      {off ? (
+        <p className="hint">{t('ui.resetNeedsActive')}</p>
+      ) : issued ? (
+        <div className="step">
+          {/* Said once. After this panel closes it is gone for good. */}
+          <p className="sub">{t('ui.resetDone')}</p>
+          <p className="big mono" data-testid="temp-password">{issued}</p>
+          <div className="row">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(issued);
+                  setCopied(true);
+                } catch {
+                  // Some browsers refuse the clipboard. The password is on
+                  // the screen either way, which is what matters.
+                  setCopied(false);
+                }
+              }}
+            >
+              {copied ? t('ui.copied') : t('ui.copy')}
+            </button>
+            <button type="button" className="plain" onClick={() => { setIssued(null); setCopied(false); }}>
+              {t('ui.done')}
+            </button>
+          </div>
+          <p className="hint">{t('ui.resetSaidOnce')}</p>
+        </div>
+      ) : (
+        <>
+          <Field label={t('col.reason')} htmlFor="reset-reason">
+            <input id="reset-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy || working || !ready}
+              onClick={async () => {
+                setWorking(true);
+                try {
+                  const out = await post(`/users/${user._id}/password-reset`, {
+                    reason: reason.trim(),
+                  });
+                  setReason('');
+                  setIssued(out.temporary_password);
+                  onRefused(null);
+                } catch (err) {
+                  onRefused(err.message);
+                } finally {
+                  setWorking(false);
+                }
+              }}
+            >
+              {t('ui.resetPassword')}
+            </button>
+            {!ready && <span className="hint">{t('ui.resetNeedsReason')}</span>}
+          </div>
+        </>
+      )}
     </div>
   );
 }
