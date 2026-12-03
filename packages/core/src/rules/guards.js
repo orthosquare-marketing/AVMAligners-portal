@@ -9,7 +9,7 @@
 // A guard that needs a setting nobody has decided refuses with UNDECIDED and
 // names the setting. It does not guess.
 
-import { SETTINGS } from '../constants.js';
+import { SETTINGS, PHASE, guardInPhase } from '../constants.js';
 import { allow, deny, CODES } from './result.js';
 
 const g = (reason) => deny(CODES.GUARD, reason);
@@ -219,13 +219,27 @@ export const GUARDS = {
  * the sentence a person reads is the one that actually helps them.
  */
 export function runGuards(names = [], record, context = {}) {
+  const stoodDown = [];
   for (const name of names) {
     const guard = GUARDS[name];
     if (!guard) {
       return deny(CODES.GUARD, `There is no guard called ${name}.`);
     }
+    // A guard whose module is out of this phase has nothing to look at: in
+    // phase 1 there is no stock, so material_available would stop every
+    // batch for a reason nobody could act on. It stands down here rather
+    // than inside the guard, so the guard itself stays a pure function that
+    // the tests can still exercise in full — and the standing down is
+    // recorded, so a check switched off on purpose never reads later as a
+    // check that ran and found nothing wrong.
+    if (!guardInPhase(name)) {
+      stoodDown.push(name);
+      continue;
+    }
     const r = guard(record, context);
     if (!r.ok) return r;
   }
-  return allow();
+  return stoodDown.length
+    ? allow({ guards_stood_down: stoodDown, phase: PHASE })
+    : allow();
 }

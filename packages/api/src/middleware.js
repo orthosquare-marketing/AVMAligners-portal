@@ -12,7 +12,7 @@
 // rule, made into three functions a route cannot forget to call, because the
 // route has nothing to query with until step 2 has run.
 
-import { can, scopedQuery, moduleReady, isDenied } from '@avm/core';
+import { can, scopedQuery, moduleReady, isDenied, moduleByKey, OUT_OF_PHASE, PHASE } from '@avm/core';
 
 /**
  * Step 1. Refuses with the rule's own sentence, so what the user reads is
@@ -63,6 +63,24 @@ export const authorizeMove = (area) => (req, res, next) => {
 export const needsModule = (key) => (req, res, next) => {
   const r = moduleReady(key);
   if (!r.ok) return res.status(501).json({ error: r.reason, code: r.code });
+
+  // Built and tested, and deliberately switched off for this phase. The
+  // sentence says which, because a module held back by a decision must never
+  // read like a module that is broken — otherwise somebody spends an
+  // afternoon hunting a fault that is a plan.
+  //
+  // The list is held on the app rather than read from the spine directly, so
+  // that the held-back modules' own tests can still run them in full. Their
+  // code is not going anywhere; phase 2 is this list getting shorter.
+  const held = req.app?.locals?.outOfPhase ?? OUT_OF_PHASE.modules;
+  if (held.includes(key)) {
+    const name = moduleByKey[key]?.name ?? key;
+    return res.status(503).json({
+      error: `${name} is built but is not part of phase ${PHASE}. It is switched on when that changes.`,
+      code: 'OUT_OF_PHASE',
+    });
+  }
+
   req.module = key;
   next();
 };
@@ -118,6 +136,7 @@ export function userFromClaims(c) {
     role: c.role,
     level: c.level,
     partner_id: c.partner_id ?? null,
+    dentist_id: c.dentist_id ?? null,
     territories: c.territories ?? [],
     stations: c.stations ?? [],
   };

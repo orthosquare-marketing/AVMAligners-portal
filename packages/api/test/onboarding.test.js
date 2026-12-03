@@ -439,6 +439,10 @@ test('a module reached only by a grant is in the menu, not hidden behind it', as
   // missing from the navigation while the API answered its requests. The
   // access was real and unreachable, which is the worst of both.
   const { app } = portal({
+    // M18 is stock, which is out of phase 1; the grant rule is what this
+    // test is about, so the switch is opened rather than the grant moved to
+    // another module and the original case left untested.
+    outOfPhase: [],
     seed: {
       ...SEED,
       users: [{
@@ -460,4 +464,91 @@ test('a module reached only by a grant is in the menu, not hidden behind it', as
 
   // And nothing else in that area came along with it.
   assert.equal(body.menu.find((m) => m.key === 'M19'), undefined);
+});
+
+// --- a treating dentist's login -------------------------------------------
+// The partner asks, we issue. A channel partner holds nothing in the access
+// area and that has never bent, so the request and the creation are two acts
+// by two different people.
+
+test('a partner asks for a login for their dentist, and cannot issue it', async () => {
+  const { app, store } = seed();
+
+  const asked = await call(app, 'POST', '/api/dentists/DR-00001/login-request', {
+    as: 'partnerA', body: { reason: 'Dr. Meera now approves her own plans' },
+  });
+  assert.equal(asked.status, 200);
+  assert.ok(store._data.dentists.find((d) => d.ref === 'DR-00001').login_requested_at);
+  assert.ok(store.events.some((e) => e.action === 'dentist.login_requested'));
+
+  // Asking is not getting. Making a login is the access area's, always, and
+  // the access area does not announce itself to somebody outside it.
+  const made = await call(app, 'POST', '/api/users', {
+    as: 'partnerA',
+    body: { name: 'Dr. Meera S.', email: 'meera@example.test', role: 'dentist', dentist_id: 'd-1' },
+  });
+  assert.ok([403, 404].includes(made.status), made.status);
+});
+
+test('a dentist login is issued and written back onto the dentist record', async () => {
+  const { app, store } = seed();
+  const made = await call(app, 'POST', '/api/users', {
+    as: 'super',
+    body: { name: 'Dr. Meera S.', email: 'meera@example.test', role: 'dentist', dentist_id: 'd-1' },
+  });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal(made.body.user.dentist_id, 'd-1');
+
+  // Readable from both ends, so the partner's screen can say whether the
+  // login it asked for was ever issued.
+  assert.equal(store._data.dentists.find((d) => d._id === 'd-1').user_id, String(made.body.user._id));
+});
+
+test('a dentist login that names no dentist is refused', async () => {
+  const { app } = seed();
+  // Scope fails closed, so this login would show an empty portal and
+  // approve nothing. Better refused than handed over.
+  const made = await call(app, 'POST', '/api/users', {
+    as: 'super',
+    body: { name: 'Dr. Nobody', email: 'nobody@example.test', role: 'dentist' },
+  });
+  assert.equal(made.status, 400);
+  assert.match(made.body.error, /dentist record/);
+});
+
+test('a login is not issued twice for the same dentist', async () => {
+  const { app } = seed();
+  await call(app, 'POST', '/api/users', {
+    as: 'super',
+    body: { name: 'Dr. Meera S.', email: 'meera@example.test', role: 'dentist', dentist_id: 'd-1' },
+  });
+  const again = await call(app, 'POST', '/api/dentists/DR-00001/login-request', {
+    as: 'partnerA', body: { reason: 'asking again' },
+  });
+  assert.equal(again.status, 409);
+});
+
+// --- the logins phase 1 does not issue ------------------------------------
+
+test('a login for a role that is out of this phase is refused, and says why', async () => {
+  const { app } = seed();
+  for (const role of ['accounts', 'inventory', 'purchase', 'operator', 'support']) {
+    const r = await call(app, 'POST', '/api/users', {
+      as: 'super',
+      body: { name: `A ${role}`, email: `${role}@example.test`, role, stations: ['trim-1'] },
+    });
+    assert.equal(r.status, 409, `${role} was issued a login in phase 1`);
+    assert.equal(r.body.code, 'OUT_OF_PHASE');
+  }
+});
+
+test('the roles phase 1 does use are issued as normal', async () => {
+  const { app } = seed();
+  for (const role of ['planner', 'quality', 'dispatch', 'production_head']) {
+    const r = await call(app, 'POST', '/api/users', {
+      as: 'super',
+      body: { name: `A ${role}`, email: `${role}@example.test`, role },
+    });
+    assert.equal(r.status, 201, `${role} could not be issued a login`);
+  }
 });

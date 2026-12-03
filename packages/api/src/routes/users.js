@@ -17,6 +17,7 @@ import {
   canManageUser, canGrant, canGrantModule, accessOf, matrix, levelFor,
   move, byKey, LOGIN_KEYS, RESERVED, MODULES,
   MODULE_COLLECTION, scopedQuery, isDenied,
+  OUT_OF_PHASE, PHASE, loginInPhase,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { list } from '../handlers.js';
@@ -34,6 +35,7 @@ const newUser = z.object({
   email: z.string().email(),
   role: z.enum(LOGIN_KEYS),
   partner_id: z.string().nullish(),
+  dentist_id: z.string().nullish(),
   territories: z.array(z.string()).default([]),
   stations: z.array(z.string()).default([]),
 });
@@ -86,6 +88,24 @@ export function userRoutes() {
         if (role.scope === 'station' && !req.body.stations.length) {
           return res.status(400).json({ error: 'An operator login needs at least one station.' });
         }
+        // Same reasoning as the partner above: a treating dentist whose login
+        // names no dentist record sees no cases, no plans and nothing to
+        // approve, because scope fails closed.
+        if (role.scope === 'own_chair' && !req.body.dentist_id) {
+          return res.status(400).json({ error: 'A treating dentist login needs the dentist record it belongs to.' });
+        }
+
+        // A role whose work is not part of this phase gets no login. The
+        // row stays in the grid and the code stays where it is; what would
+        // be wrong is handing somebody a login whose every screen is
+        // switched off.
+        const held = req.app?.locals?.outOfPhase ?? OUT_OF_PHASE.modules;
+        if (held.length && !loginInPhase(req.body.role)) {
+          return res.status(409).json({
+            error: `${role.name} is not part of phase ${PHASE}, so this login cannot be issued yet.`,
+            code: 'OUT_OF_PHASE',
+          });
+        }
 
         const email = req.body.email.toLowerCase().trim();
         if (await req.db.findOne('users', { email })) {
@@ -100,6 +120,7 @@ export function userRoutes() {
           role: req.body.role,
           level: role.level,
           partner_id: req.body.partner_id ?? null,
+          dentist_id: req.body.dentist_id ?? null,
           territories: req.body.territories,
           stations: req.body.stations,
           password_hash: await hashPassword(temp),
@@ -119,6 +140,19 @@ export function userRoutes() {
         await req.audit('user.create', 'user', created.email, {
           after: { name: created.name, email: created.email, role: created.role },
         });
+
+        // A treating dentist's login is written back onto their dentist
+        // record, so the link is readable from both ends: the login says
+        // whose chair it is, and the record says this clinician has a way in.
+        // Without it the partner's screen cannot tell whether the login it
+        // asked for was ever issued.
+        if (req.body.dentist_id) {
+          await req.db.update('dentists', { _id: req.body.dentist_id }, {
+            user_id: String(created._id),
+            updated_at: now,
+            updated_by: req.user.id,
+          });
+        }
 
         const { password_hash, ...safe } = created;
         res.status(201).json({

@@ -20,6 +20,7 @@ export const USERS = {
   partnerA:     { id: 'u-07', role: 'partner', partner_id: 'p-coastal' },
   partnerB:     { id: 'u-08', role: 'partner', partner_id: 'p-northline' },
   orthodontist: { id: 'u-09', role: 'orthodontist' },
+  dentist:      { id: 'u-22', role: 'dentist', dentist_id: 'd-1' },
   planner:      { id: 'u-10', role: 'planner' },
   purchase:     { id: 'u-11', role: 'purchase' },
   inventory:    { id: 'u-12', role: 'inventory' },

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { portal, call, SEED } from './harness.js';
 
 const seed = () => portal({
+  outOfPhase: [],
   seed: {
     ...SEED,
     quality_results: [

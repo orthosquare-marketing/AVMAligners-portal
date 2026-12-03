@@ -16,11 +16,12 @@
 import {
   LOGINS, AREAS, ACCESS, ACCESS_GRID, MODULES, LIFECYCLES,
   REGISTERS, SETTINGS, UNDECIDED, RESERVED, REFS, levelFor,
+  PHASE, OUT_OF_PHASE, inPhase,
 } from '@avm/core';
 
 const LETTER = { 0: 'none', 1: 'read', 2: 'write', 3: 'full' };
 
-export function meta({ release = 'dev' } = {}) {
+export function meta({ release = 'dev', outOfPhase = OUT_OF_PHASE.modules } = {}) {
   return {
     product: SETTINGS.product,
     brand: SETTINGS.brand,
@@ -55,6 +56,11 @@ export function meta({ release = 'dev' } = {}) {
     references: Object.fromEntries(
       Object.entries(REFS).map(([k, v]) => [k, v.shape]),
     ),
+    // Which phase the portal is running, and what that holds back. Said out
+    // loud so that anybody reading the API can see the difference between a
+    // module that does not exist and one that is waiting its turn.
+    phase: PHASE,
+    out_of_phase: { ...OUT_OF_PHASE, modules: outOfPhase },
   };
 }
 
@@ -64,8 +70,8 @@ export function meta({ release = 'dev' } = {}) {
  * as a named gap rather than left out, because a partner who can see what is
  * coming does not have to ask.
  */
-export function metaForUser(user, { release = 'dev' } = {}) {
-  const full = meta({ release });
+export function metaForUser(user, { release = 'dev', outOfPhase = OUT_OF_PHASE.modules } = {}) {
+  const full = meta({ release, outOfPhase });
   const grid = ACCESS_GRID[user.role] ?? {};
 
   return {
@@ -86,7 +92,11 @@ export function metaForUser(user, { release = 'dev' } = {}) {
     // real and unreachable. The level travels with each item so a screen can
     // offer exactly the controls the server would allow, instead of drawing
     // a button whose only job is to be refused.
+    // Modules held back from this phase are left out entirely rather than
+    // drawn as a gap: an unbuilt module is a promise, but a module switched
+    // off by a decision is just noise on somebody's screen today.
     menu: MODULES
+      .filter((m) => !outOfPhase.includes(m.key))
       .map((m) => ({ ...m, held: levelFor(user, m.key).level }))
       .filter((m) => m.held >= ACCESS.READ)
       .map((m) => ({

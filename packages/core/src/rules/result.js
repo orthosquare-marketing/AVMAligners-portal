@@ -10,8 +10,12 @@
 // A refusal is a result, not an exception. The route turns it into a status
 // code; the rule never throws and never logs.
 
-export function allow() {
-  return { ok: true };
+// `note` is for a rule that passed for a reason worth recording — a guard
+// that stood down because its module is out of this phase, say. It goes in
+// the audit trail so a check that was switched off on purpose can be told
+// apart from a check that ran and found nothing wrong.
+export function allow(note) {
+  return note ? { ok: true, note } : { ok: true };
 }
 
 export function deny(code, reason) {
@@ -25,6 +29,7 @@ export const CODES = {
   RESERVED: 'RESERVED',                   // Super Admin only, cannot be granted
   LEVEL: 'LEVEL',                         // cannot manage at or above own level
   NOT_BUILT: 'NOT_BUILT',                 // module exists in the plan, not yet in the code
+  OUT_OF_PHASE: 'OUT_OF_PHASE',           // built and tested, held back by a decision
   UNKNOWN_STATE: 'UNKNOWN_STATE',
   NO_SUCH_MOVE: 'NO_SUCH_MOVE',           // not a move this entity makes
   WRONG_STATE: 'WRONG_STATE',             // a real move, from the wrong state

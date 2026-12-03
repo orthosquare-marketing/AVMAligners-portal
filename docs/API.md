@@ -7,6 +7,12 @@ Send the access token as `Authorization: Bearer <token>`. Errors come back as
 sentence and is meant to be shown to the person as it is. Lists accept
 `limit` and the filters named below, and return `{ rows, total }`.
 
+A module that is built but not part of this phase answers **503
+`OUT_OF_PHASE`** with a sentence naming the phase. It is not 404 and not 501:
+the module exists and works, and somebody reading the refusal must not go
+hunting for a fault that is a decision. `GET /api/meta` carries `phase` and
+`out_of_phase` so a caller can tell which modules are live.
+
 Three status codes carry meaning:
 
 - **403** with a reason — you may not do this kind of thing here.
@@ -60,6 +66,7 @@ offer from this and never from a role name.
 | POST | `/api/users/:id/role` | access update, and the level rule |
 | POST | `/api/users/:id/state` | the user lifecycle |
 | POST | `/api/users/:id/password-reset` | a new temporary password, returned once. The level rule applies |
+| POST | `/api/dentists/:ref/login-request` | the partner asks for a login for their treating dentist |
 | POST | `/api/users/:id/grant` · `/revoke` | a module grant, with a reason |
 | GET | `/api/users/:id/access` | what this person holds, and whether their scope reaches it |
 | GET | `/api/roles` · `/api/roles/matrix` | the grid, as the screen draws it |
@@ -86,9 +93,11 @@ A live account is not edited through the onboarding door.
 | GET/POST | `/api/plans` · `/:ref` · `/:ref/state` | |
 | POST | `/api/plans/:ref/approve` | the seal |
 
-`approve` needs `password_reentered` and the approver's registration number.
-It writes R02 with a fingerprint of exactly what was approved, and moves the
-plan's case to `approved` in the same act. The seal stands whatever fails
+`approve` is the **treating dentist's** alone — not our orthodontist's, who
+reads the queue and advises, and not Super Admin's. It needs
+`password_reentered` and the approver's registration number. It writes R02
+with a fingerprint of exactly what was approved, naming the case by its
+reference, and moves the plan's case to `approved` in the same act. The seal stands whatever fails
 after it; if the case cannot follow, the answer says so in `case_held`.
 
 ## Production — M13, M14, M15

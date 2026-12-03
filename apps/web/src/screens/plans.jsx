@@ -2,7 +2,7 @@
 //
 // Two screens, thirteen of the designed pages between them: the planner's
 // queue, records check, setup, IPR and staging, sending for approval, the
-// second review and the changes asked for; and the orthodontist's waiting
+// second review and the changes asked for; and the treating dentist's waiting
 // list, the approval itself, sending a plan back, and the sealed record.
 //
 // They are two screens rather than thirteen because each of those pages is a
@@ -58,7 +58,7 @@ export function Plans({ me }) {
 
   // The queue, in the order a planner works: what has come back first,
   // because somebody is waiting on it, then the working copies, then what
-  // is already with the orthodontist.
+  // is already with the treating dentist.
   const ORDER = { draft: 0, second_review: 1, waiting_approval: 2, approved: 3, superseded: 4 };
   const queue = [...(rows ?? [])].sort((a, b) => (
     (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9)
@@ -87,7 +87,7 @@ export function Plans({ me }) {
         ]}>
           {queue.map((p) => (
             <tr key={p._id}>
-              <td className="ref">{p.case_id}</td>
+              <td className="ref">{p.case_ref ?? '—'}</td>
               <td className="num">{p.version ?? 1}</td>
               <td>{state(p.state)}</td>
               <td className="num">{counts(p)}</td>
@@ -170,7 +170,7 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
     <div className="panel mt">
       <div className="panelhead">
         <div>
-          <h2>{t('ui.caseWord')} {p?.case_id}</h2>
+          <h2>{t('ui.caseWord')} {p?.case_ref ?? '—'}</h2>
           <p className="sub">
             {t('ui.version')} {p?.version ?? 1} · {t(`state.${p?.state}`)}
             {p?.state_changed_at ? ` · ${formatDate(p.state_changed_at)}` : ''}
@@ -238,7 +238,7 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
         </div>
       )}
 
-      {/* 3 · with the orthodontist */}
+      {/* 3 · with the treating dentist */}
       <div className="step mt">
         <h3>{t('ui.stepApproval')}</h3>
         {short.length > 0 && !sealed && (
@@ -246,7 +246,7 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
             {t('ui.cannotSendWithout')} {short.map((k) => t(k)).join(', ')}.
           </p>
         )}
-        {p?.state === 'waiting_approval' && <p className="hint">{t('ui.withOrthodontistNow')}</p>}
+        {p?.state === 'waiting_approval' && <p className="hint">{t('ui.withDentistNow')}</p>}
         {sealed && (
           <p className="hint">
             {t('ui.approvedOn')} {p?.approved_at ? formatDate(p.approved_at) : '—'}
@@ -334,7 +334,11 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
 }
 
 // ---------------------------------------------------------------------------
-// M12 · Medicolegal approval — the orthodontist's screen
+// M12 · Medicolegal approval — the treating dentist's screen
+//
+// The seal moved here from our in-house orthodontist on 03-12-2026. They can
+// still read this queue, because clinical support is their job; what they
+// can no longer do is sign.
 // ---------------------------------------------------------------------------
 
 export function Approval({ me }) {
@@ -343,7 +347,9 @@ export function Approval({ me }) {
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
 
-  const mayApprove = me?.me?.role === 'orthodontist' || me?.me?.role === 'super_admin';
+  // Super Admin is not on this list and never was: seniority does not buy
+  // the medicolegal approval.
+  const mayApprove = me?.me?.role === 'dentist';
 
   return (
     <>
@@ -353,7 +359,7 @@ export function Approval({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
-      {!mayApprove && <p className="hint">{t('ui.onlyOrthodontistApproves')}</p>}
+      {!mayApprove && <p className="hint">{t('ui.onlyDentistApproves')}</p>}
 
       <h2 className="mt">{t('ui.waitingForApproval')}</h2>
       <Table head={[
@@ -362,7 +368,7 @@ export function Approval({ me }) {
       ]}>
         {rows?.map((p) => (
           <tr key={p._id}>
-            <td className="ref">{p.case_id}</td>
+            <td className="ref">{p.case_ref ?? '—'}</td>
             <td className="num">{p.version ?? 1}</td>
             <td className="num">{counts(p)}</td>
             <td>{p.setup_file ?? <span className="muted">{t('ui.notYet')}</span>}</td>
@@ -403,7 +409,7 @@ export function Approval({ me }) {
       ]}>
         {approved.rows?.map((p) => (
           <tr key={p._id}>
-            <td className="ref">{p.case_id}</td>
+            <td className="ref">{p.case_ref ?? '—'}</td>
             <td className="num">{p.version ?? 1}</td>
             <td className="num">{counts(p)}</td>
             <td>{p.approved_at ? formatDate(p.approved_at) : '—'}</td>
@@ -455,7 +461,7 @@ function ApprovePlan({ plan, mayApprove, onChanged, onClose }) {
     <div className="panel mt">
       <div className="panelhead">
         <div>
-          <h2>{t('ui.caseWord')} {plan?.case_id}</h2>
+          <h2>{t('ui.caseWord')} {plan?.case_ref ?? '—'}</h2>
           <p className="sub">{t('ui.version')} {plan?.version ?? 1}</p>
         </div>
         <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>

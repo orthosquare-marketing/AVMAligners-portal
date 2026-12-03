@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import { portal, call, SEED } from './harness.js';
 
 const seed = () => portal({
+  // This suite covers price lists and tickets alongside leads; both are
+  // held back from phase 1, so the switch is opened here to keep testing
+  // them in full.
+  outOfPhase: [],
   seed: {
     ...SEED,
     price_lists: [

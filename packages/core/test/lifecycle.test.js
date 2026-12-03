@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  canMove, move, nextStates, statesOf, LIFECYCLES, CODES,
+  canMove, move, nextStates, statesOf, LIFECYCLES, CODES, GUARDS,
 } from '../src/index.js';
 import { USERS, CASES, PLANS, PARTNERS, LOTS, MACHINES, INVOICES, BOXES, TICKETS, NOW } from './fixtures.js';
 
@@ -58,7 +58,7 @@ test('the right move by the wrong role names who does make it', () => {
     password_reentered: true, approver_name: 'x', payload_fingerprint: 'y',
   });
   assert.equal(r.code, CODES.NOT_YOURS_TO_MOVE);
-  assert.match(r.reason, /is for orthodontist/);
+  assert.match(r.reason, /is for dentist/);
 });
 
 // --- the rule the whole chain exists for -----------------------------------
@@ -89,7 +89,7 @@ test('a properly approved plan lets production start', () => {
 // --- approval is personal --------------------------------------------------
 
 test('an approval without the password re-entered is refused', () => {
-  const r = canMove('plan', PLANS.waiting, 'approved', USERS.orthodontist, {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.dentist, {
     approver_name: 'Dr A', payload_fingerprint: 'abc',
   });
   assert.ok(!r.ok);
@@ -97,7 +97,7 @@ test('an approval without the password re-entered is refused', () => {
 });
 
 test('an approval without a fingerprint of what was approved is refused', () => {
-  const r = canMove('plan', PLANS.waiting, 'approved', USERS.orthodontist, {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.dentist, {
     password_reentered: true, approver_name: 'Dr A',
   });
   assert.ok(!r.ok);
@@ -105,7 +105,7 @@ test('an approval without a fingerprint of what was approved is refused', () => 
 });
 
 test('a complete approval passes', () => {
-  const r = canMove('plan', PLANS.waiting, 'approved', USERS.orthodontist, {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.dentist, {
     password_reentered: true, approver_name: 'Dr A', payload_fingerprint: 'abc',
   });
   assert.ok(r.ok, r.reason);
@@ -139,10 +139,24 @@ test('a lot with no test certificate is not released into use', () => {
 });
 
 test('a lot on hold cannot go into a batch', () => {
-  const r = canMove('batch', { state: 'open' }, 'printing', USERS.operator, {
-    lots: [LOTS.onHold], machine: MACHINES.trimmer1, now: NOW,
-  });
+  // Asked of the guard itself rather than through canMove. The material
+  // check is stood down for phase 1, which has no stock module for it to
+  // look at — but the rule is not gone, and this is what proves it still
+  // works the day stock arrives.
+  const r = GUARDS.material_available({ state: 'open' }, { lots: [LOTS.onHold] });
+  assert.ok(!r.ok);
   assert.match(r.reason, /LOT-2611-C is on_hold/);
+});
+
+test('the material check is stood down for phase 1, and says so', () => {
+  // A batch with no material at all would be refused if the check were
+  // running. It passes, and the permission carries the note, so an audit row
+  // can tell a check that was switched off from a check that found nothing.
+  const r = canMove('batch', { state: 'open' }, 'printing', USERS.prodHead, {
+    lots: [], machine: MACHINES.trimmer1, now: NOW,
+  });
+  assert.ok(r.ok, r.reason);
+  assert.deepEqual(r.note?.guards_stood_down, ['material_available']);
 });
 
 test('a machine past its calibration date cannot be used', () => {
@@ -261,14 +275,15 @@ test('Super Admin may make any move, because otherwise it can move nothing', () 
 });
 
 test('Super Admin still cannot seal an approval', () => {
-  // Seniority does not buy the medicolegal approval. It is the orthodontist's
-  // and nobody else's, at any level.
+  // Seniority does not buy the medicolegal approval. From 03-12-2026 it is
+  // the treating dentist's and nobody else's, at any level — including the
+  // orthodontist who used to hold it.
   const r = canMove('plan', PLANS.waiting, 'approved', USERS.super, {
     password_reentered: true, approver_name: 'Super Admin', payload_fingerprint: 'x',
   });
   assert.ok(!r.ok);
   assert.equal(r.code, CODES.NOT_YOURS_TO_MOVE);
-  assert.match(r.reason, /is for orthodontist/);
+  assert.match(r.reason, /is for dentist/);
 });
 
 test('the guards still apply to Super Admin', () => {

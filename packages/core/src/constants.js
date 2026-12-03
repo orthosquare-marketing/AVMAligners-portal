@@ -54,6 +54,16 @@ export const LOGINS = [
   { key: 'sales_program_head', no: '19', name: 'Sales — Program Head',  level: 70,  scope: 'all' },
   { key: 'sales_member',  no: '06', name: 'Sales Team — Member',       level: 40,  scope: 'own_records' },
   { key: 'partner',       no: '07', name: 'Channel Partner',           level: 20,  scope: 'partner' },
+  // The treating dentist — the clinician who actually sees the patient, and
+  // from 03-12-2026 the one who seals the medicolegal approval. They work
+  // through a channel partner commercially and talk to our planning team
+  // clinically, so they are the first outside login that is not a partner.
+  //
+  // Their scope is their own chair: the patients they treat, those patients'
+  // cases, and the plans on them. Not the partner's whole book — a dentist
+  // who can read every other dentist's patients through a shared partner
+  // account is a patient-data problem, not a convenience.
+  { key: 'dentist',       no: '21', name: 'Treating Dentist',          level: 25,  scope: 'own_chair' },
   { key: 'orthodontist',  no: '08', name: 'Planning Team — Orthodontist', level: 60, scope: 'approval_queue' },
   { key: 'planner',       no: '09', name: 'Planning Team — Planner',   level: 45,  scope: 'planning_queue' },
   { key: 'purchase',      no: '10', name: 'Purchase',                  level: 45,  scope: 'stage' },
@@ -119,8 +129,22 @@ const GRID = {
   sales_head:      '-FFF--------',
   sales_program_head: '-FFFRRRRRRRR',
   sales_member:    '-WWF--------',
-  partner:         '-R--FR---RRW',
-  orthodontist:    '----RF------',
+  // A partner raises cases and follows them; a partner does not decide
+  // treatment. The row said Full on cases, which in this grid is the verb
+  // that approves. Dropping it to Write is the whole of "no clinical say":
+  // they still create the case, upload the records and close it out, and
+  // they keep Read on approval so they can see where a plan has got to.
+  partner:         '-R--WR---RRW',
+  // The treating dentist: Read on cases so they can see the case and its
+  // plan, Full on approval because the seal is theirs. Nothing else — they
+  // are a clinician, not a user of the factory.
+  dentist:         '----RF------',
+  // The orthodontist no longer approves. From 03-12-2026 the seal is the
+  // treating dentist's, and our orthodontist's job is clinical support to
+  // them and to the planners. Read on approval keeps the queue visible so
+  // they can advise on a plan that is waiting; Full would be an authority
+  // they no longer hold.
+  orthodontist:    '----RR------',
   planner:         '----WR------',
   purchase:        '------R-F---',
   inventory:       '------R-FR--',
@@ -165,7 +189,12 @@ export const RESERVED = ['roles:update', 'settings:update', 'records:delete'];
 
 export const SOLE_AUTHORITY = {
   'quality:judge': 'quality',          // pass or reject a set
-  'approval:seal': 'orthodontist',     // the medicolegal approval
+  // The medicolegal approval. It moved from our in-house orthodontist to the
+  // treating dentist on 03-12-2026, which is where the clinical and legal
+  // responsibility for a patient actually sits: the dentist examined them,
+  // the dentist answers for the treatment. Our orthodontist advises and can
+  // be asked, but no longer signs.
+  'approval:seal': 'dentist',
   // Moving a lead between the two desks. A lead the field found and the call
   // centre then nurtured is credited to both, so whoever may move it decides
   // who is paid for it. That is one person's call, and on 02-12-2026 it was
@@ -343,7 +372,7 @@ export const LIFECYCLES = {
     moves: [
       { from: ['created'], to: 'records_complete', by: ['partner'], needs: ['records_present', 'prescription_present'] },
       { from: ['records_complete'], to: 'in_planning', by: ['planner', 'admin'] },
-      { from: ['in_planning'], to: 'approved', by: ['orthodontist'], needs: ['plan_approved'] },
+      { from: ['in_planning'], to: 'approved', by: ['dentist'], needs: ['plan_approved'] },
       { from: ['approved'], to: 'in_production', by: ['production_head'], needs: ['plan_approved'] },
       { from: ['in_production'], to: 'dispatched', by: ['dispatch'], needs: ['quality_passed'] },
       { from: ['dispatched'], to: 'in_treatment', by: ['partner', 'logistics'] },
@@ -358,9 +387,12 @@ export const LIFECYCLES = {
     moves: [
       { from: ['draft'], to: 'second_review', by: ['planner'] },
       { from: ['draft', 'second_review'], to: 'waiting_approval', by: ['planner'], needs: ['setup_present', 'counts_present'] },
-      { from: ['waiting_approval'], to: 'approved', by: ['orthodontist'], needs: ['sealed_approval'] },
-      { from: ['waiting_approval'], to: 'draft', by: ['orthodontist'], needs: ['reason_given'] },
-      { from: ['approved'], to: 'superseded', by: ['orthodontist'], needs: ['reason_given'] },
+      // The treating dentist decides. Sending a plan back for rework is part
+      // of deciding, so it is theirs too — a planner who could pull back a
+      // plan the dentist is reading would be deciding by other means.
+      { from: ['waiting_approval'], to: 'approved', by: ['dentist'], needs: ['sealed_approval'] },
+      { from: ['waiting_approval'], to: 'draft', by: ['dentist'], needs: ['reason_given'] },
+      { from: ['approved'], to: 'superseded', by: ['dentist'], needs: ['reason_given'] },
     ],
   },
 
@@ -381,8 +413,12 @@ export const LIFECYCLES = {
     start: 'open',
     states: ['open', 'printing', 'through_stations', 'checked', 'closed', 'held'],
     moves: [
-      { from: ['open'], to: 'printing', by: ['operator'], needs: ['material_available', 'machine_fit'] },
-      { from: ['printing'], to: 'through_stations', by: ['operator'] },
+      // The Production Head is named beside the operator because in phase 1
+      // there is no operator login: the head runs the floor and makes these
+      // moves. The operator stays in the list so that turning the role back
+      // on in phase 2 is a user record and not a change here.
+      { from: ['open'], to: 'printing', by: ['operator', 'production_head'], needs: ['material_available', 'machine_fit'] },
+      { from: ['printing'], to: 'through_stations', by: ['operator', 'production_head'] },
       { from: ['through_stations'], to: 'checked', by: ['quality'] },
       { from: ['checked'], to: 'closed', by: ['quality', 'production_head'] },
       { from: ['open', 'printing', 'through_stations', 'checked'], to: 'held', by: ['quality', 'production_head'], needs: ['reason_given'] },
@@ -590,6 +626,49 @@ export const REFS = {
 // ---------------------------------------------------------------------------
 // 9. Lookups
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 8a. What is in phase 1
+// ---------------------------------------------------------------------------
+// Decided 03-12-2026: the portal goes live without money, stock or the
+// support desk. The code for all of it stays exactly where it is, tests and
+// all — this is a list, not a demolition, and phase 2 is this list getting
+// shorter. Nothing is deleted, because a module deleted in December is a
+// module rebuilt in March.
+//
+// What this does: the modules below are out of every menu, their routes
+// refuse, and their logins cannot be issued. What it does not do: pretend
+// they were never built. A route that refuses says which phase it is waiting
+// for, so nobody spends an afternoon debugging a 404 that is a decision.
+
+export const PHASE = 1;
+
+export const OUT_OF_PHASE = {
+  modules: [
+    'M06',  // Price lists          — money
+    'M18',  // Stock and material lots
+    'M19',  // Purchase
+    'M22',  // Invoices and payments
+    'M23',  // Statements
+    'M24',  // Tickets              — support / facility
+  ],
+  logins: [
+    'accounts',
+    'inventory',
+    'purchase',
+    'operator',   // the Production Head covers the floor in phase 1
+    'support',
+  ],
+  // Guards that cannot be satisfied because the records they look for live
+  // in a module that is out. They do not quietly pass: they say so, and the
+  // sentence names the phase, so a thing that was switched off on purpose
+  // never reads as a thing that is broken.
+  guards: ['material_available'],
+};
+
+export const inPhase = (moduleKey) => !OUT_OF_PHASE.modules.includes(moduleKey);
+export const loginInPhase = (role) => !OUT_OF_PHASE.logins.includes(role);
+export const guardInPhase = (guard) => !OUT_OF_PHASE.guards.includes(guard);
 
 export const LOGIN_KEYS = LOGINS.map((l) => l.key);
 export const byKey = Object.fromEntries(LOGINS.map((l) => [l.key, l]));

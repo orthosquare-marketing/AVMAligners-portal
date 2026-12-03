@@ -36,7 +36,7 @@ nothing about HTTP. Four things live there:
 **Areas** (12) — the books of the business: access, partners, leads, sales,
 cases, approval, production, quality, stock, dispatch, money, support.
 
-**Logins** (20) over 16 roles, each with one row in `ACCESS_GRID`: twelve
+**Logins** (21) over 17 roles, each with one row in `ACCESS_GRID`: twelve
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
@@ -108,6 +108,58 @@ Moving a lead between the desks decides who is paid for it, so it belongs to
 one person: it is in `SOLE_AUTHORITY` beside judging a quality result and
 sealing an approval, and it is the Sales Program Head's.
 
+## The treating dentist, and who signs
+
+Until 03-12-2026 no dentist had a login: a dentist was a record the partner
+kept, and our in-house orthodontist sealed every medicolegal approval. Both
+halves of that changed on the same day, and they had to change together — the
+approval moved to the treating dentist, and an approval cannot be sealed by
+somebody who cannot sign in.
+
+So the treating dentist is the first outside login that is not a channel
+partner. Three things bound it:
+
+- **Their scope is their own chair**, not the partner's book: the cases on
+  their chair and the plans on those cases. A dentist who could read every
+  other dentist's patients because they share a distributor is a patient-data
+  problem wearing a convenience's clothes.
+- **The partner asks, we issue.** A channel partner holds nothing in the
+  access area and that has never bent, so the request and the creation are
+  two acts by two people. The dentist record keeps both halves: who asked,
+  and which login it became.
+- **The orthodontist still reads the queue and no longer signs.** Clinical
+  support to the dentist and the planners is their job; the responsibility
+  for the patient sits with the clinician who examined them.
+
+The channel partner stays commercial. It raises the case, uploads the
+records, follows it and closes it, and it can see where a plan has got to —
+but it dropped from Full to Write on cases, and in this grid Full is the verb
+that approves.
+
+## What phase 1 leaves out
+
+Decided 03-12-2026. Six modules are built, tested and switched off: price
+lists, stock, purchase, invoices, statements and tickets. Five logins are not
+issued: Accounts, Inventory, Purchase, Production Operator and Support.
+
+Nothing is deleted. `OUT_OF_PHASE` in the spine is a list, and phase 2 is
+that list getting shorter — a module deleted in December is a module rebuilt
+in March. Their tests still run: a suite for a held-back module opens the
+switch (`portal({ outOfPhase: [] })`) so the code stays exercised rather than
+rotting quietly behind a flag.
+
+Three things follow from it:
+
+- A held-back route answers **503 `OUT_OF_PHASE`** with a sentence naming the
+  phase. Not 404 and not 501, because a decision must never read as a fault.
+- The Production Head covers the Production Operator's moves, so the floor
+  still runs.
+- `material_available` has nothing to look at without stock, so it **stands
+  down** in `runGuards` rather than inside the guard — the guard stays a pure
+  function its own tests still exercise in full, and the permission carries a
+  note saying which checks stood down, so a check switched off on purpose can
+  never be mistaken for a check that ran and found nothing.
+
 ## Two rules that keep Admin below Super Admin
 
 1. **Reserved areas.** The access area is never granted to another role, at
@@ -115,10 +167,11 @@ sealing an approval, and it is the Sales Program Head's.
 2. **The level rule.** A user may create or change only users whose role
    level is below their own.
 
-Beyond those, two authorities belong to one role each and are not carried by
-full access: judging a quality result is the Quality Check's, and sealing an
-approval is the orthodontist's. Super Admin holds full access to both areas
-and may do neither.
+Beyond those, three authorities belong to one role each and are not carried
+by full access: judging a quality result is the Quality Check's, sealing an
+approval is the treating dentist's, and moving a lead between the sales and
+Business Development desks is the Sales Program Head's. Super Admin holds
+full access to all of those areas and may do none of them.
 
 ## Grants
 

@@ -47,6 +47,8 @@ const store = memoryStore({
     person('u-08', 'Northline Dental', 'northline@example.com', 'partner', { partner_id: 'p-northline' }),
     person('u-18', 'Accounts', 'accounts@avmsmiles.com', 'accounts'),
     person('u-09', 'Dr. A', 'ortho@avmsmiles.com', 'orthodontist'),
+    // The treating dentist, who seals the approval from 03-12-2026.
+    person('u-22', 'Dr. A. Rao', 'dentist@example.com', 'dentist', { dentist_id: 'd-1' }),
     person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
     person('u-04', 'Call Centre', 'bizdev@avmsmiles.com', 'bizdev'),
     person('u-21', 'BD Head', 'bdhead@avmsmiles.com', 'bizdev_head'),
@@ -83,16 +85,6 @@ const store = memoryStore({
       patient_name: 'Sample Patient C', cost_paise: 1980000,
       created_at: new Date('2026-11-19'), created_by: 'u-08' },
   ],
-  plans: [
-    { _id: 'pl-3', case_id: 'c-869', state: 'approved', approval_id: 'ap-1', approved_by: 'u-09' },
-    // Planted: approved with no sealed approval behind it.
-    { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
-    // A working copy, so the planner's screen has something to work on and
-    // the whole chain — build it, send it, seal it — can be walked here.
-    { _id: 'pl-10', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
-      planner_id: 'u-10', state: 'draft', setup_file: null,
-      upper_count: null, lower_count: null, attachments: [] },
-  ],
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
       white_label: false, territory: 'south', city: 'Chennai', state: 'live',
@@ -114,7 +106,8 @@ const store = memoryStore({
   dentists: [
     { _id: 'd-1', ref: 'DR-00001', partner_id: 'p-coastal', name: 'Dr. A. Rao',
       registration_number: 'TN-1234', clinic: 'ClearCoast Dental', city: 'Chennai',
-      state: 'active', created_at: new Date(), created_by: 'u-07' },
+      state: 'active', user_id: 'u-22',
+      created_at: new Date(), created_by: 'u-07' },
     { _id: 'd-2', ref: 'DR-00002', partner_id: 'p-coastal', name: 'Dr. S. Menon',
       registration_number: 'TN-4471', clinic: 'Dentique', city: 'Coimbatore',
       state: 'inactive', created_at: new Date(), created_by: 'u-07' },
@@ -137,23 +130,33 @@ const store = memoryStore({
       patient_name: 'Sample Patient C', patient_age: 44,
       consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
   ],
+  // One plans array, not two. There were two, and this object literal kept
+  // the later one — so the first, with the planner's working copy in it, was
+  // thrown away silently by the language and the dev portal quietly had one
+  // fewer plan than whoever wrote it believed.
   plans: [
-    { _id: 'pl-1', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
+    { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
       state: 'waiting_approval', planner_id: 'u-10', setup_file: 'setup-1',
       upper_count: 18, lower_count: 16, ipr_chart: { '13-12': 0.2 }, attachments: [],
       created_at: new Date('2026-11-24'), created_by: 'u-10' },
-    { _id: 'pl-3', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
+    { _id: 'pl-3', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
       state: 'approved', planner_id: 'u-10', approval_id: 'ap-1', approved_by: 'u-09',
       setup_file: 'setup-3', upper_count: 22, lower_count: 20, attachments: [],
       created_at: new Date('2026-11-19'), created_by: 'u-10' },
-    { _id: 'pl-9', case_id: 'c-877', partner_id: 'p-northline', version: 1,
+    { _id: 'pl-9', case_id: 'c-877', case_ref: 'AVM-2026-0877', partner_id: 'p-northline', dentist_id: 'd-9', version: 1,
       state: 'approved', planner_id: 'u-10', approval_id: null, approved_by: 'u-09',
       setup_file: 'setup-9', upper_count: 16, lower_count: 14, attachments: [],
       created_at: new Date('2026-11-18'), created_by: 'u-10' },
-    { _id: 'pl-2', case_id: 'c-901', partner_id: 'p-coastal', version: 1,
+    { _id: 'pl-2', case_id: 'c-901', case_ref: 'AVM-2026-0901', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
       state: 'draft', planner_id: 'u-10', setup_file: null,
       upper_count: null, lower_count: null, attachments: [],
       created_at: new Date('2026-11-25'), created_by: 'u-10' },
+    // A working copy, so the planner's screen has something to work on and
+    // the whole chain — build it, send it, seal it — can be walked here.
+    { _id: 'pl-10', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
+      planner_id: 'u-10', state: 'draft', setup_file: null,
+      upper_count: null, lower_count: null, attachments: [],
+      created_at: new Date('2026-11-26'), created_by: 'u-10' },
   ],
   approvals: [
     { _id: 'ap-1', at: new Date('2026-11-20'), plan_id: 'pl-3', plan_version: 1,

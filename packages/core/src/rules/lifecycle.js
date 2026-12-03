@@ -103,7 +103,9 @@ export function canMove(entity, record, to, user, context = {}) {
   let firstRefusal = null;
   for (const move of mine) {
     const r = runGuards(move.needs ?? [], record, context);
-    if (r.ok) return allow();
+    // The note travels back with the permission, so a caller writing an
+    // audit row can say which checks stood down for the phase.
+    if (r.ok) return r;
     if (!firstRefusal) firstRefusal = r;
   }
   return firstRefusal;

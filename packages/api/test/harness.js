@@ -44,6 +44,8 @@ export const USERS = {
   partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },
   partnerB:     { sub: 'u-08', name: 'Northline Dental', role: 'partner', level: 20, partner_id: 'p-northline' },
   orthodontist: { sub: 'u-09', name: 'Dr. A', role: 'orthodontist', level: 60 },
+  dentist:      { sub: 'u-22', name: 'Dr. Meera S.', role: 'dentist', level: 25, dentist_id: 'd-1' },
+  dentistB:     { sub: 'u-23', name: 'Dr. Other', role: 'dentist', level: 25, dentist_id: 'd-9' },
   planner:      { sub: 'u-10', name: 'Planner', role: 'planner', level: 45 },
   purchase:     { sub: 'u-11', name: 'Purchase', role: 'purchase', level: 45 },
   inventory:    { sub: 'u-12', name: 'Inventory', role: 'inventory', level: 45 },
@@ -162,7 +164,7 @@ function mustBeWritable(collection, doc) {
   }
 }
 
-export function portal({ seed = SEED } = {}) {
+export function portal({ seed = SEED, outOfPhase } = {}) {
   const store = memoryStore(seed);
 
   for (const method of ['insert', 'update']) {
@@ -193,6 +195,10 @@ export function portal({ seed = SEED } = {}) {
   const app = createApi({
     store,
     release: '0.1.0-test',
+    // A suite for a module held back from phase 1 passes outOfPhase: [] so
+    // it can still run the module end to end. The code and these tests are
+    // staying; only the switch is off.
+    ...(outOfPhase === undefined ? {} : { outOfPhase }),
     // Stood in for the signature check. The claims themselves are the real
     // shape the real token carries.
     // A name from USERS stands in for a signed token, so the route tests say

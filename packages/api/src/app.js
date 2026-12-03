@@ -15,7 +15,7 @@ import helmet from 'helmet';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-import { redact } from '@avm/core';
+import { redact, OUT_OF_PHASE } from '@avm/core';
 import { userFromClaims } from './middleware.js';
 import { meta, metaForUser } from './meta.js';
 
@@ -24,8 +24,14 @@ export function createApi({
   release = process.env.RELEASE ?? 'dev',
   verifyToken,                      // (token) => claims, or null
   webRoot = null,                   // the built front end, if there is one
+  // Modules built but held back from this phase. Defaults to the spine's own
+  // list; a test for one of those modules passes [] so it can still exercise
+  // the thing in full. Nothing here is deleted, so phase 2 is this list
+  // getting shorter and no code moving.
+  outOfPhase = OUT_OF_PHASE.modules,
 } = {}) {
   const app = express();
+  app.locals.outOfPhase = outOfPhase;
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: false }));
@@ -83,7 +89,7 @@ export function createApi({
 
   // Public. It describes the shape of the system, not anybody's data, and a
   // front end needs it before there is a session to authenticate.
-  app.get('/api/meta', (req, res) => res.json(meta({ release })));
+  app.get('/api/meta', (req, res) => res.json(meta({ release, outOfPhase })));
 
   // --- who is asking ------------------------------------------------------
 
@@ -139,7 +145,7 @@ export function createApi({
   // What this user may see of the spine, and the menu built from it.
   app.get('/api/me', (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
-    res.json(metaForUser(req.user, { release }));
+    res.json(metaForUser(req.user, { release, outOfPhase }));
   });
 
   app.mount = (fn) => { fn(app); return app; };

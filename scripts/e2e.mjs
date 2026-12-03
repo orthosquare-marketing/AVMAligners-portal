@@ -75,6 +75,17 @@ check('the spine is served', meta.data.logins?.length === LOGINS.length, {
   served: meta.data.logins?.length, expected: LOGINS.length,
 });
 check('every module is built', meta.data.modules?.every((m) => m.built));
+
+// Which modules this deployment is running. A module that is built but held
+// back from the phase is not a failure and must not be checked as if it were
+// live — but it must still refuse in the right way, which is checked below.
+const heldBack = meta.data.out_of_phase?.modules ?? [];
+const livePhase = meta.data.phase ?? 1;
+if (heldBack.length) {
+  console.log(`  note  phase ${livePhase}: ${heldBack.length} modules are built and switched off (${heldBack.join(', ')})`);
+}
+const liveModule = (key) => !heldBack.includes(key);
+
 if (meta.data.undecided?.length) {
   console.log(`  note  ${meta.data.undecided.length} settings still undecided: ${meta.data.undecided.join(', ')}`);
 }
@@ -289,7 +300,24 @@ const docsUnseen = await call('GET', '/documents?limit=5');
 check('another user cannot see the controlled documents',
   docsUnseen.status === 401, docsUnseen.status);
 
+// A held-back module answers with its own code and a sentence naming the
+// phase. This is the check that keeps a decision from ever reading as a
+// fault — it runs whether or not the modules are on.
+for (const [key, path] of [
+  ['M06', '/price-lists'], ['M18', '/lots'], ['M19', '/purchase-orders'],
+  ['M22', '/invoices'], ['M24', '/tickets'],
+]) {
+  if (liveModule(key)) continue;
+  const r = await call('GET', path, { token });
+  check(`${key} is refused as a decision, not as a fault`,
+    r.status === 503 && r.data?.code === 'OUT_OF_PHASE' && /phase/i.test(r.data?.error ?? ''),
+    { status: r.status, body: r.data });
+}
+
 // --- stock ---------------------------------------------------------------
+if (!liveModule('M18')) {
+  skip('stock and purchase', `not part of phase ${livePhase}`);
+} else {
 // On hand is counted from the lots rather than kept as a running total, so
 // this checks the count rather than a stored number: a lot that arrives adds
 // to the shelf, and one put on hold leaves it.
@@ -358,6 +386,7 @@ check('another user cannot see the lots', lotsUnseen.status === 401, lotsUnseen.
 
 const poUnseen = await call('GET', '/purchase-orders?limit=5');
 check('another user cannot see the purchase orders', poUnseen.status === 401, poUnseen.status);
+}
 
 // --- dispatch ------------------------------------------------------------
 // A box leaves our custody once, and the record of what was in it has to be
@@ -383,6 +412,9 @@ check('another user cannot see the consignments',
   consignmentsUnseen.status === 401, consignmentsUnseen.status);
 
 // --- money ---------------------------------------------------------------
+if (!liveModule('M22')) {
+  skip('money', `not part of phase ${livePhase}`);
+} else {
 // A rate is never typed onto an invoice and a statement is never stored, so
 // these check the two places that would let either of those creep back in.
 
@@ -416,6 +448,7 @@ check('another user cannot see the price lists', listsUnseen.status === 401, lis
 
 const statementUnseen = await call('GET', '/statements/does-not-exist');
 check('another user cannot see a statement', statementUnseen.status === 401, statementUnseen.status);
+}
 
 // --- the commercial end --------------------------------------------------
 // Consent, the call record, and the resolution: the three places where a
@@ -528,6 +561,9 @@ if (outboundId) {
 
 }
 
+if (!liveModule('M24')) {
+  skip('the support desk', `not part of phase ${livePhase}`);
+} else {
 const ticket = await call('POST', '/tickets', {
   token, body: { type: 'product', subject: `E2E ticket ${tag}` },
 });
@@ -548,6 +584,7 @@ if (ticketRef) {
 
 const ticketsUnseen = await call('GET', '/tickets?limit=5');
 check('another user cannot see the tickets', ticketsUnseen.status === 401, ticketsUnseen.status);
+}
 
 const territoriesUnseen = await call('GET', '/territories?limit=5');
 check('another user cannot see the territories',

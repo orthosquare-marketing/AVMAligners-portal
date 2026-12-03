@@ -35,7 +35,7 @@ const grant = (app, body, as = 'super') =>
 // --- giving and taking back ------------------------------------------------
 
 test('a grant is recorded with who gave it and why', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   const r = await call(app, 'POST', '/api/users/u-17/grant', {
     as: 'super',
     body: { module: 'M18', level: 'view', reason: 'Covering stores for a fortnight' },
@@ -53,7 +53,7 @@ test('a grant is recorded with who gave it and why', async () => {
 });
 
 test('the grant appears in the audit trail with its reason', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   await grant(app, { module: 'M18', level: 'view', reason: 'Covering stores' });
 
   const trail = store.events.filter((e) => e.action === 'user.grant');
@@ -64,7 +64,7 @@ test('the grant appears in the audit trail with its reason', async () => {
 });
 
 test('asking twice for the same module replaces rather than stacks', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   await grant(app, { module: 'M18', level: 'view', reason: 'Covering stores' });
   await grant(app, { module: 'M18', level: 'edit', reason: 'Now doing the receipts too' });
 
@@ -74,7 +74,7 @@ test('asking twice for the same module replaces rather than stacks', async () =>
 });
 
 test('a grant can be taken back, and that is recorded too', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   await grant(app, { module: 'M18', level: 'view', reason: 'Covering stores' });
 
   const out = await call(app, 'POST', '/api/users/u-17/revoke', {
@@ -88,7 +88,7 @@ test('a grant can be taken back, and that is recorded too', async () => {
 });
 
 test('taking back a grant that was never given is refused, not shrugged off', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   const out = await call(app, 'POST', '/api/users/u-17/revoke', {
     as: 'super', body: { module: 'M18' },
   });
@@ -98,7 +98,7 @@ test('taking back a grant that was never given is refused, not shrugged off', as
 // --- what a grant cannot do ------------------------------------------------
 
 test('a reason is required, and a token one will not do', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   for (const reason of ['', 'ok', 'asdf']) {
     const out = await grant(app, { module: 'M18', level: 'view', reason });
     assert.equal(out.status, 400, `"${reason}" was accepted as a reason`);
@@ -106,14 +106,14 @@ test('a reason is required, and a token one will not do', async () => {
 });
 
 test('the access area cannot be granted, even by Super Admin', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   const out = await grant(app, { module: 'M01', level: 'view', reason: 'Needs to see users' });
   assert.equal(out.status, 403);
   assert.match(out.body.error, /not granted/i);
 });
 
 test('nothing above view or edit exists', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   for (const level of ['approve', 'full', 'delete']) {
     const out = await grant(app, { module: 'M18', level, reason: 'Trying it on' });
     assert.equal(out.status, 400, `${level} was accepted`);
@@ -121,7 +121,7 @@ test('nothing above view or edit exists', async () => {
 });
 
 test('nobody widens their own access', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   // u-02 is the Admin; the harness signs in as that user for `as: 'admin'`.
   const out = await call(app, 'POST', '/api/users/u-02/grant', {
     as: 'admin',
@@ -131,7 +131,7 @@ test('nobody widens their own access', async () => {
 });
 
 test('somebody without access rights cannot hand access to anybody', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   const out = await call(app, 'POST', '/api/users/u-02/grant', {
     as: 'logistics',
     body: { module: 'M18', level: 'view', reason: 'Helping a colleague out' },
@@ -143,7 +143,7 @@ test('a grant that scope would make empty is refused, not quietly given', async 
   // A planner's work never touches stock records at all. Granting the
   // capability would leave them with a screen that answers "not found" to
   // everything, which is a worse answer than "no".
-  const { app } = portal({ seed: seed() });
+  const { app } = portal({ outOfPhase: [], seed: seed() });
   const out = await call(app, 'POST', '/api/users/u-10/grant', {
     as: 'super',
     body: { module: 'M18', level: 'view', reason: 'Covering stores for a fortnight' },
@@ -155,7 +155,7 @@ test('a grant that scope would make empty is refused, not quietly given', async 
 // --- the grant actually works ----------------------------------------------
 
 test('after a grant, the person can reach the module — and only that module', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
 
   // Before: no stock at all.
   const before = await call(app, 'GET', '/api/lots?limit=5', { as: 'logistics' });
@@ -172,7 +172,7 @@ test('after a grant, the person can reach the module — and only that module', 
 });
 
 test('a view grant does not become a write', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   await grant(app, { module: 'M18', level: 'view', reason: 'Covering stores for a fortnight' });
 
   const write = await call(app, 'POST', '/api/lots/LOT-2611-A/state', {
@@ -184,7 +184,7 @@ test('a view grant does not become a write', async () => {
 // --- the matrix ------------------------------------------------------------
 
 test('the matrix is served with every role and every module', async () => {
-  const { app, store } = portal({ seed: seed() });
+  const { app, store } = portal({ outOfPhase: [], seed: seed() });
   const out = await call(app, 'GET', '/api/roles/matrix', { as: 'super' });
   assert.equal(out.status, 200);
   assert.equal(out.body.modules.length, 25);
@@ -195,7 +195,7 @@ test('the matrix is served with every role and every module', async () => {
 });
 
 test('the access list says which modules this person can actually reach', async () => {
-  const { app } = portal({ seed: seed() });
+  const { app } = portal({ outOfPhase: [], seed: seed() });
   const { body } = await call(app, 'GET', '/api/users/u-10/access', { as: 'super' });
 
   const byModule = Object.fromEntries(body.modules.map((m) => [m.module, m]));
