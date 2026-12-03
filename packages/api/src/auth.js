@@ -70,6 +70,7 @@ export function claimsFor(user) {
     role: user.role,
     level: role.level,                 // from the spine, not from the record
     partner_id: user.partner_id ?? null,
+    dentist_id: user.dentist_id ?? null,
     territories: user.territories ?? [],
     stations: user.stations ?? [],
     ...(user.must_change_password ? { pwd: true } : {}),

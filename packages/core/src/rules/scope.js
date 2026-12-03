@@ -100,6 +100,20 @@ export function scopeFor(user, collection) {
 
     // The orthodontist sees every plan waiting for approval, and every plan
     // they have approved. Not drafts: a draft is the planner's working copy.
+    // The treating dentist sees their own chair and nothing else: the
+    // patients they treat, those patients' cases, and the plans on them.
+    //
+    // Deliberately not the partner's whole book. A dentist works through a
+    // partner commercially, but a dentist who could read every other
+    // dentist's patients because they share a distributor is a patient-data
+    // problem wearing a convenience's clothes. They see their own record so
+    // the screen can show who they are signed in as.
+    case 'own_chair':
+      if (!user.dentist_id) return MATCH_NOTHING;
+      if (!DENTIST_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      if (collection === 'dentists') return { _id: user.dentist_id };
+      return { dentist_id: user.dentist_id };
+
     case 'approval_queue':
       if (!user.id) return MATCH_NOTHING;
       if (!PLANNING_VISIBLE.includes(collection)) return MATCH_NOTHING;
@@ -142,6 +156,15 @@ export function scopeFor(user, collection) {
 // Which collections each scope may reach at all. A collection absent from the
 // list is refused outright, which is why adding a collection without thinking
 // about who sees it produces an empty page rather than an accident.
+
+// What a treating dentist's screens reach. No partner, no commercials, no
+// factory: a clinician reads the clinical record and seals the approval.
+// The clinical record and nothing else: their own dentist record, the cases
+// on their chair, and the plans on those cases. Patients are read through
+// their cases rather than directly — a patient can move between dentists over
+// the years, and a filter on one collection cannot express "whose chair is
+// this patient in now" without writing a second copy that drifts.
+const DENTIST_VISIBLE = ['dentists', 'cases', 'plans'];
 
 const PARTNER_VISIBLE = [
   'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes',

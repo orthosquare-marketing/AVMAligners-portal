@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { portal, call, SEED } from './harness.js';
 
 const seed = () => portal({
+  outOfPhase: [],
   seed: {
     ...SEED,
     plans: [
@@ -531,7 +532,7 @@ test('approving a plan moves its case to approved', async () => {
           created_at: new Date(), created_by: 'u-07' },
       ],
       plans: [
-        { _id: 'pl-waiting', case_id: 'c-waiting', partner_id: 'p-coastal', version: 1,
+        { _id: 'pl-waiting', case_id: 'c-waiting', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
           state: 'waiting_approval', setup_file: 'setup-5', upper_count: 14, lower_count: 12,
           created_at: new Date(), created_by: 'u-10' },
       ],
@@ -539,7 +540,7 @@ test('approving a plan moves its case to approved', async () => {
   });
 
   const r = await call(app, 'POST', '/api/plans/pl-waiting/approve', {
-    as: 'orthodontist',
+    as: 'dentist',
     body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -560,7 +561,7 @@ test('and the seal stands even when the case cannot follow', async () => {
           created_at: new Date(), created_by: 'u-07' },
       ],
       plans: [
-        { _id: 'pl-late', case_id: 'c-gone', partner_id: 'p-coastal', version: 2,
+        { _id: 'pl-late', case_id: 'c-gone', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
           state: 'waiting_approval', setup_file: 'setup-6', upper_count: 10, lower_count: 10,
           created_at: new Date(), created_by: 'u-10' },
       ],
@@ -568,7 +569,7 @@ test('and the seal stands even when the case cannot follow', async () => {
   });
 
   const r = await call(app, 'POST', '/api/plans/pl-late/approve', {
-    as: 'orthodontist',
+    as: 'dentist',
     body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -602,7 +603,7 @@ test('a lead names an existing territory however it is typed', async () => {
 });
 
 test('and keeps what was typed when no territory of that name exists', async () => {
-  const { app } = portal({ seed: { ...SEED, territories: [] } });
+  const { app } = portal({ outOfPhase: [], seed: { ...SEED, territories: [] } });
   const r = await call(app, 'POST', '/api/leads', {
     as: 'bizdev',
     body: { name: 'Nowhere Dental', territory: 'narnia', contact_consent: true },

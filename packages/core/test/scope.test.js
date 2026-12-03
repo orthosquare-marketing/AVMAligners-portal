@@ -103,7 +103,8 @@ test('no role is promised an area whose records its scope cannot reach', () => {
   // the matrix said could see them. Nobody reported it, because an empty
   // screen looks like an empty system.
   const sample = (role) => ({
-    role, id: 'u-x', partner_id: 'p-1', territories: ['west'], stations: ['print-1'],
+    role, id: 'u-x', partner_id: 'p-1', dentist_id: 'd-1',
+    territories: ['west'], stations: ['print-1'],
   });
 
   const collectionsByArea = {};

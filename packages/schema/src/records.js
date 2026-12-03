@@ -39,6 +39,10 @@ export const User = model('User', 'users', {
   role: { type: String, required: true, index: true },
   level: { type: Number, required: true },
   partner_id: { type: String, default: null, index: true },
+  // The dentist record this login belongs to, for a treating dentist. It is
+  // what their whole scope hangs on: no dentist_id, no cases, no plans, and
+  // nothing to seal.
+  dentist_id: { type: String, default: null, index: true },
   territories: { type: [String], default: [] },
   stations: { type: [String], default: [] },
   // Access beyond the role, one module at a time. The role is the floor and
@@ -117,6 +121,14 @@ export const Dentist = model('Dentist', 'dentists', {
   registration_number: { type: String },
   clinic: { type: String },
   city: { type: String },
+  // From 03-12-2026 a treating dentist can have a login, because the
+  // medicolegal approval is theirs and a seal needs somebody signed in to
+  // apply it. The partner asks for one; we issue it. Both halves are
+  // recorded, because "who let this clinician into the portal" is a question
+  // somebody will ask one day.
+  login_requested_at: { type: Date, default: null },
+  login_requested_by: { type: String, default: null },
+  user_id: { type: String, default: null, index: true },
 }, [
   [{ partner_id: 1, state: 1 }],
 ]);
@@ -207,6 +219,16 @@ export const Plan = model('Plan', 'plans', {
   ...PARTNER_SCOPE,
   ...TRACE,
   version: { type: Number, required: true, default: 1 },
+  // The treating dentist whose case this plan is on, copied from the case
+  // when the plan is made. The seal is theirs from 03-12-2026, so a plan has
+  // to be reachable by them, and scope is a filter on one collection — it
+  // cannot reach through to the case to find out whose chair this is.
+  dentist_id: { type: String, default: null, index: true },
+  // The case's reference, copied when the plan is made. Every screen that
+  // lists plans has to name the case, and the only thing it is allowed to
+  // show a person is the reference — never the id the database happens to
+  // use. Without this on the plan, those screens had nothing else to print.
+  case_ref: { type: String, default: null },
   planner_id: { type: String, required: true, index: true },
   setup_file: { type: String, default: null },
   ipr_chart: { type: Schema.Types.Mixed, default: null },

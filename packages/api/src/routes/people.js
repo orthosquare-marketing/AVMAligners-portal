@@ -1,9 +1,14 @@
 // Dentists and patients.
 //
-// Neither has a login. That is the 24-11 decision and it is the reason this
-// file exists at all: a dentist and a patient are records the partner keeps,
-// so that a case has a treating dentist on it and a tray has a person it was
-// made for. There is no portal for them, no app, no message.
+// A patient has no login and never will: the record exists so a tray has a
+// person it was made for. A dentist did not have one either until 03-12-2026,
+// when the medicolegal approval moved to the treating dentist — and an
+// approval cannot be sealed by somebody who cannot sign in.
+//
+// So a dentist record can now carry a login. The partner asks for one, we
+// issue it, and the record keeps both halves of that: who asked and when, and
+// which login it became. "Who let this clinician into the portal, and on
+// whose word" is a question somebody will ask one day, probably in an audit.
 //
 // Two things here are law rather than preference:
 //
@@ -50,6 +55,48 @@ export function dentistRoutes() {
     authorize('cases', 'create'),
     validate(newDentist),
     create({ entity: 'dentist', refKind: 'dentist', scopeField: 'partner_id' }));
+
+  /**
+   * The partner asks for a login for one of their dentists.
+   *
+   * It is a request and not a creation: a channel partner holds nothing in
+   * the access area, and the one rule that has never bent is that nobody
+   * outside it makes a login. So this marks the record, and somebody who
+   * does hold access issues the login afterwards.
+   */
+  r.post('/:ref/login-request',
+    authorize('cases', 'update'),
+    validate(z.object({ reason: z.string().min(5) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('dentists', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        if (found.user_id) {
+          return res.status(409).json({
+            error: 'This dentist already has a login.',
+            code: 'WRONG_STATE',
+          });
+        }
+        if (found.state !== 'active') {
+          return res.status(409).json({
+            error: 'This dentist is not active, so a login would be no use to them.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const updated = await req.db.update('dentists', { _id: found._id }, {
+          login_requested_at: new Date(),
+          login_requested_by: req.user.id,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('dentist.login_requested', 'dentist', found.ref, {
+          reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
 
   r.post('/:ref/state',
     authorize('cases', 'update'),

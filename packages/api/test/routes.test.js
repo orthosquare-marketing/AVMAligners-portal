@@ -12,7 +12,7 @@ test('GET /api/meta describes the whole system without a session', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'GET', '/api/meta');
   assert.equal(status, 200);
-  assert.equal(body.logins.length, 20);
+  assert.equal(body.logins.length, 21);
   assert.equal(body.modules.length, 25);
   assert.equal(body.registers.length, 12);
   assert.equal(body.product, 'AVMAligners');
@@ -33,15 +33,38 @@ test('the menu is built from the spine, so no screen is offered that would be re
   assert.equal(partner.logins, undefined, 'a partner was told who else exists');
 
   const mgmt = (await call(app, 'GET', '/api/me', { as: 'management' })).body;
-  assert.equal(mgmt.menu.length, 25, 'Management reads everything');
-  assert.ok(mgmt.logins.length === 20);
+  // Nineteen, not twenty-five: six modules are built and switched off for
+  // phase 1. Management reads everything that is switched on.
+  assert.equal(mgmt.menu.length, 19, 'Management reads everything in this phase');
+  assert.ok(mgmt.logins.length === 21);
+  for (const held of ['M06', 'M18', 'M19', 'M22', 'M23', 'M24']) {
+    assert.ok(!mgmt.menu.some((m) => m.key === held), `${held} is not in phase 1`);
+  }
+});
+
+test('a module held back from this phase is refused, and says it is a decision', async () => {
+  const { app } = portal();
+  const r = await call(app, 'GET', '/api/price-lists', { as: 'super' });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.code, 'OUT_OF_PHASE');
+  // Not a 404 and not a 501: somebody reading this must not go hunting for a
+  // fault that is a plan.
+  assert.match(r.body.error, /phase 1/);
+});
+
+test('with the phase switch open, everything is there again', async () => {
+  // What proves the modules are held back rather than lost.
+  const { app } = portal({ outOfPhase: [] });
+  const { body } = await call(app, 'GET', '/api/me', { as: 'management' });
+  assert.equal(body.menu.length, 25);
+  assert.equal((await call(app, 'GET', '/api/price-lists', { as: 'super' })).status, 200);
 });
 
 test('every module in the menu carries what a named gap would need', async () => {
   // Nothing is unbuilt today. When the next phase adds something, it appears
   // in the menu as a gap rather than being hidden, and this is what makes
   // sure the menu always carries the name and phase that needs.
-  const { app } = portal();
+  const { app } = portal({ outOfPhase: [] });
   const { body } = await call(app, 'GET', '/api/me', { as: 'management' });
   assert.equal(body.menu.length, 25);
   for (const m of body.menu) {

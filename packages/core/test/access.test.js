@@ -9,15 +9,20 @@ import { USERS } from './fixtures.js';
 
 // --- the shape of the spine itself -----------------------------------------
 
-test('twenty logins, each key its own', () => {
-  assert.equal(LOGINS.length, 20);
-  assert.equal(new Set(LOGIN_KEYS).size, 20);
+test('twenty-one logins, each key its own', () => {
+  assert.equal(LOGINS.length, 21);
+  assert.equal(new Set(LOGIN_KEYS).size, 21);
 });
 
-test('there is no dentist, clinic staff or patient login', () => {
-  for (const gone of ['dentist', 'clinic_staff', 'patient']) {
+test('clinic staff and patients still have no login', () => {
+  // The treating dentist gained one on 03-12-2026, because the medicolegal
+  // approval is now theirs and an approval cannot be sealed by somebody who
+  // cannot sign in. Everyone else in the clinic still reaches the portal
+  // through the channel partner.
+  for (const gone of ['clinic_staff', 'patient']) {
     assert.ok(!LOGIN_KEYS.includes(gone), `${gone} must not be a login`);
   }
+  assert.ok(LOGIN_KEYS.includes('dentist'));
 });
 
 test('distributor, channel partner and OEM are one login', () => {
@@ -72,7 +77,20 @@ test('a channel partner cannot reach the factory or the stock room', () => {
   assert.ok(!can(USERS.partnerA, 'stock', 'read').ok);
   assert.ok(!can(USERS.partnerA, 'quality', 'read').ok);
   assert.ok(!can(USERS.partnerA, 'production', 'create').ok);
-  assert.ok(can(USERS.partnerA, 'cases', 'approve').ok);  // its own cases, fully
+  assert.ok(can(USERS.partnerA, 'cases', 'create').ok);   // it raises its own cases
+});
+
+test('a channel partner raises cases but has no clinical say in them', () => {
+  // From 03-12-2026 the partner is commercial, not clinical. It opens the
+  // case, uploads the records and follows it through; what is done to the
+  // patient is between the treating dentist and our planning team.
+  assert.ok(can(USERS.partnerA, 'cases', 'create').ok);
+  assert.ok(can(USERS.partnerA, 'cases', 'update').ok);
+  assert.ok(!can(USERS.partnerA, 'cases', 'approve').ok);
+
+  // It keeps the view, so it can see where a plan has got to.
+  assert.ok(can(USERS.partnerA, 'approval', 'read').ok);
+  assert.ok(!can(USERS.partnerA, 'approval', 'create').ok);
 });
 
 test('an unknown role and an unknown area are refused, not allowed', () => {
@@ -174,9 +192,11 @@ test('Quality Check alone judges a set, at any level', async () => {
   }
 });
 
-test('the orthodontist alone seals an approval', async () => {
+test('the treating dentist alone seals an approval', async () => {
   const { hasSoleAuthority } = await import('../src/index.js');
-  assert.ok(hasSoleAuthority(USERS.orthodontist, 'approval:seal').ok);
+  assert.ok(hasSoleAuthority({ role: 'dentist' }, 'approval:seal').ok);
+  // Not our own orthodontist any more: they advise, they do not sign.
+  assert.ok(!hasSoleAuthority(USERS.orthodontist, 'approval:seal').ok);
   assert.ok(!hasSoleAuthority(USERS.super, 'approval:seal').ok);
   assert.ok(!hasSoleAuthority(USERS.planner, 'approval:seal').ok);
 });

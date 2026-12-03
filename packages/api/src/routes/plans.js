@@ -113,6 +113,11 @@ export function planRoutes() {
         const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
         if (!theCase) return res.status(400).json({ error: 'No such case.' });
         req.body.partner_id = theCase.partner_id;
+        // The treating dentist comes with the case. Without it on the plan
+        // the person who has to seal the approval cannot see the thing they
+        // are being asked to sign.
+        req.body.dentist_id = theCase.dentist_id ?? null;
+        req.body.case_ref = theCase.ref ?? null;
 
         return create({ entity: 'plan', refKind: null, scopeField: null })(req, res, next);
       } catch (e) { next(e); }
@@ -172,6 +177,19 @@ export function planRoutes() {
         const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
         if (!found) return notYours(res);
 
+        // The register names the case by its reference, never by its id — it
+        // is read by auditors and quoted down telephones. A plan made before
+        // the reference was copied onto it still has to seal correctly, so
+        // the case is the fallback rather than the id.
+        const theCase = await req.db.findOne('cases', { _id: found.case_id });
+        const caseRef = found.case_ref ?? theCase?.ref ?? null;
+        if (!caseRef) {
+          return res.status(409).json({
+            error: 'This plan is not attached to a case that can be named, so it cannot be sealed.',
+            code: 'GUARD',
+          });
+        }
+
         const print = fingerprint(approvalPayload(found));
 
         const ctx = {
@@ -189,7 +207,7 @@ export function planRoutes() {
         // R02 first. Append-only, and it refuses every update and delete.
         const sealed = await req.db.insert('approvals', {
           at: new Date(),
-          case_ref: found.case_ref ?? found.case_id,
+          case_ref: caseRef,
           plan_id: String(found._id),
           plan_version: found.version ?? 1,
           approver_name: req.user.name,
@@ -231,7 +249,6 @@ export function planRoutes() {
         // the case cannot follow, the answer says so and names the reason.
         let caseState = null;
         let caseHeld = null;
-        const theCase = await req.db.findOne('cases', { _id: found.case_id });
         if (theCase) {
           // The guard reads the plan itself, not a flag, so it is handed the
           // plan as it now stands — approved, with its seal on it.

@@ -10,19 +10,19 @@ const seed = () => portal({
   seed: {
     ...SEED,
     plans: [
-      // Ready for the orthodontist.
-      { _id: 'pl-1', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
+      // Ready for the treating dentist, whose chair c-869 is on.
+      { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
         state: 'waiting_approval', planner_id: 'u-10',
         setup_file: 'setup-1', upper_count: 18, lower_count: 16,
         ipr_chart: { '13-12': 0.2 }, attachments: [], staging: null,
         created_at: new Date('2026-11-24'), created_by: 'u-10' },
       // A draft with nothing in it.
-      { _id: 'pl-2', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
+      { _id: 'pl-2', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
         state: 'draft', planner_id: 'u-10',
         setup_file: null, upper_count: null, lower_count: null,
         created_at: new Date('2026-11-25'), created_by: 'u-10' },
       // A second plan on the same case, with the setup but no counts.
-      { _id: 'pl-5', case_id: 'c-884', partner_id: 'p-coastal', version: 2,
+      { _id: 'pl-5', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
         state: 'draft', planner_id: 'u-10',
         setup_file: 'setup-5', upper_count: null, lower_count: null,
         created_at: new Date('2026-11-26'), created_by: 'u-10' },
@@ -42,20 +42,20 @@ const APPROVE = {
 test('an approval needs the password re-entered at that moment', async () => {
   const { app } = seed();
   const { status, body } = await call(app, 'POST', '/api/plans/pl-1/approve', {
-    as: 'orthodontist',
+    as: 'dentist',
     body: { ...APPROVE, password_reentered: false },
   });
   assert.equal(status, 409);
   assert.match(body.error, /password re-entered/);
 });
 
-test('only the orthodontist approves — not the planner, not Admin', async () => {
+test('only the treating dentist approves — not the planner, not Admin, not our orthodontist', async () => {
   const { app } = seed();
   for (const who of ['planner', 'admin', 'management', 'salesHead']) {
     const r = await call(app, 'POST', '/api/plans/pl-1/approve', { as: who, body: APPROVE });
     assert.ok(r.status === 403 || r.status === 404, `${who} got ${r.status}`);
   }
-  const ok = await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'orthodontist', body: APPROVE });
+  const ok = await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
   assert.equal(ok.status, 200);
 });
 
@@ -79,7 +79,7 @@ test('a plan with no setup or no counts cannot reach approval', async () => {
 test('an approval is sealed into the register with everything it needs', async () => {
   const { app, store } = seed();
   const { status, body } = await call(app, 'POST', '/api/plans/pl-1/approve', {
-    as: 'orthodontist', body: APPROVE,
+    as: 'dentist', body: APPROVE,
   });
   assert.equal(status, 200);
   assert.equal(body.state, 'approved');
@@ -87,7 +87,7 @@ test('an approval is sealed into the register with everything it needs', async (
   const sealed = store._data.approvals.at(-1);
   assert.equal(sealed.plan_id, 'pl-1');
   assert.equal(sealed.plan_version, 1);
-  assert.equal(sealed.approver_name, 'Dr. A');
+  assert.equal(sealed.approver_name, 'Dr. Meera S.');
   assert.equal(sealed.approver_registration, 'MH-DC-44120');
   assert.equal(sealed.password_reentered, true);
   assert.equal(sealed.upper_count, 18);
@@ -105,7 +105,7 @@ test('the plan is only approved once the register row exists', async () => {
   // no approved plan, rather than an approved plan with no evidence.
   const { app, store } = seed();
   const before = store._data.approvals.length;
-  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'orthodontist', body: APPROVE });
+  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
   assert.equal(store._data.approvals.length, before + 1);
   assert.equal(store._data.plans.find((p) => p._id === 'pl-1').state, 'approved');
 });
@@ -135,14 +135,14 @@ test('the fingerprint does not depend on the order the fields arrived in', () =>
 
 test('a plan changed after approval no longer matches its approval', async () => {
   const { app, store } = seed();
-  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'orthodontist', body: APPROVE });
+  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
 
   // Somebody reaches into the database and changes the count. The portal
   // itself refuses this, but a database is a database.
   const row = store._data.plans.find((p) => p._id === 'pl-1');
   row.upper_count = 24;
 
-  const { body } = await call(app, 'GET', '/api/plans/pl-1', { as: 'orthodontist' });
+  const { body } = await call(app, 'GET', '/api/plans/pl-1', { as: 'dentist' });
   assert.equal(body.state, 'approved');
   // The screen says so rather than leaving anybody to work it out.
   assert.equal(body.approval_matches, false, 'a changed plan still matched its approval');
@@ -152,7 +152,7 @@ test('a plan changed after approval no longer matches its approval', async () =>
 
 test('an approved plan is not edited — it is superseded', async () => {
   const { app } = seed();
-  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'orthodontist', body: APPROVE });
+  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
 
   const edit = await call(app, 'POST', '/api/plans/pl-1', {
     as: 'planner', body: { upper_count: 24 },
@@ -161,13 +161,13 @@ test('an approved plan is not edited — it is superseded', async () => {
   assert.match(edit.body.error, /never edited. Supersede it/);
 
   const sup = await call(app, 'POST', '/api/plans/pl-1/state', {
-    as: 'orthodontist', body: { to: 'superseded', reason: 'refinement agreed on 30-11-2026' },
+    as: 'dentist', body: { to: 'superseded', reason: 'refinement agreed on 30-11-2026' },
   });
   assert.equal(sup.status, 200);
   assert.equal(sup.body.state, 'superseded');
 });
 
-test('a plan with the orthodontist is not edited behind their back', async () => {
+test('a plan with the treating dentist is not edited behind their back', async () => {
   const { app } = seed();
   const r = await call(app, 'POST', '/api/plans/pl-1', {
     as: 'planner', body: { upper_count: 20 },
@@ -181,7 +181,7 @@ test('approval cannot be reached through the ordinary state route', async () => 
   // is the exact fault everything here exists to prevent.
   const { app, store } = seed();
   const r = await call(app, 'POST', '/api/plans/pl-1/state', {
-    as: 'orthodontist', body: { to: 'approved' },
+    as: 'dentist', body: { to: 'approved' },
   });
   assert.equal(r.status, 400);
   assert.match(r.body.error, /sealed/);
@@ -192,7 +192,7 @@ test('approval cannot be reached through the ordinary state route', async () => 
 test('an approval can be sent back to the planner with a reason', async () => {
   const { app } = seed();
   const r = await call(app, 'POST', '/api/plans/pl-1/state', {
-    as: 'orthodontist',
+    as: 'dentist',
     body: { to: 'draft', reason: 'IPR on 13-12 is more than the enamel allows' },
   });
   assert.equal(r.status, 200);
@@ -250,11 +250,89 @@ test('the setup and the IPR chart are masked from Accounts', async () => {
 
 test('an approval is in the register and the register refuses to change it', async () => {
   const { app, store } = seed();
-  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'orthodontist', body: APPROVE });
+  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
   const sealed = store._data.approvals.at(-1);
   // There is no route anywhere that edits an approval.
   const r = await call(app, 'POST', `/api/approvals/${sealed._id}`, {
-    as: 'orthodontist', body: { upper_count: 24 },
+    as: 'dentist', body: { upper_count: 24 },
   });
   assert.equal(r.status, 404);
+});
+
+// --- the treating dentist -------------------------------------------------
+// From 03-12-2026 the seal is the treating dentist's. They are the first
+// outside login that is not a channel partner, and their scope is their own
+// chair rather than the partner's whole book.
+
+test('a treating dentist sees their own chair and nobody else\'s', async () => {
+  const { app } = seed();
+
+  const mine = await call(app, 'GET', '/api/plans/pl-1', { as: 'dentist' });
+  assert.equal(mine.status, 200);
+
+  // d-9 is another dentist, working through a different partner entirely.
+  const theirs = await call(app, 'GET', '/api/plans/pl-1', { as: 'dentistB' });
+  assert.equal(theirs.status, 404, 'a dentist reached another dentist\'s plan');
+});
+
+test('our own orthodontist advises and no longer signs', async () => {
+  const { app } = seed();
+
+  // They can still see the queue, which is what clinical support needs.
+  const seen = await call(app, 'GET', '/api/plans/pl-1', { as: 'orthodontist' });
+  assert.equal(seen.status, 200);
+
+  const sealed = await call(app, 'POST', '/api/plans/pl-1/approve', {
+    as: 'orthodontist', body: APPROVE,
+  });
+  assert.equal(sealed.status, 403);
+});
+
+test('a channel partner can watch a plan but cannot touch it', async () => {
+  const { app } = seed();
+
+  // The commercial relationship is theirs; the clinical decision is not.
+  const seen = await call(app, 'GET', '/api/plans/pl-1', { as: 'partnerA' });
+  assert.equal(seen.status, 200);
+
+  const sealed = await call(app, 'POST', '/api/plans/pl-1/approve', {
+    as: 'partnerA', body: APPROVE,
+  });
+  assert.equal(sealed.status, 403);
+
+  const sentBack = await call(app, 'POST', '/api/plans/pl-1/state', {
+    as: 'partnerA', body: { to: 'draft', reason: 'we would rather it were cheaper' },
+  });
+  assert.equal(sentBack.status, 403);
+});
+
+test('a plan carries the dentist of the case it is on', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/plans', {
+    as: 'planner',
+    body: { case_id: 'c-884', setup_file: 'setup-9', upper_count: 12, lower_count: 12 },
+  });
+  assert.equal(made.status, 201);
+  // Without this the person who has to seal it cannot see what they are
+  // being asked to sign.
+  assert.equal(made.body.dentist_id, 'd-1');
+});
+
+test('no screen is ever handed a database id for the case', async () => {
+  const { app } = seed();
+  // A case is its reference to every person who sees it. The approval queue
+  // printed case_id for months, which is an id out of the database in front
+  // of a clinician — and unreadable down a telephone.
+  const { body } = await call(app, 'GET', '/api/plans?state=waiting_approval', { as: 'dentist' });
+  for (const p of body.rows) {
+    assert.match(p.case_ref ?? '', /^AVM-\d{4}-\d{4}$/, 'a plan row carried no case reference');
+  }
+});
+
+test('the sealed approval names the case by its reference', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
+  const row = store._data.approvals.at(-1);
+  assert.match(row.case_ref, /^AVM-\d{4}-\d{4}$/);
+  assert.ok(!row.case_ref.startsWith('c-'), 'the register recorded a database id');
 });
