@@ -164,22 +164,22 @@ export function scopeFor(user, collection) {
 // their cases rather than directly — a patient can move between dentists over
 // the years, and a filter on one collection cannot express "whose chair is
 // this patient in now" without writing a second copy that drifts.
-const DENTIST_VISIBLE = ['dentists', 'cases', 'plans'];
+const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files'];
 
 const PARTNER_VISIBLE = [
-  'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes',
+  'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes', 'files',
   'consignments', 'invoices', 'payments', 'tickets', 'price_lists',
   // Its own invoice lines and receipts, so it can read its own statement.
   'invoice_lines', 'receipts', 'tracking_events',
 ];
 
-const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals'];
+const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files'];
 
 const FACTORY_VISIBLE = [
   'cases', 'plans', 'print_orders', 'batches', 'sets', 'machines',
   'material_lots', 'stock_items', 'purchase_orders', 'goods_receipts',
   'requisitions', 'boxes', 'consignments', 'quality_results',
-  'nonconformances', 'documents',
+  'nonconformances', 'documents', 'files',
   // The registers the factory writes and reads back. They carry no partner
   // commercials, so a station can see them without seeing anybody's money.
   'station_scans', 'material_issues', 'goods_receipts',

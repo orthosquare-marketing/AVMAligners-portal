@@ -136,6 +136,78 @@ records, follows it and closes it, and it can see where a plan has got to —
 but it dropped from Full to Write on cases, and in this grid Full is the verb
 that approves.
 
+## Files
+
+Six places in the portal said "file" and stored a string: case records, STL
+scans, plan setups, the pack photograph, controlled documents and partner
+papers. The spine even carried a `scan_file` lifecycle with a 180-day
+retention, written against a model that did not exist. Nothing held a byte
+until 03-12-2026.
+
+The bytes now go into **GridFS, in the same Atlas cluster in Mumbai** as
+every other record. Not because a database is the best place for a 200 MB
+video — it is not — but because the whole DPDP position rests on where the
+data sits, and this way there is one region, one set of backups, one access
+rule and no second account for anybody to create. `packages/api/src/files.js`
+is four methods with two implementations, so moving to object storage later
+is a third implementation and not a rewrite of every route.
+
+**Everything streams.** The portal runs on a 512 MB instance and accepts a
+200 MB video; reading one into memory to check it is the instance gone. So
+nothing ever holds a whole file — which means the real size is only known
+once it has arrived, and the check happens three times: the declared length
+first, to refuse the obvious cases cheaply; the stream cut off at the cap;
+and what actually arrived at the end. **A refused upload stores nothing.**
+Half a refused file in a 512 MB database is worse than no file.
+
+**A file inherits the scope of what it hangs off**, and is authorised in that
+thing's area — a pack photograph is dispatch's, a patient record is cases'.
+Nothing is reachable by knowing an id.
+
+**Counted, not copied.** A case's records are the files that exist; the case
+no longer keeps a list of their names, and a box no longer keeps a note
+saying a pack photograph was taken. Both of those could say yes while the
+drawer was empty.
+
+### The 512 MB
+
+Everything shares one budget — records, registers, the audit trail and the
+files. A full cluster cannot write an audit event, and a portal that cannot
+write its audit trail has to stop rather than carry on quietly. So uploads
+are refused at 90%, the screen says what is left before anybody picks a
+file, and each kind has a cap of its own.
+
+As of 03-12-2026 that budget is the free Atlas tier. Videos and STL will not
+live inside it for long: one case with photographs, a scan and a video is a
+substantial share of it. Raising the tier is a number in `STORAGE` and a
+change on the Atlas side; nothing in the code moves.
+
+### Retention
+
+`scripts/retention.mjs`, run on a schedule — not a timer inside the web
+process, which on a free instance that spins down would run when somebody
+happened to be using the portal and not otherwise. It reads the settings the
+spine has carried since it was written: archived after 30 days, flagged at
+166, and at 180 the bytes are removed.
+
+The state is `expired`, not `deleted`. The record stays — what was uploaded,
+by whom and when is part of the case history — and only the file goes.
+Nothing in this portal is ever deleted, and a state called deleted on a row
+that survives is a lie. A file on `held` is never swept: that is a decision
+somebody made, and no arithmetic overrules it.
+
+## Who raises a case
+
+The treating dentist, from 03-12-2026. They open it, add the patient, upload
+the records and say when the records are complete; they approve the plan and
+close the case at the end. It is one act rather than a whole area, so it sits
+in `SOLE_AUTHORITY` beside the seal rather than being expressed by moving
+letters around the grid.
+
+The channel partner keeps the account, the roster of dentists and their
+patients, the money and the delivery, and reads every case it is billed for.
+It does not start treatment.
+
 ## What phase 1 leaves out
 
 Decided 03-12-2026. Six modules are built, tested and switched off: price

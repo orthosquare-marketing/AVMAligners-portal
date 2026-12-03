@@ -165,7 +165,7 @@ test('the mask is in the list as well as the record', async () => {
 test('a case is created with a reference the portal allocates', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner' },
   });
   assert.equal(status, 201);
@@ -176,7 +176,7 @@ test('a case is created with a reference the portal allocates', async () => {
 test('a partner_id in the body is ignored — it comes from the session', async () => {
   const { app, store } = portal();
   const { body } = await call(app, 'POST', '/api/cases', {
-    as: 'partnerA',
+    as: 'dentist',
     body: {
       patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       partner_id: 'p-northline',          // somebody filing against another partner
@@ -189,7 +189,7 @@ test('a partner_id in the body is ignored — it comes from the session', async 
 test('a state in the body is ignored — the lifecycle decides', async () => {
   const { app, store } = portal();
   const { body } = await call(app, 'POST', '/api/cases', {
-    as: 'partnerA',
+    as: 'dentist',
     body: {
       patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       state: 'approved',                  // skipping straight past planning
@@ -201,7 +201,7 @@ test('a state in the body is ignored — the lifecycle decides', async () => {
 test('two cases created in the same second get different references', async () => {
   const { app } = portal();
   const mk = () => call(app, 'POST', '/api/cases', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { patient_id: 'pt-x', dentist_id: 'd-1', supply_type: 'full', product: 'aligner' },
   });
   const [a, b] = await Promise.all([mk(), mk()]);
@@ -211,13 +211,13 @@ test('two cases created in the same second get different references', async () =
 test('a body that is not right is refused in plain words', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { patient_id: 'pt-9', supply_type: 'sideways' },
   });
   assert.equal(status, 400);
   assert.equal(body.error, 'Some of that is not right.');
   const fields = body.details.map((d) => d.field).sort();
-  assert.deepEqual(fields, ['dentist_id', 'product', 'supply_type']);
+  assert.deepEqual(fields, ['product', 'supply_type']);
 });
 
 test('Management may read a case and may not create one', async () => {
@@ -236,7 +236,7 @@ test('Management may read a case and may not create one', async () => {
 test('a case moves when it should, and the trail records it', async () => {
   const { app, store } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { to: 'records_complete' },
   });
   assert.equal(status, 200);
@@ -246,14 +246,14 @@ test('a case moves when it should, and the trail records it', async () => {
   assert.equal(event.action, 'case.state');
   assert.equal(event.before, 'created');
   assert.equal(event.after, 'records_complete');
-  assert.equal(event.actor_id, 'u-07');
+  assert.equal(event.actor_id, 'u-22');
   assert.equal(event.release, '0.1.0-test');
 });
 
 test('the case with no prescription is refused, and told why', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases/AVM-2026-0901/state', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { to: 'records_complete' },
   });
   assert.equal(status, 409);
@@ -263,7 +263,7 @@ test('the case with no prescription is refused, and told why', async () => {
 test('a move this role does not make is 403, not 409', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { to: 'in_production' },
   });
   assert.equal(status, 403);
@@ -273,7 +273,7 @@ test('a move this role does not make is 403, not 409', async () => {
 test('a state the entity never has is refused', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { to: 'shipped' },
   });
   assert.equal(status, 409);
@@ -284,7 +284,7 @@ test('a move on another partner case reads as absent', async () => {
   const { app, store } = portal();
   const before = store._data.cases.find((c) => c.ref === 'AVM-2026-0877').state;
   const { status } = await call(app, 'POST', '/api/cases/AVM-2026-0877/state', {
-    as: 'partnerA',
+    as: 'dentist',
     body: { to: 'approved' },
   });
   assert.equal(status, 404);
@@ -295,7 +295,7 @@ test('a refused move writes nothing and leaves no audit event', async () => {
   const { app, store } = portal();
   const n = store.events.length;
   await call(app, 'POST', '/api/cases/AVM-2026-0901/state', {
-    as: 'partnerA', body: { to: 'records_complete' },
+    as: 'dentist', body: { to: 'records_complete' },
   });
   assert.equal(store._data.cases.find((c) => c.ref === 'AVM-2026-0901').state, 'created');
   assert.equal(store.events.length, n, 'a refusal wrote an audit event');
@@ -304,7 +304,7 @@ test('a refused move writes nothing and leaves no audit event', async () => {
 test('saying nothing about which state is a 400, not a guess', async () => {
   const { app } = portal();
   const { status } = await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
-    as: 'partnerA', body: {},
+    as: 'dentist', body: {},
   });
   assert.equal(status, 400);
 });
@@ -337,21 +337,21 @@ test('health says which store it is running on', async () => {
 test('the audit trail records what happened and who did it', async () => {
   const { app } = portal();
   await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
-    as: 'partnerA', body: { to: 'records_complete' },
+    as: 'dentist', body: { to: 'records_complete' },
   });
 
   const { status, body } = await call(app, 'GET', '/api/audit', { as: 'admin' });
   assert.equal(status, 200);
   const e = body.rows.find((x) => x.action === 'case.state');
   assert.ok(e, 'the state change is not in the trail');
-  assert.equal(e.actor_id, 'u-07');
+  assert.equal(e.actor_id, 'u-22');
   assert.equal(e.release, '0.1.0-test');
 });
 
 test('what happened to one record, oldest first', async () => {
   const { app } = portal();
   await call(app, 'POST', '/api/cases/AVM-2026-0884/state', {
-    as: 'partnerA', body: { to: 'records_complete' },
+    as: 'dentist', body: { to: 'records_complete' },
   });
   const { body } = await call(app, 'GET', '/api/audit/case/AVM-2026-0884', { as: 'admin' });
   assert.equal(body.ref, 'AVM-2026-0884');

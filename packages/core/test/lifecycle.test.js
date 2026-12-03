@@ -26,11 +26,16 @@ test('there is no delete anywhere — every ending is a state', () => {
       assert.notEqual(m.to, 'deleted_record', `${entity} has a delete`);
     }
   }
-  // The one 'deleted' state in the system is a scan file after 180 days,
-  // which is a retention rule, not a user deleting a record.
-  assert.ok(statesOf('scan_file').includes('deleted'));
-  assert.ok(!statesOf('case').includes('deleted'));
-  assert.ok(!statesOf('invoice').includes('deleted'));
+  // Not even the retention rule deletes a record. A file past 180 days goes
+  // to 'expired': the bytes are removed, and what was uploaded, by whom and
+  // when stays on the case history. Nothing in this portal is ever deleted,
+  // which is why no lifecycle anywhere has a state that says it is.
+  assert.ok(statesOf('scan_file').includes('expired'));
+  for (const entity of Object.keys(LIFECYCLES)) {
+    for (const state of statesOf(entity)) {
+      assert.ok(!/^delet/.test(state), `${entity} can be deleted (${state})`);
+    }
+  }
 });
 
 // --- the four refusals, in the order a person reads them -------------------
@@ -114,12 +119,17 @@ test('a complete approval passes', () => {
 // --- the planted faults, one by one ---------------------------------------
 
 test('a case with no prescription cannot be marked records complete', () => {
-  const r = canMove('case', CASES.noRx, 'records_complete', USERS.partnerA);
+  const r = canMove('case', CASES.noRx, 'records_complete', USERS.dentist, { record_count: 2 });
   assert.match(r.reason, /no prescription/);
 });
 
 test('a case with nothing uploaded cannot be marked records complete', () => {
-  const r = canMove('case', CASES.noRecords, 'records_complete', USERS.partnerB);
+  // Counted from the files that exist. The case used to carry a list of
+  // record names, so a case could say it had records while the drawer was
+  // empty — which is the fault this portal's count-it-do-not-copy-it rule
+  // exists to prevent.
+  const r = canMove('case', CASES.ok, 'records_complete', USERS.dentist, { record_count: 0 });
+  assert.ok(!r.ok);
   assert.match(r.reason, /No records have been uploaded/);
 });
 
@@ -174,7 +184,8 @@ test('a box with no pack photograph is not closed', () => {
 });
 
 test('a box with failed sets is not closed, and the count is named', () => {
-  const r = canMove('box', { ...BOXES.building, pack_photo: 'ph' }, 'closed', USERS.dispatch, {
+  const r = canMove('box', BOXES.building, 'closed', USERS.dispatch, {
+    pack_photo_count: 1,
     quality_results: [{ result: 'pass' }, { result: 'reject' }, { result: 'reject' }],
   });
   assert.match(r.reason, /2 sets did not pass quality/);
@@ -234,11 +245,11 @@ test('a state change that needs a reason refuses a blank one', () => {
 // --- the patch the move produces ------------------------------------------
 
 test('a move returns a patch and an audit event, and writes nothing itself', () => {
-  const r = move('case', CASES.ok, 'records_complete', USERS.partnerA, { now: NOW });
+  const r = move('case', CASES.ok, 'records_complete', USERS.dentist, { now: NOW, record_count: 2 });
   assert.ok(r.ok);
   assert.equal(r.patch.state, 'records_complete');
   assert.equal(r.patch.state_changed_at, NOW);
-  assert.equal(r.patch.state_changed_by, 'u-07');
+  assert.equal(r.patch.state_changed_by, 'u-22');
   assert.equal(r.audit.before, 'created');
   assert.equal(r.audit.after, 'records_complete');
   // The readable reference, not the database id — that is what a person
@@ -252,9 +263,14 @@ test('a move returns a patch and an audit event, and writes nothing itself', () 
 // --- what the interface draws ---------------------------------------------
 
 test('next states offers only what this user could do', () => {
+  // The dentist raises the case and says its records are complete; the
+  // partner no longer does either.
+  const forDentist = nextStates('case', CASES.ok, USERS.dentist, { now: NOW }).map((x) => x.to);
+  assert.ok(forDentist.includes('records_complete'));
+  assert.ok(!forDentist.includes('in_production'));
+
   const forPartner = nextStates('case', CASES.ok, USERS.partnerA, { now: NOW }).map((x) => x.to);
-  assert.ok(forPartner.includes('records_complete'));
-  assert.ok(!forPartner.includes('in_production'));
+  assert.ok(!forPartner.includes('records_complete'), 'the partner was offered a clinical move');
 
   const forAccounts = nextStates('case', CASES.ok, USERS.accounts, { now: NOW });
   assert.equal(forAccounts.length, 0, 'Accounts moves no case');
@@ -266,7 +282,7 @@ test('Super Admin may make any move, because otherwise it can move nothing', () 
   // Every `by` list names the desk that owns the move, and none of them names
   // super_admin. Without an explicit rule the one account that has to be able
   // to unstick anything could not move a case out of 'created'.
-  assert.ok(canMove('case', CASES.ok, 'records_complete', USERS.super).ok);
+  assert.ok(canMove('case', CASES.ok, 'records_complete', USERS.super, { record_count: 2 }).ok);
   assert.ok(canMove('partner', { ...PARTNERS.coastal, state: 'live' }, 'on_hold', USERS.super,
     { reason: 'a reason long enough' }).ok);
   assert.ok(canMove('batch', { state: 'open' }, 'printing', USERS.super, {
@@ -288,7 +304,7 @@ test('Super Admin still cannot seal an approval', () => {
 
 test('the guards still apply to Super Admin', () => {
   // Being able to make the move is not being able to skip the conditions.
-  const r = canMove('case', CASES.noRx, 'records_complete', USERS.super);
+  const r = canMove('case', CASES.noRx, 'records_complete', USERS.super, { record_count: 2 });
   assert.ok(!r.ok);
   assert.match(r.reason, /no prescription/);
 });

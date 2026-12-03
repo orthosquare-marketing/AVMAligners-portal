@@ -9,6 +9,7 @@
     "@avm/core": "*",
     "@avm/schema": "*",
     "bcryptjs": "^3.0.3",
+    "busboy": "^1.6.0",
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.5",
     "helmet": "^8.0.0",

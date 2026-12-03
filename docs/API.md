@@ -72,6 +72,35 @@ offer from this and never from a role name.
 | GET | `/api/roles` · `/api/roles/matrix` | the grid, as the screen draws it |
 | GET | `/api/audit` · `/api/audit/:entity/:ref` | append-only; there is no route that writes one |
 
+## Files
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/files` | filterable by `kind`, `case_id`, `plan_id`, `box_id`, `state` |
+| GET | `/api/files/capacity` | what is left, and what each kind accepts |
+| POST | `/api/files?kind=&of=` | one file, multipart, streamed |
+| GET | `/api/files/:id/content` | the bytes |
+| POST | `/api/files/:id/state` | hold a file, or let it go again |
+
+Kinds: `record`, `scan`, `video` (of a case), `setup` (of a plan),
+`pack_photo` (of a box), `document`, `partner_doc`. Each has its own cap and
+its own list of content types; `GET /capacity` returns them.
+
+A file inherits the scope of the thing it hangs off and is authorised in that
+thing's area — a pack photograph is dispatch's, a patient record is cases'.
+Nothing is reachable by knowing an id.
+
+Refusals: **400** unknown kind or no parent named · **403** not your area ·
+**404** the parent is not yours · **413** too big, or empty · **415** wrong
+content type · **507** no room left. A refused upload stores nothing: a
+half-written file in a 512 MB database is worse than no file.
+
+Retention is in the settings and run by `scripts/retention.mjs`. A file past
+`scan_retention_days` goes to `expired` — the bytes are removed and the
+record of what was uploaded, by whom and when stays, because that is part of
+the case history. `GET /:id/content` on one answers **410**. A file on
+`held` is never swept.
+
 ## Partners — M05, M08
 
 | Method | Path | Purpose |
@@ -89,7 +118,7 @@ A live account is not edited through the onboarding door.
 | Method | Path | Purpose |
 |---|---|---|
 | GET/POST | `/api/dentists` · `/api/patients` | and `/:ref/state` |
-| GET/POST | `/api/cases` · `/:ref` · `/:ref/state` | |
+| GET/POST | `/api/cases` · `/:ref` · `/:ref/state` | raising one is the treating dentist's alone |
 | GET/POST | `/api/plans` · `/:ref` · `/:ref/state` | |
 | POST | `/api/plans/:ref/approve` | the seal |
 

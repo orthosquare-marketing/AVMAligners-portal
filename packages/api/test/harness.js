@@ -22,6 +22,8 @@ import { ticketRoutes, documentRoutes } from '../src/routes/support.js';
 import { planRoutes } from '../src/routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from '../src/routes/commercial.js';
 import { dentistRoutes, patientRoutes } from '../src/routes/people.js';
+import { fileRoutes } from '../src/routes/files.js';
+import { memoryFiles } from '../src/files.js';
 import { verifyAccess } from '../src/auth.js';
 
 // A real secret, only ever used by the tests, and bcrypt turned down so the
@@ -63,7 +65,7 @@ export const SEED = {
     {
       _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',
       patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: 'rx-884', records: ['scan-u', 'scan-l'],
+      prescription: 'rx-884',
       patient_name: 'Sample Patient A', cost_paise: 1850000, machine_id: 'm-t1',
       created_at: new Date('2026-11-20'), created_by: 'u-07',
     },
@@ -71,20 +73,20 @@ export const SEED = {
     {
       _id: 'c-901', ref: 'AVM-2026-0901', partner_id: 'p-coastal', state: 'created',
       patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: null, records: ['scan-u', 'scan-l'],
+      prescription: null,
       created_at: new Date('2026-11-21'), created_by: 'u-07',
     },
     // Another partner's case. Nothing Coastal does may ever reach it.
     {
       _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline', state: 'in_planning',
       patient_id: 'pt-3', dentist_id: 'd-9', supply_type: 'phased', product: 'aligner',
-      prescription: 'rx-877', records: ['scan-u'], plan_id: 'pl-9',
+      prescription: 'rx-877', plan_id: 'pl-9',
       created_at: new Date('2026-11-19'), created_by: 'u-08',
     },
     {
       _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal', state: 'approved',
       patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: 'rx-869', records: ['scan-u', 'scan-l'], plan_id: 'pl-3',
+      prescription: 'rx-869', plan_id: 'pl-3',
       created_at: new Date('2026-11-18'), created_by: 'u-07',
     },
   ],
@@ -92,6 +94,38 @@ export const SEED = {
     { _id: 'pl-3', case_id: 'c-869', state: 'approved', approval_id: 'ap-1', approved_by: 'u-09' },
     // Marked approved, carrying no sealed approval.
     { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
+  ],
+  // The chairs. A dentist raises the case now, so a portal with no dentist
+  // record is a portal where nobody can start one.
+  dentists: [
+    { _id: 'd-1', ref: 'DR-00001', partner_id: 'p-coastal', name: 'Dr. A. Rao',
+      registration_number: 'TN-1234', clinic: 'ClearCoast Dental', city: 'Chennai',
+      state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-07' },
+    { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
+      registration_number: 'DL-7781', clinic: 'Northline Clinic', city: 'Delhi',
+      state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-08' },
+  ],
+  // The records themselves. A case's drawer is these rows and nothing else:
+  // the case no longer carries a list of their names, so a case with records
+  // is a case with files.
+  files: [
+    { _id: 'f-884-u', kind: 'record', filename: 'upper.jpg', content_type: 'image/jpeg',
+      size_bytes: 2048, sha256: 'a'.repeat(64), case_id: 'c-884', partner_id: 'p-coastal',
+      dentist_id: 'd-1', state: 'uploaded', created_at: new Date('2026-11-20'), created_by: 'u-07' },
+    { _id: 'f-884-l', kind: 'record', filename: 'lower.jpg', content_type: 'image/jpeg',
+      size_bytes: 2048, sha256: 'b'.repeat(64), case_id: 'c-884', partner_id: 'p-coastal',
+      dentist_id: 'd-1', state: 'uploaded', created_at: new Date('2026-11-20'), created_by: 'u-07' },
+    // The planted fault on c-901 is the missing prescription, so its records
+    // are here: one fault per case, or a test proves nothing in particular.
+    { _id: 'f-901-u', kind: 'record', filename: 'upper.jpg', content_type: 'image/jpeg',
+      size_bytes: 2048, sha256: 'c'.repeat(64), case_id: 'c-901', partner_id: 'p-coastal',
+      dentist_id: 'd-1', state: 'uploaded', created_at: new Date('2026-11-21'), created_by: 'u-07' },
+    { _id: 'f-869-u', kind: 'record', filename: 'upper.jpg', content_type: 'image/jpeg',
+      size_bytes: 2048, sha256: 'd'.repeat(64), case_id: 'c-869', partner_id: 'p-coastal',
+      dentist_id: 'd-1', state: 'uploaded', created_at: new Date('2026-11-18'), created_by: 'u-07' },
+    { _id: 'f-877-u', kind: 'record', filename: 'upper.jpg', content_type: 'image/jpeg',
+      size_bytes: 2048, sha256: 'e'.repeat(64), case_id: 'c-877', partner_id: 'p-northline',
+      dentist_id: 'd-9', state: 'uploaded', created_at: new Date('2026-11-19'), created_by: 'u-08' },
   ],
   quality_results: [],
   audit_events: [],
@@ -166,6 +200,9 @@ function mustBeWritable(collection, doc) {
 
 export function portal({ seed = SEED, outOfPhase } = {}) {
   const store = memoryStore(seed);
+  // The same four methods the real one has, holding the bytes in memory, so
+  // a test can upload a real file and read it back without a database.
+  const files = memoryFiles();
 
   for (const method of ['insert', 'update']) {
     const inner = store[method].bind(store);
@@ -178,6 +215,7 @@ export function portal({ seed = SEED, outOfPhase } = {}) {
   // Every audit event the requests wrote, so a test can assert the trail
   // exists rather than taking it on trust.
   store.events = [];
+  store.files = files;
   store.audit = async (e) => {
     // The memory store keeps whatever it is handed, so an audit payload the
     // real register would refuse used to pass every check here and throw on
@@ -194,6 +232,7 @@ export function portal({ seed = SEED, outOfPhase } = {}) {
 
   const app = createApi({
     store,
+    files,
     release: '0.1.0-test',
     // A suite for a module held back from phase 1 passes outOfPhase: [] so
     // it can still run the module end to end. The code and these tests are
@@ -216,6 +255,7 @@ export function portal({ seed = SEED, outOfPhase } = {}) {
   app.use('/api/audit', auditRoutes());
   app.use('/api/partners', partnerRoutes());
   app.use('/api/dentists', dentistRoutes());
+  app.use('/api/files', fileRoutes());
   app.use('/api/patients', patientRoutes());
   app.use('/api/cases', caseRoutes());
   app.use('/api/plans', planRoutes());
@@ -264,6 +304,73 @@ export async function call(app, method, url, { as, body } = {}) {
     let json;
     try { json = JSON.parse(text); } catch { json = { raw: text }; }
     return { status: res.status, body: json };
+  } finally {
+    server.close();
+  }
+}
+
+/**
+ * Upload a real file, as multipart, over a real socket.
+ *
+ * The upload path streams and never holds a whole file, so a test that
+ * stubbed the stream would be testing something else entirely. This posts
+ * actual bytes at an actual listening server, which is the only way the
+ * busboy limits, the hash and the clean-up on refusal are exercised at all.
+ */
+export async function upload(app, url, { as, bytes, filename, contentType, note } = {}) {
+  const { createServer } = await import('node:http');
+  const server = createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const { port } = server.address();
+  const boundary = '----avmtest' + Math.random().toString(16).slice(2);
+
+  const head = Buffer.from(
+    `--${boundary}\r\n`
+    + `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n`
+    + `Content-Type: ${contentType}\r\n\r\n`,
+  );
+  const mid = note
+    ? Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\n${note}`)
+    : Buffer.alloc(0);
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+  const payload = Buffer.concat([head, bytes, mid, tail]);
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+      method: 'POST',
+      headers: {
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+        'content-length': String(payload.length),
+        ...(as ? { authorization: `Bearer ${as}` } : {}),
+      },
+      body: payload,
+    });
+    const text = await res.text();
+    let json;
+    try { json = JSON.parse(text); } catch { json = { raw: text }; }
+    return { status: res.status, body: json };
+  } finally {
+    server.close();
+  }
+}
+
+/** The same, for reading the bytes back out. */
+export async function download(app, url, { as } = {}) {
+  const { createServer } = await import('node:http');
+  const server = createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const { port } = server.address();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+      headers: as ? { authorization: `Bearer ${as}` } : {},
+    });
+    const buf = Buffer.from(await res.arrayBuffer());
+    return {
+      status: res.status,
+      bytes: buf,
+      contentType: res.headers.get('content-type'),
+      disposition: res.headers.get('content-disposition'),
+    };
   } finally {
     server.close();
   }

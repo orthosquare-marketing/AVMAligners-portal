@@ -36,13 +36,16 @@ const CLASSES = {
             'quality', 'inventory', 'purchase', 'dispatch'],
 
   // The treatment itself: prescription, setup, IPR chart, clinical notes.
-  // Planning and the partner who sent it. Nobody else, which is what
-  // "Accounts sees no clinical content beyond the case reference" means.
-  clinical: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist'],
+  // Planning, the partner, and from 03-12-2026 the treating dentist — who
+  // wrote the prescription and has to be shown what they are sealing. A
+  // clinician reading their own patient's case through a mask was the
+  // sharpest sign that the dentist had been bolted on rather than let in.
+  clinical: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist', 'dentist'],
 
   // Who the patient is. Held as narrowly as the treatment, because under the
-  // DPDP Act the fewer places it appears the better.
-  patient: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist'],
+  // DPDP Act the fewer places it appears the better — and the dentist is the
+  // one person in the chain who has met them.
+  patient: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist', 'dentist'],
 
   // Terms: credit limit, discount, which price list. A partner sees its own
   // terms — scope already stops it seeing anybody else's.

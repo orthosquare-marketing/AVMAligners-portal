@@ -48,7 +48,7 @@ export const get = () => async (req, res, next) => {
  * body: a partner_id arriving in a request body is somebody trying to file a
  * record against another partner.
  */
-export const create = ({ entity, refKind, scopeField, initialState }) => async (req, res, next) => {
+export const create = ({ entity, refKind, scopeField, initialState, fixed }) => async (req, res, next) => {
   try {
     const now = new Date();
     const doc = { ...req.body };
@@ -74,6 +74,12 @@ export const create = ({ entity, refKind, scopeField, initialState }) => async (
 
     if (scopeField === 'partner_id') doc.partner_id = req.user.partner_id;
     if (scopeField === 'owner_id') doc.owner_id = req.user.id;
+
+    // Fields the route worked out for itself, applied after the body has
+    // been stripped. A case raised by a dentist carries the partner from
+    // their chair rather than from their token, because a dentist has no
+    // partner on their token and should not be asked to type one.
+    if (fixed) Object.assign(doc, await (typeof fixed === 'function' ? fixed(req) : fixed));
 
     if (refKind && REFS[refKind]) {
       // seqKey, not a year on everything: a reference with no year in its

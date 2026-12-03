@@ -19,7 +19,7 @@
 
 import React, { useEffect, useState } from 'react';
 
-import { get, post } from '../api.js';
+import { get, post, uploadFile, downloadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import { useRows, Table, Field, Refusal, Done, state, MASK } from '../common.jsx';
@@ -30,16 +30,25 @@ const money = (paise) => (paise === MASK || paise == null ? '—' : formatMoney(
 
 /** What the case lifecycle allows, by who is asking. */
 const MOVES = {
-  created: [{ to: 'records_complete', word: 'ui.recordsComplete', roles: ['partner'] }],
+  // The treating dentist took the clinical end of the case on 03-12-2026:
+  // they raise it, upload the records, and say when the records are done.
+  created: [{ to: 'records_complete', word: 'ui.recordsComplete', roles: ['dentist'] }],
   records_complete: [{ to: 'in_planning', word: 'ui.sendToPlanning', roles: ['planner', 'admin', 'super_admin'] }],
   in_planning: [],
   approved: [{ to: 'in_production', word: 'ui.startProduction', roles: ['production_head', 'super_admin'] }],
   in_production: [],
-  dispatched: [{ to: 'in_treatment', word: 'ui.treatmentStarted', roles: ['partner', 'logistics', 'super_admin'] }],
-  in_treatment: [{ to: 'closed', word: 'ui.closeCase', roles: ['partner', 'admin', 'super_admin'] }],
+  dispatched: [{ to: 'in_treatment', word: 'ui.treatmentStarted', roles: ['dentist', 'partner', 'logistics', 'super_admin'] }],
+  in_treatment: [{ to: 'closed', word: 'ui.closeCase', roles: ['dentist', 'admin', 'super_admin'] }],
 };
 
 const CANCELLABLE = ['created', 'records_complete', 'in_planning'];
+
+// What a case's drawer can hold, and the accept attribute each needs.
+const CASE_FILES = [
+  { kind: 'record', word: 'ui.kindRecord', accept: 'image/jpeg,image/png,image/heic,application/pdf' },
+  { kind: 'scan', word: 'ui.kindScan', accept: '.stl,application/zip,application/octet-stream' },
+  { kind: 'video', word: 'ui.kindVideo', accept: 'video/mp4,video/quicktime' },
+];
 
 // ---------------------------------------------------------------------------
 // M10 · Cases and records
@@ -58,7 +67,9 @@ export function Cases({ me }) {
   const nameOf = (c) => {
     if (c.patient_name) return c.patient_name;
     const p = patients.rows?.find((x) => String(x._id) === String(c.patient_id));
-    return p ? `${p.patient_code} — ${p.patient_name}` : (c.patient_id ?? '—');
+    // Never the id. A patient this reader cannot look up is a line left
+    // out, not a database key put in front of somebody.
+    return p ? `${p.patient_code} — ${p.patient_name}` : '—';
   };
 
   const role = me?.me?.role;
@@ -157,11 +168,9 @@ function NewCase({ onDone, onCancel }) {
   const [refusal, setRefusal] = useState(null);
 
   const [patientId, setPatientId] = useState('');
-  const [dentistId, setDentistId] = useState('');
   const [newPatient, setNewPatient] = useState(null);
-  const [newDentist, setNewDentist] = useState(null);
   const [form, setForm] = useState({
-    supply_type: 'full', product: 'aligner', prescription: '', records: '', needed_by: '',
+    supply_type: 'full', product: 'aligner', prescription: '', needed_by: '',
   });
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -184,24 +193,16 @@ function NewCase({ onDone, onCancel }) {
         guardian_name: newPatient.guardian_name?.trim() || null,
         consent: Boolean(newPatient.consent),
       };
-      const dentistBody = newDentist && {
-        name: newDentist.name.trim(),
-        registration_number: newDentist.registration_number?.trim() || undefined,
-        clinic: newDentist.clinic?.trim() || undefined,
-        city: newDentist.city?.trim() || undefined,
-      };
-
       const p = patientId || (await post('/patients', patientBody))._id;
-      const d = dentistId || (await post('/dentists', dentistBody))._id;
 
-      const records = form.records.split(',').map((s) => s.trim()).filter(Boolean);
+      // The dentist comes from the signed-in chair, not from this form:
+      // a dentist works through exactly one partner, and asking them to
+      // pick is asking them to get the billing wrong.
       const out = await post('/cases', {
         patient_id: String(p),
-        dentist_id: String(d),
         supply_type: form.supply_type,
         product: form.product.trim(),
         prescription: form.prescription.trim() || null,
-        records,
         needed_by: form.needed_by || null,
       });
       onDone(`${out.ref} — ${t('ui.caseOpened')}`);
@@ -242,49 +243,9 @@ function NewCase({ onDone, onCancel }) {
 
         {newPatient && <NewPatientFields value={newPatient} onChange={setNewPatient} />}
 
-        <Field label={t('ui.dentist')} htmlFor="c-dentist">
-          <select
-            id="c-dentist"
-            value={newDentist ? 'new' : dentistId}
-            onChange={(e) => {
-              if (e.target.value === 'new') {
-                setDentistId('');
-                setNewDentist({ name: '', registration_number: '', clinic: '', city: '' });
-              } else { setNewDentist(null); setDentistId(e.target.value); }
-            }}
-          >
-            <option value="">{t('ui.chooseDentist')}</option>
-            <option value="new">{t('ui.aNewDentist')}</option>
-            {dentists.rows?.map((d) => (
-              <option key={d._id} value={d._id}>{d.name}{d.clinic ? ` — ${d.clinic}` : ''}</option>
-            ))}
-          </select>
-        </Field>
-
-        {newDentist && (
-          <>
-            <Field label={t('col.name')} htmlFor="c-dname">
-              <input
-                id="c-dname" required minLength={2} value={newDentist.name}
-                onChange={(e) => setNewDentist({ ...newDentist, name: e.target.value })}
-              />
-            </Field>
-            <div className="formrow">
-              <Field label={t('col.clinic')} htmlFor="c-dclinic">
-                <input
-                  id="c-dclinic" value={newDentist.clinic}
-                  onChange={(e) => setNewDentist({ ...newDentist, clinic: e.target.value })}
-                />
-              </Field>
-              <Field label={t('col.city')} htmlFor="c-dcity">
-                <input
-                  id="c-dcity" value={newDentist.city}
-                  onChange={(e) => setNewDentist({ ...newDentist, city: e.target.value })}
-                />
-              </Field>
-            </div>
-          </>
-        )}
+        {/* The dentist is whoever is signed in. A treating dentist raises
+            their own cases, so asking them to pick a dentist from a list is
+            asking them to get it wrong. */}
       </div>
 
       {/* 2 · what is being asked for */}
@@ -309,13 +270,13 @@ function NewCase({ onDone, onCancel }) {
         </Field>
       </div>
 
-      {/* 3 · the records */}
+      {/* 3 · the records
+          They are uploaded onto the case once it exists, because a file has
+          to hang off something. The case opens without them and cannot be
+          marked complete until they are actually there. */}
       <div className="step mt">
         <h3>{t('ui.stepRecords')}</h3>
-        <Field label={t('col.records')} htmlFor="c-records" hint={t('ui.recordsHint')}>
-          <input id="c-records" value={form.records} onChange={set('records')} />
-        </Field>
-        <p className="hint">{t('ui.recordsCanFollow')}</p>
+        <p className="hint">{t('ui.recordsAfterOpening')}</p>
       </div>
 
       <Refusal>{refusal}</Refusal>
@@ -368,6 +329,139 @@ function NewPatientFields({ value, onChange }) {
 }
 
 /** One case: what it is, where it has got to, and what may happen next. */
+/**
+ * A case's drawer: what has been uploaded, and the control to add more.
+ *
+ * It streams the file straight at the API with XMLHttpRequest rather than
+ * fetch, for one reason: fetch cannot report how far a 200 MB video has got,
+ * and an upload with no progress is an upload people cancel and start again.
+ *
+ * The capacity is asked for first and shown, because the portal runs on a
+ * 512 MB database and "upload failed" after two minutes of a video is the
+ * worst possible way to learn there was no room.
+ */
+function CaseFiles({ caseId, role, onChanged }) {
+  const [rows, setRows] = useState(null);
+  const [room, setRoom] = useState(null);
+  const [kind, setKind] = useState('record');
+  const [busy, setBusy] = useState(0);
+  const [refusal, setRefusal] = useState(null);
+
+  const mayAdd = ['dentist', 'super_admin'].includes(role);
+
+  const load = async () => {
+    try {
+      const [list, capacity] = await Promise.all([
+        get(`/files?case_id=${encodeURIComponent(caseId)}&limit=100`),
+        get('/files/capacity'),
+      ]);
+      setRows(list.rows ?? []);
+      setRoom(capacity);
+    } catch (err) {
+      setRefusal(err.message);
+    }
+  };
+
+  useEffect(() => { if (caseId) load(); }, [caseId]);
+
+  const send = async (file) => {
+    setRefusal(null);
+    setBusy(1);
+    try {
+      await uploadFile(
+        `/files?kind=${kind}&of=${encodeURIComponent(caseId)}`,
+        file,
+        (pct) => setBusy(Math.max(1, pct)),
+      );
+      await load();
+      onChanged(t('ui.fileUploaded'));
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(0);
+    }
+  };
+
+  const sizes = room?.kinds?.find((k) => k.key === kind);
+  const full = room?.level === 'full';
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.theRecords')}</h3>
+
+      <Refusal>{refusal}</Refusal>
+
+      {rows && rows.length === 0 && <p className="hint">{t('ui.nothingUploadedYet')}</p>}
+
+      {rows && rows.length > 0 && (
+        <Table head={[
+          { label: 'File' }, { label: 'Kind' }, { label: 'Size', num: true },
+          { label: 'Uploaded' }, { label: 'State' }, { label: 'Action' },
+        ]}>
+          {rows.map((f) => (
+            <tr key={f._id}>
+              <td>{f.filename}</td>
+              <td>{t(`ui.kind${f.kind.charAt(0).toUpperCase()}${f.kind.slice(1)}`, f.kind)}</td>
+              <td className="num">{Math.max(1, Math.round(f.size_bytes / 1024))} KB</td>
+              <td>{f.created_at ? formatDate(f.created_at) : '—'}</td>
+              <td>{state(f.state)}</td>
+              <td>
+                {f.state === 'expired'
+                  ? <span className="muted">{t('ui.retentionPassed')}</span>
+                  : (
+                    <button
+                      type="button"
+                      className="plain small"
+                      onClick={() => downloadFile(`/files/${f._id}/content`, f.filename)
+                        .catch((err) => setRefusal(err.message))}
+                    >
+                      {t('ui.download')}
+                    </button>
+                  )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+
+      {mayAdd && (
+        <div className="mt">
+          <div className="formrow">
+            <Field label={t('col.kind')} htmlFor="f-kind">
+              <select id="f-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+                {CASE_FILES.map((k) => (
+                  <option key={k.kind} value={k.kind}>{t(k.word)}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t('ui.chooseFile')} htmlFor="f-file">
+              <input
+                id="f-file"
+                type="file"
+                disabled={busy > 0 || full}
+                accept={CASE_FILES.find((k) => k.kind === kind)?.accept}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) send(f); e.target.value = ''; }}
+              />
+            </Field>
+          </div>
+
+          {/* Said before anybody picks a file, not after. */}
+          {sizes && (
+            <p className="hint">
+              {t('ui.upToSize')} {Math.round(sizes.max_bytes / (1024 * 1024))} MB.
+              {room?.level === 'nearly_full'
+                ? ` ${t('ui.storageNearlyFull')}`
+                : ''}
+            </p>
+          )}
+          {full && <p className="hint"><b>{t('ui.storageFull')}</b></p>}
+          {busy > 0 && <p className="hint">{t('ui.uploading')} {busy}%</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function OneCase({ theCase, patientName, role, onChanged, onClose }) {
   const [c, setC] = useState(theCase);
   const [refusal, setRefusal] = useState(null);
@@ -377,7 +471,7 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
 
   const moves = (MOVES[c?.state] ?? []).filter((m) => m.roles.includes(role));
   const mayCancel = CANCELLABLE.includes(c?.state)
-    && ['partner', 'admin', 'super_admin'].includes(role);
+    && ['dentist', 'admin', 'super_admin'].includes(role);
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -412,10 +506,12 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
         <div><dt>{t('col.supply')}</dt><dd>{t(SUPPLY[c?.supply_type] ?? '', c?.supply_type ?? '—')}</dd></div>
         <div><dt>{t('col.product')}</dt><dd>{c?.product ?? '—'}</dd></div>
         <div><dt>{t('col.prescription')}</dt><dd>{c?.prescription ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
-        <div><dt>{t('col.records')}</dt><dd>{(c?.records ?? []).length || <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+
         <div><dt>{t('col.needed_by')}</dt><dd>{c?.needed_by ? formatDate(c.needed_by) : '—'}</dd></div>
         <div><dt>{t('col.plan')}</dt><dd>{c?.plan_id ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
       </dl>
+
+      <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
 
       {/* What happens next, and who it is waiting on. */}
       <div className="step mt">

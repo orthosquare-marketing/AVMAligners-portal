@@ -51,8 +51,13 @@ export const GUARDS = {
 
   // --- cases and plans -----------------------------------------------------
 
-  records_present: (rec) =>
-    rec?.records?.length
+  // Counted from the files that exist, not from a list of names kept beside
+  // them. The case used to carry a `records` array of strings that nothing
+  // checked against anything: a case could say it had records while the
+  // drawer was empty, which is the exact shape of fault this portal's rule
+  // about counting rather than copying exists to prevent.
+  records_present: (rec, ctx) =>
+    (ctx?.record_count ?? 0) > 0
       ? allow()
       : g('No records have been uploaded for this case.'),
 
@@ -151,8 +156,9 @@ export const GUARDS = {
 
   // --- dispatch ------------------------------------------------------------
 
-  pack_photo_present: (rec) =>
-    rec?.pack_photo
+  // The photograph itself, not a note saying one was taken.
+  pack_photo_present: (rec, ctx) =>
+    (ctx?.pack_photo_count ?? 0) > 0
       ? allow()
       : g('A box is not closed without a photograph of what went into it.'),
 
