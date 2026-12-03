@@ -51,6 +51,40 @@ export function mayWork(user, lead) {
   };
 }
 
+/**
+ * May this person hand a lead to a named member of the desk it is on?
+ *
+ * The head of that desk may, because the head is the only person who sees
+ * the whole board rather than their own list, and the program head may on
+ * both desks. Decided 03-12-2026: a lead arriving from marketing is given to
+ * a caller by name rather than left for whoever opens it first, so that
+ * there is always somebody answerable for it.
+ *
+ * A caller may not hand their own lead to somebody else. That is not a
+ * tidiness rule — a desk where work can be pushed sideways is a desk where
+ * the hard leads end up with whoever is least able to refuse them.
+ */
+export function mayAssign(user, lead) {
+  if (user?.role === BOTH_DESKS) return { ok: true };
+
+  const on = lead?.desk ?? 'bizdev';
+  const head = { bizdev: 'bizdev_head', sales: 'sales_head' }[on];
+  if (user?.role === head) return { ok: true };
+
+  return {
+    ok: false,
+    code: 'NOT_YOURS_TO_ASSIGN',
+    reason: on === 'bizdev'
+      ? 'Handing a lead to a caller is the Business Development Head\'s, or the Sales Program Head\'s.'
+      : 'Handing a lead to a sales member is the Sales Head\'s, or the Sales Program Head\'s.',
+  };
+}
+
+/** Is this role on this desk? Who a lead may be handed to. */
+export function onDesk(role, desk) {
+  return (DESK[desk] ?? []).includes(role);
+}
+
 /** May this person move a lead from one desk to the other? One person may. */
 export function mayTransfer(user) {
   const who = SOLE_AUTHORITY['leads:transfer'];

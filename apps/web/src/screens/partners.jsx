@@ -301,6 +301,25 @@ function AddPartner({ onDone, onCancel }) {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState(null);
 
+  // The enquiries this person can see that were won and have not become an
+  // account yet. Naming the one this account came out of is what carries the
+  // credit — both desks, as settled on 02-12-2026 — onto the account. The
+  // API has always accepted it; until now no screen ever offered it, so
+  // every account raised by hand arrived with its credit blank.
+  const [won, setWon] = useState([]);
+  const [fromLead, setFromLead] = useState('');
+
+  React.useEffect(() => {
+    let live = true;
+    get('/leads?limit=200')
+      .then((out) => {
+        if (!live) return;
+        setWon((out.rows ?? []).filter((l) => l.state === 'won'));
+      })
+      .catch(() => { if (live) setWon([]); });
+    return () => { live = false; };
+  }, []);
+
   const set = (k) => (e) => setForm({
     ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
   });
@@ -321,6 +340,7 @@ function AddPartner({ onDone, onCancel }) {
         nda: form.nda.trim() || null,
         brand_profile: form.brand_profile.trim() || null,
         supply_type_default: form.supply_type_default,
+        from_lead: fromLead || undefined,
       });
       onDone(`${out.ref} — ${out.name}`);
     } catch (err) {
@@ -338,6 +358,37 @@ function AddPartner({ onDone, onCancel }) {
       <Field label={t('col.name')} htmlFor="p-name">
         <input id="p-name" required minLength={2} value={form.name} onChange={set('name')} />
       </Field>
+
+      {won.length > 0 && (
+        <Field label={t('ui.fromWhichEnquiry')} htmlFor="p-lead" hint={t('ui.fromWhichEnquiryHint')}>
+          <select
+            id="p-lead"
+            value={fromLead}
+            onChange={(e) => {
+              setFromLead(e.target.value);
+              // The enquiry already carries the name, the city and the
+              // territory somebody typed once; retyping them here is how two
+              // spellings of one distributor get onto two records.
+              const l = won.find((x) => x._id === e.target.value);
+              if (l) {
+                setForm((f) => ({
+                  ...f,
+                  name: f.name.trim() || l.name || '',
+                  city: f.city.trim() || l.city || '',
+                  territory: f.territory.trim() || l.territory || '',
+                }));
+              }
+            }}
+          >
+            <option value="">{t('ui.noEnquiry')}</option>
+            {won.map((l) => (
+              <option key={l._id} value={l._id}>
+                {l.city ? `${l.name} — ${l.city}` : l.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
 
       <Field label={t('col.type')} htmlFor="p-type" hint={t('ui.typeIsFixed')}>
         <select id="p-type" value={form.type} onChange={set('type')}>

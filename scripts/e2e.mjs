@@ -634,6 +634,82 @@ if (outboundId) {
     partnerFromLead.data);
 }
 
+// --- the two roads out of a qualified lead --------------------------------
+// Decided 03-12-2026. The distributor wants a visit, so the program head
+// sends the lead to sales; or no visit is needed and Business Development
+// closes it and raises the account itself.
+const inboundId = inbound.data?._id;
+const bdHeadToken = await signIn('bdhead@avmsmiles.com', PASSWORD);
+
+if (!inboundId || !bdHeadToken) {
+  skip('the Business Development road', 'no sample Business Development head to sign in as');
+} else {
+  const handed = await call('POST', `/leads/${inboundId}/assign`, {
+    token: bdHeadToken, body: { owner_id: 'u-04' },
+  });
+  check('the desk head hands a lead to a caller by name',
+    handed.status === 200 && handed.data.owner_id === 'u-04', handed.data);
+
+  const sideways = await call('POST', `/leads/${inboundId}/assign`, {
+    token: bdToken, body: { owner_id: 'u-21' },
+  });
+  check('a caller cannot push their own lead onto somebody else',
+    sideways.status === 403 && sideways.data.code === 'NOT_YOURS_TO_ASSIGN', sideways.data);
+
+  const wrongDesk = await call('POST', `/leads/${inboundId}/assign`, {
+    token: bdHeadToken, body: { owner_id: 'u-06' },
+  });
+  check('and never to somebody on the other desk',
+    wrongDesk.status === 409 && wrongDesk.data.code === 'OTHER_DESK', wrongDesk.data);
+
+  const roster = await call('GET', '/leads/desk-members?desk=bizdev', { token: bdToken });
+  check('the desk roster is not handed to somebody who cannot assign',
+    roster.status === 403, roster.status);
+
+  await call('POST', `/leads/${inboundId}/call`, {
+    token: bdToken, body: { outcome: 'interested', note: 'wants to start' },
+  });
+  await call('POST', `/leads/${inboundId}/state`, { token: bdToken, body: { to: 'contacted' } });
+  await call('POST', `/leads/${inboundId}/state`, { token: bdToken, body: { to: 'qualified' } });
+
+  // Two ways this is refused, and both are right: a sales member cannot see
+  // another desk's lead at all, so it is a 404 before any rule is consulted;
+  // somebody whose scope does reach it is stopped by the desk rule itself.
+  const pulled = await call('POST', `/leads/${inboundId}/accept`, { token: salesToken });
+  check('sales cannot take an inbound lead without the program head',
+    pulled.status === 404 || (pulled.status === 409 && pulled.data.code === 'OTHER_DESK'),
+    pulled.data);
+
+  const won = await call('POST', `/leads/${inboundId}/state`, {
+    token: bdToken, body: { to: 'won' },
+  });
+  check('Business Development closes a lead that needs no visit',
+    won.status === 200 && won.data.state === 'won', won.data);
+
+  const stillMine = await call('GET', '/leads?limit=100', { token: bdToken });
+  check('and still sees it after winning it',
+    (stillMine.data?.rows ?? []).some((l) => l._id === inboundId), stillMine.status);
+
+  const raised = await call('POST', '/partners', {
+    token: bdToken,
+    body: {
+      name: `E2E BD Account ${tag}`, type: 'channel_partner',
+      territory: 'West', city: 'Nagpur', from_lead: inboundId,
+    },
+  });
+  check('the caller raises the account, credited to their desk',
+    raised.status === 201 && (raised.data?.credit_desks ?? []).includes('bizdev'),
+    raised.data);
+
+  if (raised.data?.ref) {
+    const theirLive = await call('POST', `/partners/${raised.data.ref}/state`, {
+      token: bdToken, body: { to: 'live' },
+    });
+    check('but cannot make it live',
+      [403, 409].includes(theirLive.status), theirLive.status);
+  }
+}
+
 }
 
 if (!liveModule('M24')) {

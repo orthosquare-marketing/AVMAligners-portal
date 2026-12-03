@@ -71,19 +71,36 @@ export function scopeFor(user, collection) {
       }
       return { owner_id: user.id };
 
-    // Business Development sees the leads on its own desk, and only until one
-    // is qualified and handed to sales. The desk test is what keeps the call
-    // centre's board clear of the field's outbound list.
+    // Business Development sees the leads on its own desk while they are
+    // being worked, which keeps the call centre's board clear of the field's
+    // outbound list — plus, whatever state it is in, any lead that is
+    // actually theirs.
+    //
+    // That second half arrived with the 03-12-2026 road: where a distributor
+    // needs no visit, the caller closes the lead themselves and opens the
+    // account. Without it the lead vanished from their screen at the moment
+    // they won it, which is the one moment they have a reason to look at it.
+    // The account they raised is theirs to see for the same reason, and only
+    // theirs: raising one does not make the desk's whole book visible.
     case 'own_enquiries':
-      if (collection !== 'leads') return MATCH_NOTHING;
-      return { desk: 'bizdev', state: { $in: ['new', 'contacted', 'qualified'] } };
+      if (!user.id) return MATCH_NOTHING;
+      if (!BIZDEV_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      if (collection === 'partners') return { owner_id: user.id };
+      return {
+        desk: 'bizdev',
+        $or: [{ state: { $in: ['new', 'contacted', 'qualified'] } }, { owner_id: user.id }],
+      };
 
     // The head of the Business Development desk sees the desk's whole board,
     // in every state, plus the leads the desk nurtured and handed on — those
     // are the desk's shared credit, and a head who cannot see them cannot
-    // answer for the month.
+    // answer for the month. The same credit is what reaches the accounts:
+    // the ones this desk sourced or nurtured, and no others.
     case 'leads_desk':
-      if (collection !== 'leads') return MATCH_NOTHING;
+      if (!BIZDEV_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      if (collection === 'partners') {
+        return { $or: [{ sourced_desk: 'bizdev' }, { credit_desks: 'bizdev' }] };
+      }
       return { $or: [{ desk: 'bizdev' }, { nurtured_desks: 'bizdev' }] };
 
     // A planner sees cases assigned to them, plus anything in a planning
@@ -204,6 +221,11 @@ const MONEY_VISIBLE = [
 // Territories and targets. A sales head sees their own; Admin and Management
 // see all of them.
 const SALES_VISIBLE = ['territories', 'leads', 'partners'];
+
+// What the Business Development desk reaches. Leads, and the partner
+// accounts that came out of them — not territories, which are the sales
+// desk's own division of the country and nothing the call centre sets.
+const BIZDEV_VISIBLE = ['leads', 'partners'];
 
 const SUPPORT_VISIBLE = [
   'tickets', 'assets', 'partners', 'cases', 'boxes', 'nonconformances',

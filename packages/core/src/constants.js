@@ -113,11 +113,16 @@ const GRID = {
   super_admin:     'FFFFFFFFFFFF',
   admin:           'FFRRRRRRRRFF',
   management:      'RRRRRRRRRRRR',
-  bizdev:          '--F---------',
+  // W on partners, not F. Decided 03-12-2026: where a distributor needs no
+  // visit, Business Development closes the lead themselves and raises the
+  // account — so they must be able to open one and fill it in. Making it
+  // live stays out of reach, which is what W means and what the partner
+  // lifecycle's `by` list says in the other direction.
+  bizdev:          '-WF---------',
   // The head of the desk may do what the desk may do. What makes the role a
   // head is scope — the desk's whole board instead of one caller's list — not
   // a wider letter here.
-  bizdev_head:     '--F---------',
+  bizdev_head:     '-WF---------',
   // A sales head's scope is their own territories, and scope reaches only
   // partners, leads and territories there. The row used to promise R on
   // cases, production, dispatch, money and support as well, and every one of
@@ -331,8 +336,19 @@ export const LIFECYCLES = {
       // to both desks without letting either reach into the other's board.
       { from: ['new'], to: 'contacted', by: DESKS },
       { from: ['contacted'], to: 'qualified', by: DESKS, needs: ['lead_has_outcome'] },
-      { from: ['qualified'], to: 'with_sales', by: ['bizdev', 'bizdev_head', 'sales_head', 'sales_program_head'], needs: ['lead_accepted'] },
+      // Two roads out of qualified, decided 03-12-2026.
+      //
+      // The distributor needs a visit: the lead crosses to the sales desk,
+      // and only the program head makes that crossing — see mayTransfer. By
+      // the time this move is made the lead is already on the sales desk, so
+      // the names here are the sales desk's own.
+      { from: ['qualified'], to: 'with_sales', by: ['sales_head', 'sales_member', 'sales_program_head'], needs: ['lead_accepted'] },
       { from: ['with_sales'], to: 'won', by: ['sales_head', 'sales_member', 'sales_program_head'] },
+      // No visit needed: Business Development closes it themselves, without
+      // the lead ever touching sales. The desk rule still applies, so this
+      // only reaches a lead their own desk holds, and the call history has
+      // to be there — a lead cannot be won by somebody who never rang it.
+      { from: ['qualified'], to: 'won', by: ['bizdev', 'bizdev_head', 'sales_program_head'], needs: ['lead_has_outcome'] },
       { from: ['new', 'contacted', 'qualified', 'with_sales'], to: 'lost', by: DESKS, needs: ['reason_given'] },
     ],
   },
