@@ -129,16 +129,23 @@ const GRID = {
   sales_head:      '-FFF--------',
   sales_program_head: '-FFFRRRRRRRR',
   sales_member:    '-WWF--------',
-  // A partner raises cases and follows them; a partner does not decide
-  // treatment. The row said Full on cases, which in this grid is the verb
-  // that approves. Dropping it to Write is the whole of "no clinical say":
-  // they still create the case, upload the records and close it out, and
-  // they keep Read on approval so they can see where a plan has got to.
+  // Commercial, not clinical. On 03-12-2026 the case itself moved to the
+  // treating dentist — they raise it, upload the records and approve the
+  // plan — and the partner's part is the account, the money and the
+  // delivery.
+  //
+  // The row still says Write on cases because the partner keeps the roster
+  // that lives in that book: their dentists and those dentists' patients.
+  // What they may no longer do is raise a case, and that is one act rather
+  // than a whole area, so it is in SOLE_AUTHORITY below and not expressed by
+  // taking a letter away from this row. Full would be the verb that
+  // approves, and that is not theirs either.
   partner:         '-R--WR---RRW',
-  // The treating dentist: Read on cases so they can see the case and its
-  // plan, Full on approval because the seal is theirs. Nothing else — they
-  // are a clinician, not a user of the factory.
-  dentist:         '----RF------',
+  // The treating dentist drives the clinical side end to end: Write on cases
+  // to raise one, add the patient and upload the records, and Full on
+  // approval because the seal is theirs. Nothing else — a clinician, not a
+  // user of the factory.
+  dentist:         '----WF------',
   // The orthodontist no longer approves. From 03-12-2026 the seal is the
   // treating dentist's, and our orthodontist's job is clinical support to
   // them and to the planners. Read on approval keeps the queue visible so
@@ -200,6 +207,11 @@ export const SOLE_AUTHORITY = {
   // who is paid for it. That is one person's call, and on 02-12-2026 it was
   // put with the program head rather than with either desk.
   'leads:transfer': 'sales_program_head',
+  // Raising a case. The clinician who examined the patient opens the case,
+  // because everything that follows — the records, the prescription, the
+  // approval — is theirs to answer for. The partner keeps the account and
+  // the roster; it does not start treatment.
+  'case:raise': 'dentist',
 };
 
 export function hasSoleAuthority(user, act) {
@@ -370,14 +382,18 @@ export const LIFECYCLES = {
     states: ['created', 'records_complete', 'in_planning', 'approved',
              'in_production', 'dispatched', 'in_treatment', 'closed', 'cancelled'],
     moves: [
-      { from: ['created'], to: 'records_complete', by: ['partner'], needs: ['records_present', 'prescription_present'] },
+      // The dentist who examined the patient is the one who can say the
+      // records are complete, because they are the records they took.
+      { from: ['created'], to: 'records_complete', by: ['dentist'], needs: ['records_present', 'prescription_present'] },
       { from: ['records_complete'], to: 'in_planning', by: ['planner', 'admin'] },
       { from: ['in_planning'], to: 'approved', by: ['dentist'], needs: ['plan_approved'] },
       { from: ['approved'], to: 'in_production', by: ['production_head'], needs: ['plan_approved'] },
       { from: ['in_production'], to: 'dispatched', by: ['dispatch'], needs: ['quality_passed'] },
-      { from: ['dispatched'], to: 'in_treatment', by: ['partner', 'logistics'] },
-      { from: ['in_treatment'], to: 'closed', by: ['partner', 'admin'] },
-      { from: ['created', 'records_complete', 'in_planning'], to: 'cancelled', by: ['admin', 'partner'], needs: ['reason_given'] },
+      // The partner handles the delivery, so either of them can say the trays
+      // reached the chair; only the dentist can say the treatment is done.
+      { from: ['dispatched'], to: 'in_treatment', by: ['dentist', 'partner', 'logistics'] },
+      { from: ['in_treatment'], to: 'closed', by: ['dentist', 'admin'] },
+      { from: ['created', 'records_complete', 'in_planning'], to: 'cancelled', by: ['admin', 'dentist'], needs: ['reason_given'] },
     ],
   },
 
@@ -526,16 +542,111 @@ export const LIFECYCLES = {
     ],
   },
 
+  // The retention lifecycle, and it governs every uploaded file and not only
+  // a scan: a photograph of a patient's mouth is the same kind of thing as
+  // their STL under the DPDP Act, and giving each kind its own lifecycle
+  // would be four chances to forget one.
+  //
+  // A file is deleted by the sweep, not by a person pressing a button on a
+  // record somebody else is relying on. `held` is the exception: a file
+  // somebody has asked us to keep — a complaint, a dispute, a regulator —
+  // stops moving until that is lifted.
   scan_file: {
     start: 'uploaded',
-    states: ['uploaded', 'archived', 'flagged', 'held', 'deleted'],
+    // 'expired', not 'deleted': the record stays — what was uploaded, by
+    // whom and when is part of the case history — and only the bytes go.
+    // Nothing in this portal is deleted, and a state called deleted on a row
+    // that survives is a lie that a schema test rightly refuses.
+    states: ['uploaded', 'archived', 'flagged', 'held', 'expired'],
     moves: [
       { from: ['uploaded'], to: 'archived', by: ['*'] },
       { from: ['archived'], to: 'flagged', by: ['*'] },
       { from: ['flagged'], to: 'held', by: ['admin'], needs: ['reason_given'] },
-      { from: ['flagged'], to: 'deleted', by: ['*'] },
+      { from: ['uploaded', 'archived'], to: 'held', by: ['admin'], needs: ['reason_given'] },
+      { from: ['held'], to: 'archived', by: ['admin'], needs: ['reason_given'] },
+      { from: ['flagged'], to: 'expired', by: ['*'] },
     ],
   },
+};
+
+// ---------------------------------------------------------------------------
+// 5a. Files
+// ---------------------------------------------------------------------------
+// Six places in the portal said "file" and stored a string. These are the
+// kinds, what may be uploaded as each, and how big one may be.
+//
+// The caps are not arbitrary and they are not advice: the whole portal runs
+// on a 512 MB Atlas tier as of 03-12-2026, shared with every record in it,
+// and a database that fills up stops being able to write the audit trail.
+// So a cap refused here is cheaper than a cluster that is full.
+//
+// `mime` is the list a browser is allowed to send. It is checked against the
+// bytes' own signature as well, because a content type in a request header
+// is a claim by whoever is uploading.
+
+export const FILE_KINDS = {
+  record: {
+    name: 'Patient record',
+    of: 'case',
+    max_bytes: 25 * 1024 * 1024,
+    mime: ['image/jpeg', 'image/png', 'image/heic', 'application/pdf'],
+    note: 'Intraoral and extraoral photographs, OPG and ceph.',
+  },
+  scan: {
+    name: 'Scan',
+    of: 'case',
+    max_bytes: 150 * 1024 * 1024,
+    mime: ['model/stl', 'application/sla', 'application/octet-stream', 'application/zip'],
+    note: 'STL and the archives they arrive in.',
+  },
+  video: {
+    name: 'Video',
+    of: 'case',
+    max_bytes: 200 * 1024 * 1024,
+    mime: ['video/mp4', 'video/quicktime', 'video/x-matroska'],
+    note: 'Clinical video. The largest thing the portal accepts, by far.',
+  },
+  setup: {
+    name: 'Treatment setup',
+    of: 'plan',
+    max_bytes: 150 * 1024 * 1024,
+    mime: ['model/stl', 'application/sla', 'application/octet-stream', 'application/zip', 'application/pdf'],
+    note: 'What the planner produced and the dentist is asked to approve.',
+  },
+  pack_photo: {
+    name: 'Pack photograph',
+    of: 'box',
+    max_bytes: 15 * 1024 * 1024,
+    mime: ['image/jpeg', 'image/png', 'image/heic'],
+    note: 'What was in the box as it was closed. A box does not close without one.',
+  },
+  document: {
+    name: 'Controlled document',
+    of: 'document',
+    max_bytes: 30 * 1024 * 1024,
+    mime: ['application/pdf'],
+    note: 'Work instructions and procedures, as issued.',
+  },
+  partner_doc: {
+    name: 'Partner paper',
+    of: 'partner',
+    max_bytes: 30 * 1024 * 1024,
+    mime: ['application/pdf', 'image/jpeg', 'image/png'],
+    note: 'Onboarding papers: agreement, registration, tax.',
+  },
+};
+
+export const FILE_KIND_KEYS = Object.keys(FILE_KINDS);
+
+// How full the database may get before uploads stop. Below this the portal
+// keeps working and says it is nearly full; above it, uploads are refused
+// and everything else still runs — which is the point of refusing early
+// rather than finding out when a write fails.
+export const STORAGE = {
+  // The free Atlas tier. Change this with the tier, in one place.
+  budget_bytes: 512 * 1024 * 1024,
+  warn_at: 0.75,
+  refuse_at: 0.90,
 };
 
 // ---------------------------------------------------------------------------

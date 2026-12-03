@@ -76,3 +76,89 @@ export async function api(method, path, body, retry = true) {
 
 export const get = (p) => api('GET', p);
 export const post = (p, b) => api('POST', p, b);
+
+/**
+ * Upload one file, with progress.
+ *
+ * XMLHttpRequest rather than fetch, for one reason: fetch cannot report how
+ * far a 200 MB video has got, and an upload with no progress is an upload
+ * people cancel and start again.
+ *
+ * The token lives in memory here and nowhere else, so this is the only place
+ * that can attach it — a screen cannot reach into storage for one, because
+ * there is nothing there to reach for.
+ */
+export function uploadFile(path, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const send = (retry) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${BASE}${path}`);
+      if (accessToken) xhr.setRequestHeader('authorization', `Bearer ${accessToken}`);
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+      };
+
+      xhr.onload = async () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch { /* not json */ }
+
+        if (xhr.status === 401 && retry) {
+          if (await refresh()) return send(false);
+          onSignOut();
+        }
+        if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+
+        // The API's own sentence, which says what to do about it.
+        const err = new Error(data.error || 'The upload did not complete.');
+        err.status = xhr.status;
+        err.code = data.code;
+        return reject(err);
+      };
+
+      xhr.onerror = () => reject(new Error('The upload did not complete.'));
+
+      const body = new FormData();
+      body.append('file', file);
+      xhr.send(body);
+    };
+    send(true);
+  });
+}
+
+/**
+ * Fetch a file's bytes and hand them to the browser as a download.
+ *
+ * A plain link cannot carry the token, so this fetches with it and saves
+ * what comes back. That does mean the whole file passes through memory on
+ * the way: fine for a photograph, heavy for a 200 MB video, and the reason
+ * to move the bytes to object storage with signed links when files outgrow
+ * the database.
+ */
+export async function downloadFile(path, filename) {
+  const go = async (retry) => {
+    const res = await fetch(`${BASE}${path}`, {
+      headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {},
+    });
+    if (res.status === 401 && retry) {
+      if (await refresh()) return go(false);
+      onSignOut();
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'That file could not be fetched.');
+    }
+    return res.blob();
+  };
+
+  const blob = await go(true);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'download';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Let the click start before the URL is taken away again.
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

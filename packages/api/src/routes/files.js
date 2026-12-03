@@ -1,0 +1,383 @@
+// Uploading and reading back the files.
+//
+// Everything in this file streams. The portal runs on a 512 MB instance and
+// accepts a 200 MB video; reading one into memory to check it is the instance
+// gone, and two at once is the instance gone twice. So the bytes go from the
+// socket into the database and never sit anywhere in between.
+//
+// That has a consequence worth stating: the size cannot be fully checked
+// before the upload starts, because the only honest number is the one that
+// arrives. The declared length is checked first to refuse the obvious cases
+// cheaply, the stream is cut off at the cap, and what actually arrived is
+// checked at the end — and if that fails, the bytes already written are
+// removed again. A file that was refused must not leave half of itself in a
+// database with 512 MB in it.
+
+import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
+import busboy from 'busboy';
+
+import {
+  mayUpload, mayStore, fileKind, FILE_KINDS, move, storageState, can,
+} from '@avm/core';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
+import { list } from '../handlers.js';
+
+/**
+ * Where a file of this kind hangs, and who has to be able to reach that
+ * parent before the upload is allowed.
+ *
+ * A file inherits the scope of its parent rather than carrying a rule of its
+ * own: whoever may see the case may see its photographs, and nobody gets at a
+ * file by knowing its id.
+ */
+const PARENTS = {
+  record:      { collection: 'cases',     field: 'case_id',     area: 'cases' },
+  scan:        { collection: 'cases',     field: 'case_id',     area: 'cases' },
+  video:       { collection: 'cases',     field: 'case_id',     area: 'cases' },
+  setup:       { collection: 'plans',     field: 'plan_id',     area: 'cases' },
+  pack_photo:  { collection: 'boxes',     field: 'box_id',      area: 'dispatch' },
+  document:    { collection: 'documents', field: 'document_id', area: 'quality' },
+  partner_doc: { collection: 'partners',  field: 'partner_id',  area: 'partners' },
+};
+
+/**
+ * A file is authorised in the area of the thing it hangs off, not in one
+ * area of its own.
+ *
+ * A pack photograph belongs to dispatch, a controlled document to quality, a
+ * patient record to cases. Fixing every file route to `cases` gave Dispatch
+ * "may only read cases" when closing a box — which is true, and had nothing
+ * to do with what they were being refused.
+ *
+ * Because the kind arrives in the querystring, this is asked inside the
+ * handler rather than as middleware. It is still `can`, still the grid, and
+ * still the rule's own sentence.
+ */
+function mayTouch(req, kind, verb) {
+  const area = PARENTS[kind]?.area;
+  if (!area) return { ok: false, code: 'GUARD', reason: `There is no kind of file called ${kind}.` };
+  return can(req.user, area, verb, req.module);
+}
+
+/** Every area a file might live in, for the routes that do not know the kind. */
+const FILE_AREAS = [...new Set(Object.values(PARENTS).map((p) => p.area))];
+
+export function fileRoutes() {
+  const r = Router();
+  // Files belong to the record they hang off, so there is no module of their
+  // own: M10 is the case file drawer, and that is where the menu entry is.
+  r.use(needsModule('M10'), withScope('files'));
+
+  // --- reading --------------------------------------------------------------
+
+  const readsSomeFiles = (req, res, next) => {
+    const ok = FILE_AREAS.some((a) => can(req.user, a, 'read', req.module).ok);
+    if (!ok) {
+      return res.status(403).json({
+        error: 'You have no access to anything files are kept against.',
+        code: 'NO_ACCESS',
+      });
+    }
+    next();
+  };
+
+  r.get('/', readsSomeFiles,
+    list({ filterable: ['kind', 'case_id', 'plan_id', 'box_id', 'state'], sort: { created_at: -1 } }));
+
+  /**
+   * How much room is left, and what may be uploaded.
+   *
+   * On the screen before anybody picks a file, because "upload failed" after
+   * two minutes of a video is the worst possible way to learn the database
+   * is full.
+   */
+  r.get('/capacity', readsSomeFiles, async (req, res, next) => {
+    try {
+      const usage = await req.files.usage();
+      res.json({
+        ...storageState(usage),
+        kinds: Object.entries(FILE_KINDS).map(([key, k]) => ({
+          key, name: k.name, max_bytes: k.max_bytes, mime: k.mime, note: k.note,
+        })),
+      });
+    } catch (e) { next(e); }
+  });
+
+  /**
+   * The bytes themselves.
+   *
+   * Scope decides this like any other read: the record is fetched through
+   * req.scoped first, and a file outside it is a 404 exactly as the record
+   * would be. Nobody reaches a patient's photograph by guessing an id.
+   */
+  r.get('/:id/content', readsSomeFiles, async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('files', req.scoped({ _id: req.params.id }));
+      if (!found) return notYours(res);
+
+      // Read in the area this file's kind belongs to. Scope has already said
+      // the record is theirs; this says the book is too.
+      const allowed = mayTouch(req, found.kind, 'read');
+      if (!allowed.ok) return res.status(403).json({ error: allowed.reason, code: allowed.code });
+
+      if (found.state === 'expired' || found.bytes_removed_at) {
+        return res.status(410).json({
+          error: 'This file has passed its retention period and the file itself has been removed. What was uploaded, by whom and when is still on the record.',
+          code: 'GONE',
+        });
+      }
+
+      const out = await req.files.get(found._id);
+      if (!out) {
+        return res.status(410).json({
+          error: 'The record for this file exists but its contents are gone.',
+          code: 'GONE',
+        });
+      }
+
+      res.setHeader('Content-Type', out.contentType);
+      res.setHeader('Content-Length', out.length);
+      // attachment, not inline: a portal that renders whatever somebody
+      // uploaded is a portal that renders whatever somebody uploaded.
+      res.setHeader('Content-Disposition',
+        `attachment; filename="${encodeURIComponent(found.filename)}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      out.stream.pipe(res);
+    } catch (e) { next(e); }
+  });
+
+  // --- uploading ------------------------------------------------------------
+
+  /**
+   * POST /api/files?kind=record&of=<parent id>
+   *
+   * One file per request, multipart, streamed. The querystring carries the
+   * kind and the parent so that both are known before a single byte is read
+   * — there is no point parsing 200 MB to discover it was for a case the
+   * uploader cannot see.
+   */
+  r.post('/', async (req, res, next) => {
+    try {
+      const kind = String(req.query.kind ?? '');
+      const known = fileKind(kind);
+      if (!known.ok) return res.status(400).json({ error: known.reason, code: known.code });
+
+      const allowed = mayTouch(req, kind, 'create');
+      if (!allowed.ok) return res.status(403).json({ error: allowed.reason, code: allowed.code });
+
+      const parent = PARENTS[kind];
+      const parentId = String(req.query.of ?? '');
+      if (!parentId) {
+        return res.status(400).json({ error: `A ${FILE_KINDS[kind].name.toLowerCase()} has to be uploaded against its ${parent.collection.replace(/s$/, '')}.` });
+      }
+
+      // The uploader must be able to reach the parent in their own scope.
+      // This is what makes a file private: not the id, the parent.
+      const owner = await req.db.findOne(parent.collection, req.scoped({ _id: parentId }));
+      if (!owner) return notYours(res);
+
+      // Refuse on the declared length before reading anything.
+      const declared = Number(req.headers['content-length'] ?? 0);
+      const room = await req.files.usage();
+      const space = mayStore(room, declared);
+      if (!space.ok) return res.status(507).json({ error: space.reason, code: 'NO_ROOM' });
+
+      const cap = FILE_KINDS[kind].max_bytes;
+      if (declared && declared > cap * 1.1) {
+        const check = mayUpload({ kind, bytes: declared });
+        if (!check.ok) return res.status(413).json({ error: check.reason, code: check.code });
+      }
+
+      const id = randomUUID();
+      let answered = false;
+      const fail = (status, body) => {
+        if (answered) return;
+        answered = true;
+        res.status(status).json(body);
+      };
+
+      const bb = busboy({
+        headers: req.headers,
+        limits: { files: 1, fileSize: cap, fields: 4 },
+      });
+
+      let fileSeen = false;
+      let note = null;
+      let tooBig = false;
+      let written = null;
+      let filename = null;
+      let contentType = null;
+      // The write is in flight when busboy says it has finished parsing:
+      // busboy's 'close' fires once the stream is consumed, and consuming it
+      // is not the same as the database having finished with it. Holding the
+      // promise is what makes 'close' wait for the bytes to actually land.
+      //
+      // The memory store hid this completely — it resolves in the same tick,
+      // so 'close' always ran last and every test passed. Against a real
+      // GridFS the write takes long enough that 'close' won the race and
+      // every upload came back "No file was attached".
+      let storing = null;
+
+      bb.on('field', (name, value) => {
+        if (name === 'note') note = String(value).slice(0, 500);
+      });
+
+      bb.on('file', async (name, stream, info) => {
+        fileSeen = true;
+        filename = info.filename || 'upload';
+        contentType = info.mimeType || 'application/octet-stream';
+
+        const allowed = mayUpload({ kind, mime: contentType });
+        if (!allowed.ok) {
+          stream.resume();
+          return fail(415, { error: allowed.reason, code: allowed.code });
+        }
+
+        // busboy raises this when the cap is passed; the stream is cut off
+        // there, so the database never sees more than the cap even if
+        // somebody lies about the length.
+        stream.on('limit', () => { tooBig = true; });
+
+        storing = req.files.put(id, stream, {
+          filename, contentType,
+          metadata: { kind, [parent.field]: parentId },
+        });
+        try {
+          written = await storing;
+        } catch {
+          await req.files.remove(id).catch(() => {});
+          return fail(500, { error: 'The file could not be stored.' });
+        }
+      });
+
+      bb.on('close', async () => {
+        if (answered) return;
+        try {
+          // Wait for the bytes to land before deciding anything about them.
+          if (storing) await storing.catch(() => {});
+          if (!fileSeen || !written) {
+            return fail(400, { error: 'No file was attached.' });
+          }
+
+          if (tooBig) {
+            // Half a refused file in a 512 MB database is worse than no file.
+            await req.files.remove(id).catch(() => {});
+            return fail(413, {
+              error: mayUpload({ kind, bytes: cap + 1 }).reason,
+              code: 'GUARD',
+            });
+          }
+
+          // What actually arrived, now that it has.
+          const real = mayUpload({ kind, bytes: written.size, mime: contentType });
+          if (!real.ok) {
+            await req.files.remove(id).catch(() => {});
+            return fail(413, { error: real.reason, code: real.code });
+          }
+          const roomNow = mayStore(await req.files.usage(), 0);
+          if (!roomNow.ok) {
+            await req.files.remove(id).catch(() => {});
+            return fail(507, { error: roomNow.reason, code: 'NO_ROOM' });
+          }
+
+          const now = new Date();
+          const record = await req.db.insert('files', {
+            _id: id,
+            kind,
+            filename,
+            content_type: contentType,
+            size_bytes: written.size,
+            sha256: written.sha256,
+            note,
+            [parent.field]: parentId,
+            // The scope keys of whatever it hangs off, copied so that a
+            // filter on this one collection can answer "whose file is this".
+            partner_id: owner.partner_id ?? (parent.collection === 'partners' ? owner._id : null),
+            case_id: parent.field === 'case_id' ? parentId : (owner.case_id ?? null),
+            dentist_id: owner.dentist_id ?? null,
+            state: 'uploaded',
+            state_changed_at: now,
+            state_changed_by: req.user.id,
+            created_at: now,
+            created_by: req.user.id,
+            updated_at: now,
+            updated_by: req.user.id,
+          });
+
+          await req.audit('file.upload', 'file', record.filename, {
+            after: { kind, size_bytes: written.size, of: parentId },
+          });
+
+          answered = true;
+          res.status(201).json({
+            ...req.redact(record),
+            storage: storageState(await req.files.usage()),
+          });
+        } catch (e) {
+          await req.files.remove(id).catch(() => {});
+          fail(500, { error: 'The file could not be stored.' });
+        }
+      });
+
+      bb.on('error', async () => {
+        await req.files.remove(id).catch(() => {});
+        fail(400, { error: 'The upload did not complete.' });
+      });
+
+      req.pipe(bb);
+    } catch (e) { next(e); }
+  });
+
+  // --- the lifecycle --------------------------------------------------------
+
+  /**
+   * Hold a file, or let it go again.
+   *
+   * The sweep deletes on a timer; a hold is how a person stops it when a
+   * complaint, a dispute or a regulator means a file has to outlive its
+   * retention. It is Admin's, it needs a reason, and both are in the trail.
+   */
+  r.post('/:id/state', async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('files', req.scoped({ _id: req.params.id }));
+      if (!found) return notYours(res);
+
+      // A move asks for read on the record's own area and lets the lifecycle
+      // decide who may make it — the same exception every other state route
+      // uses, applied to whichever area this file's kind lives in.
+      const allowed = mayTouch(req, found.kind, 'read');
+      if (!allowed.ok) return res.status(403).json({ error: allowed.reason, code: allowed.code });
+
+      const out = move('scan_file', found, req.body.to, req.user, {
+        reason: req.body.reason,
+      });
+      if (!out.ok) {
+        return res.status(out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409)
+          .json({ error: out.reason, code: out.code });
+      }
+
+      // Deleting means the bytes go. The record stays: what was uploaded, by
+      // whom and when is part of the case history, and only the file itself
+      // expires.
+      if (req.body.to === 'expired') {
+        await req.files.remove(found._id).catch(() => {});
+      }
+
+      const updated = await req.db.update('files', { _id: found._id }, {
+        ...out.patch,
+        ...(req.body.to === 'expired' ? { bytes_removed_at: new Date() } : {}),
+        ...(req.body.to === 'held' ? { hold_reason: req.body.reason } : {}),
+        updated_at: new Date(),
+        updated_by: req.user.id,
+      });
+
+      await req.audit(out.audit.action, 'file', found.filename, {
+        before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+      });
+      res.json(req.redact(updated));
+    } catch (e) { next(e); }
+  });
+
+  return r;
+}

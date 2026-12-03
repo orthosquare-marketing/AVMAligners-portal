@@ -134,6 +134,10 @@ export const Dentist = model('Dentist', 'dentists', {
 ]);
 
 export const Patient = model('Patient', 'patients', {
+  // The chair this patient is treated in. Carried for scope: the dentist
+  // raises the case now, so they have to be able to add the patient it is
+  // for, and scope is a filter on one collection.
+  dentist_id: { type: String, default: null, index: true },
   ...softState('patient'),
   ...PARTNER_SCOPE,
   ref: { type: String, required: true, unique: true },
@@ -205,7 +209,10 @@ export const Case = model('Case', 'cases', {
   supply_type: { type: String, enum: ['full', 'phased'], required: true },
   product: { type: String, required: true },
   prescription: { type: String, default: null },
-  records: { type: [String], default: [] },
+  // The records themselves are in the files collection, counted when they
+  // are needed. The case used to carry a list of their names, which nothing
+  // checked against anything: a case could say it had records while the
+  // drawer was empty.
   planner_id: { type: String, default: null, index: true },
   cost_paise: paise(),
   needed_by: { type: Date, default: null },
@@ -516,9 +523,71 @@ export const Sequence = model('Sequence', 'sequences', {
   next: { type: Number, required: true, default: 1 },
 });
 
+
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+// One record per uploaded file. The bytes are in GridFS, in the same Atlas
+// cluster in Mumbai; this is everything the portal needs to know about them
+// without opening one.
+//
+// It carries the scope keys of whatever it hangs off — the case, the plan,
+// the box, the partner — because scope is a filter on one collection and
+// cannot reach through to the parent to ask whose file this is. Copying them
+// here is what lets a dentist see their own patients' photographs and nobody
+// else's.
+//
+// The lifecycle is `scan_file`, and it governs every kind: under the DPDP Act
+// a photograph of somebody's mouth is the same kind of thing as their STL,
+// and four lifecycles would be four chances to forget one.
+export const FileRecord = model('FileRecord', 'files', {
+  // The same id the bytes are stored under in GridFS, so one value finds
+  // both and there is no second table mapping one to the other.
+  _id: { type: String },
+  ...softState('scan_file'),
+  ...PARTNER_SCOPE,
+  ...TRACE,
+  kind: { type: String, required: true, index: true },
+  filename: { type: String, required: true },
+  content_type: { type: String, required: true },
+  size_bytes: { type: Number, required: true },
+  // Computed as the bytes went past on the way in. What makes it possible to
+  // say later whether what is stored is still what was uploaded.
+  sha256: { type: String, required: true },
+
+  // What it hangs off. Exactly one of these is set, and which one is decided
+  // by the kind — see FILE_KINDS.of in the spine.
+  case_id: { type: String, default: null, index: true },
+  plan_id: { type: String, default: null, index: true },
+  box_id: { type: String, default: null, index: true },
+  document_id: { type: String, default: null, index: true },
+
+  // Carried for scope, not for display.
+  dentist_id: { type: String, default: null, index: true },
+
+  // A note from whoever uploaded it: "upper arch, 14-11-2026".
+  note: { type: String, default: null },
+
+  // Set when the retention sweep removes the bytes. The record stays — what
+  // was uploaded, by whom and when is part of the case history, and only the
+  // file itself expires.
+  bytes_removed_at: { type: Date, default: null },
+  hold_reason: { type: String, default: null },
+}, [
+  [{ case_id: 1, kind: 1, created_at: -1 }],   // a case's records, newest first
+  [{ state: 1, created_at: 1 }],               // the retention sweep
+  [{ dentist_id: 1, created_at: -1 }],         // a dentist's own uploads
+]);
+
+
+// Declared after the models it names, which now includes FileRecord — and
+// that is the point of it being one list: a model that exists but is not in
+// here is a model no route can reach, and it fails as "No model for files"
+// a long way from the omission.
 export const ALL_RECORDS = {
   User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
-  Territory, RefreshToken, Sequence,
+  Territory, RefreshToken, Sequence, FileRecord,
 };

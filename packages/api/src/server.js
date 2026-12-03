@@ -26,6 +26,8 @@ import { ticketRoutes, documentRoutes } from './routes/support.js';
 import { planRoutes } from './routes/plans.js';
 import { priceListRoutes, leadRoutes, territoryRoutes } from './routes/commercial.js';
 import { dentistRoutes, patientRoutes } from './routes/people.js';
+import { fileRoutes } from './routes/files.js';
+import { gridFiles } from './files.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -38,6 +40,7 @@ const MODELS = {
   leads: ALL_RECORDS.Lead,
   cases: ALL_RECORDS.Case,
   plans: ALL_RECORDS.Plan,
+  files: ALL_RECORDS.FileRecord,
   print_orders: ALL_RECORDS.PrintOrder,
   batches: ALL_RECORDS.Batch,
   machines: ALL_RECORDS.Machine,
@@ -163,6 +166,10 @@ export async function start() {
 
   const app = createApi({
     store,
+    // The bytes live in GridFS, in the same Atlas cluster in Mumbai as
+    // every other record — one region to argue about under the DPDP Act,
+    // and no second account for anybody to create.
+    files: gridFiles(),
     release,
     verifyToken: verifyAccess,
     webRoot: process.env.WEB_ROOT ?? path.join(here, '../../../apps/web/dist'),
@@ -176,6 +183,7 @@ export async function start() {
   app.use('/api/dentists', dentistRoutes());
   app.use('/api/patients', patientRoutes());
   app.use('/api/cases', caseRoutes());
+  app.use('/api/files', fileRoutes());
   app.use('/api/plans', planRoutes());
   app.use('/api/price-lists', priceListRoutes());
   app.use('/api/leads', leadRoutes());

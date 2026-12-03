@@ -77,6 +77,8 @@ export function boxRoutes() {
    *  partner says a tray is missing. */
   r.post('/:ref/pack', authorize('dispatch', 'update'),
     validate(z.object({
+      // The id of a photograph already uploaded against this box. It used
+      // to be any string at all, so "yes" was a valid pack photograph.
       pack_photo: z.string().min(1),
       weight_grams: z.number().int().positive().nullish(),
     })),
@@ -87,6 +89,19 @@ export function boxRoutes() {
         if (found.state !== 'building') {
           return res.status(409).json({ error: 'This box is already closed.', code: 'WRONG_STATE' });
         }
+
+        // It has to be a photograph that exists, of this box. Before files
+        // this field took any string, so "yes" was a valid pack photograph
+        // and the one piece of evidence of what was in a box was a word.
+        const photo = await req.db.findOne('files', req.scoped({
+          _id: req.body.pack_photo, kind: 'pack_photo', box_id: String(found._id),
+        }));
+        if (!photo) {
+          return res.status(400).json({
+            error: 'Upload the pack photograph against this box first; then it can be packed.',
+          });
+        }
+
         const updated = await req.db.update('boxes', { _id: found._id }, {
           pack_photo: req.body.pack_photo,
           weight_grams: req.body.weight_grams ?? found.weight_grams,
@@ -110,9 +125,15 @@ export function boxRoutes() {
         const { rows: quality } = await req.db.find(
           'quality_results', { case_id: found.case_id }, { limit: 1000 });
 
+        // The photograph itself, counted, not a note saying one was taken.
+        const { rows: photos } = await req.db.find('files', {
+          box_id: String(found._id), kind: 'pack_photo', state: { $ne: 'expired' },
+        }, { limit: 20 });
+
         const out = move('box', found, req.body.to, req.user, {
           reason: req.body.reason,
           quality_results: quality,
+          pack_photo_count: photos.length,
         });
         if (!out.ok) {
           const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;

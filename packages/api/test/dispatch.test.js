@@ -1,7 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { portal, call, SEED } from './harness.js';
+import { portal, call, upload, SEED } from './harness.js';
+
+// A real photograph, uploaded against the box, because the pack photograph
+// is now a file and not a note saying one was taken.
+const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(1024, 0x7a)]);
+
+async function packWithPhoto(app, box, extra = {}) {
+  const photo = await upload(app, `/api/files?kind=pack_photo&of=${box.body._id}`, {
+    as: 'dispatch', bytes: jpeg, filename: 'packed.jpg', contentType: 'image/jpeg',
+  });
+  if (photo.status !== 201) throw new Error(`photo: ${JSON.stringify(photo.body)}`);
+  return call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
+    as: 'dispatch', body: { pack_photo: photo.body._id, ...extra },
+  });
+}
 
 const seed = () => portal({
   outOfPhase: [],
@@ -51,9 +65,7 @@ test('a box is not closed without a photograph of what went into it', async () =
 test('a box with a failed set is not closed, and the count is named', async () => {
   const { app } = seed();
   const box = await makeBox(app, 'c-884');
-  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
-    as: 'dispatch', body: { pack_photo: 'ph-1', weight_grams: 240 },
-  });
+  await packWithPhoto(app, box, { weight_grams: 240 });
   const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
     as: 'dispatch', body: { to: 'closed' },
   });
@@ -64,9 +76,7 @@ test('a box with a failed set is not closed, and the count is named', async () =
 test('a packed box whose sets all passed is closed', async () => {
   const { app } = seed();
   const box = await makeBox(app);
-  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
-    as: 'dispatch', body: { pack_photo: 'ph-1', weight_grams: 240 },
-  });
+  await packWithPhoto(app, box, { weight_grams: 240 });
   const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
     as: 'dispatch', body: { to: 'closed' },
   });
@@ -77,13 +87,9 @@ test('a packed box whose sets all passed is closed', async () => {
 test('a closed box is not repacked', async () => {
   const { app } = seed();
   const box = await makeBox(app);
-  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
-    as: 'dispatch', body: { pack_photo: 'ph-1' },
-  });
+  await packWithPhoto(app, box);
   await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, { as: 'dispatch', body: { to: 'closed' } });
-  const r = await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
-    as: 'dispatch', body: { pack_photo: 'ph-2' },
-  });
+  const r = await packWithPhoto(app, box);
   assert.equal(r.status, 409);
 });
 
@@ -102,9 +108,7 @@ test('a partner sees its own boxes and no other', async () => {
 
 async function closedBox(app) {
   const box = await makeBox(app);
-  await call(app, 'POST', `/api/boxes/${box.body.ref}/pack`, {
-    as: 'dispatch', body: { pack_photo: 'ph-1', weight_grams: 240 },
-  });
+  await packWithPhoto(app, box, { weight_grams: 240 });
   await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, { as: 'dispatch', body: { to: 'closed' } });
   return box.body.ref;
 }
@@ -132,7 +136,9 @@ test('only a closed box is handed over, and the hand-over is recorded', async ()
   assert.equal(handover.box_ref, ref);
   assert.equal(handover.waybill, 'BD00002');
   assert.equal(handover.received_by, 'R. Kumar');
-  assert.equal(handover.pack_photo, 'ph-1');
+  // R07 records the photograph the box was closed with, and it now points at
+  // real bytes rather than at whatever word somebody typed.
+  assert.match(handover.pack_photo, /^[0-9a-f-]{36}$/);
   assert.equal(store._data.boxes.find((b) => b.ref === ref).state, 'handed_over');
 });
 

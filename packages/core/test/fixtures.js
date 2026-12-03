@@ -63,23 +63,22 @@ export const CASES = {
   // Complete and ready to plan.
   ok: {
     _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal',
-    state: 'created', records: ['scan-u', 'scan-l'], prescription: 'rx-884',
+    state: 'created', prescription: 'rx-884',
     patient_name: 'Sample Patient A', cost_paise: 1850000,
   },
   // No prescription. Cannot be marked records complete.
   noRx: {
     _id: 'c-901', ref: 'AVM-2026-0901', partner_id: 'p-coastal',
-    state: 'created', records: ['scan-u', 'scan-l'], prescription: null,
+    state: 'created', prescription: null,
   },
   // Nothing uploaded at all.
   noRecords: {
     _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline',
-    state: 'created', records: [], prescription: 'rx-877',
+    state: 'created', prescription: 'rx-877',
   },
   inPlanning: {
     _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal',
-    state: 'in_planning', planner_id: 'u-10',
-    records: ['scan-u', 'scan-l'], prescription: 'rx-869',
+    state: 'in_planning', planner_id: 'u-10', prescription: 'rx-869',
   },
 };
 

@@ -12,6 +12,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
+import { hasSoleAuthority } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 
@@ -24,11 +25,12 @@ const validate = (schema) => (req, res, next) => {
 
 const newCase = z.object({
   patient_id: z.string().min(1),
-  dentist_id: z.string().min(1),
+  // Taken from the dentist's own record, not from the body: a dentist works
+  // through exactly one chair and one partner.
+  dentist_id: z.string().optional(),
   supply_type: z.enum(['full', 'phased']),
   product: z.string().min(1),
   prescription: z.string().nullish(),
-  records: z.array(z.string()).default([]),
   needed_by: z.coerce.date().nullish(),
 });
 
@@ -50,10 +52,46 @@ export function caseRoutes() {
     authorize('cases', 'read'),
     get());
 
+  /**
+   * Raising a case.
+   *
+   * The treating dentist's alone, from 03-12-2026. Everything that follows —
+   * the records, the prescription, the approval — is theirs to answer for,
+   * so the case starts with them. The partner keeps the account, the roster
+   * and the money; it does not start treatment.
+   *
+   * The case still carries the partner, taken from the dentist's own record
+   * rather than typed in: a dentist works through exactly one partner, and
+   * asking them which one is asking them to get the billing right.
+   */
   r.post('/',
     authorize('cases', 'create'),
     validate(newCase),
-    create({ entity: 'case', refKind: 'case', scopeField: 'partner_id' }));
+    async (req, res, next) => {
+      try {
+        const mine = hasSoleAuthority(req.user, 'case:raise');
+        if (!mine.ok) return res.status(403).json({ error: mine.reason, code: mine.code });
+
+        const chair = await req.db.findOne('dentists', { _id: req.user.dentist_id });
+        if (!chair) {
+          return res.status(400).json({
+            error: 'This login is not attached to a dentist record, so it cannot raise a case.',
+          });
+        }
+        if (chair.state !== 'active') {
+          return res.status(409).json({
+            error: 'This dentist is not active.', code: 'WRONG_STATE',
+          });
+        }
+
+        return create({
+          entity: 'case',
+          refKind: 'case',
+          scopeField: null,
+          fixed: { dentist_id: String(chair._id), partner_id: chair.partner_id },
+        })(req, res, next);
+      } catch (e) { next(e); }
+    });
 
   // The only way a case changes state. The context function fetches what the
   // guards need — the plan, and whether quality has passed — because the
@@ -70,6 +108,15 @@ export function caseRoutes() {
         quality_results: found._id
           ? (await req.db.find('quality_results', { case_id: found._id }, { limit: 500 })).rows
           : [],
+        // Counted from the files that are actually there. A case cannot say
+        // it has its records while the drawer is empty.
+        record_count: found._id
+          ? (await req.db.find('files', {
+            case_id: String(found._id),
+            kind: { $in: ['record', 'scan', 'video'] },
+            state: { $ne: 'expired' },
+          }, { limit: 200 })).rows.length
+          : 0,
       }),
     }));
 

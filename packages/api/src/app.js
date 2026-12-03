@@ -16,12 +16,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 import { redact, OUT_OF_PHASE } from '@avm/core';
+import { memoryFiles } from './files.js';
 import { userFromClaims } from './middleware.js';
 import { meta, metaForUser } from './meta.js';
 
 export function createApi({
   store,
   release = process.env.RELEASE ?? 'dev',
+  files = memoryFiles(),            // where the bytes go; see files.js
   verifyToken,                      // (token) => claims, or null
   webRoot = null,                   // the built front end, if there is one
   // Modules built but held back from this phase. Defaults to the spine's own
@@ -41,6 +43,7 @@ export function createApi({
 
   app.use((req, res, next) => {
     req.db = store;
+    req.files = files;
     req.release = release;
     next();
   });

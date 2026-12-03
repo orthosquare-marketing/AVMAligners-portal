@@ -4,6 +4,7 @@ export * from './rules/access.js';
 export * from './rules/grants.js';
 export * from './rules/scope.js';
 export * from './rules/desk.js';
+export * from './rules/uploads.js';
 export * from './rules/redaction.js';
 export * from './rules/guards.js';
 export * from './rules/lifecycle.js';

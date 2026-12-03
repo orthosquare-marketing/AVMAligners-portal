@@ -181,6 +181,81 @@ check('a dentist cannot be filed without a partner to file it against',
   dentist.status === 201 || dentist.status === 400 || dentist.status === 404,
   dentist.data);
 
+// --- files ----------------------------------------------------------------
+// Six places in the portal said "file" and stored a string until 03-12-2026.
+// These checks say the bytes now go somewhere, come back unchanged, and are
+// refused when they should be — against a real portal, over a real socket.
+
+const smallJpeg = Buffer.concat([
+  Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+  Buffer.alloc(4096, 0x7a),
+]);
+
+const capacity = await call('GET', '/files/capacity', { token });
+check('the portal says how much room is left before anything is uploaded',
+  capacity.status === 200 && capacity.data.budget_bytes > 0, capacity.data);
+if (capacity.data?.level && capacity.data.level !== 'fine') {
+  console.log(`  note  storage is ${capacity.data.level} — ${Math.round((capacity.data.used_bytes / capacity.data.budget_bytes) * 100)}% of the budget`);
+}
+
+// Uploaded against the partner account made above: it exists, it is ours,
+// and it needs no case or approval behind it.
+async function putFile(kind, of, { bytes, filename, contentType }) {
+  const boundary = '----e2e' + Math.random().toString(16).slice(2);
+  const payload = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`),
+    bytes,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const res = await fetch(`${PORTAL}/api/files?kind=${kind}&of=${encodeURIComponent(of)}`, {
+    method: 'POST',
+    headers: {
+      'content-type': `multipart/form-data; boundary=${boundary}`,
+      authorization: `Bearer ${token}`,
+    },
+    body: payload,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+const partnerRowId = partner.data?._id;
+if (partnerRowId) {
+  const doc = await putFile('partner_doc', partnerRowId, {
+    bytes: smallJpeg, filename: `e2e-${tag}.jpg`, contentType: 'image/jpeg',
+  });
+  check('a file is uploaded and stored', doc.status === 201, doc.data);
+
+  if (doc.status === 201) {
+    const back = await fetch(`${PORTAL}/api/files/${doc.data._id}/content`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const got = Buffer.from(await back.arrayBuffer());
+    check('and comes back byte for byte', back.status === 200 && got.equals(smallJpeg),
+      { status: back.status, length: got.length });
+
+    // Computed as the bytes went past, so this is what says that what is
+    // stored is still what was sent.
+    const { createHash } = await import('node:crypto');
+    check('with the hash it was given on the way in',
+      doc.data.sha256 === createHash('sha256').update(smallJpeg).digest('hex'),
+      doc.data.sha256);
+  }
+
+  const wrongType = await putFile('partner_doc', partnerRowId, {
+    bytes: smallJpeg, filename: 'not-allowed.exe', contentType: 'application/x-msdownload',
+  });
+  check('a file of the wrong type is refused', wrongType.status === 415, wrongType.data);
+
+  const noKind = await putFile('holiday_snaps', partnerRowId, {
+    bytes: smallJpeg, filename: 'x.jpg', contentType: 'image/jpeg',
+  });
+  check('a kind the portal does not have is refused', noKind.status === 400, noKind.data);
+}
+
+const filesUnseen = await call('GET', '/files?limit=5');
+check('another user cannot see the files', filesUnseen.status === 401, filesUnseen.status);
+
 // --- the rule everything protects -----------------------------------------
 
 const noPlan = await call('POST', '/print-orders', {

@@ -17,6 +17,7 @@ import { seqKey } from '../packages/core/src/index.js';
 import { sessionRoutes } from '../packages/api/src/routes/session.js';
 import { userRoutes, roleRoutes, auditRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
+import { fileRoutes } from '../packages/api/src/routes/files.js';
 import { partnerRoutes } from '../packages/api/src/routes/partners.js';
 import { printOrderRoutes, batchRoutes, machineRoutes } from '../packages/api/src/routes/production.js';
 import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../packages/api/src/routes/quality.js';
@@ -67,21 +68,21 @@ const store = memoryStore({
   cases: [
     { _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',
       patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: 'rx-884', records: ['scan-u', 'scan-l'], patient_name: 'Sample Patient A',
+      prescription: 'rx-884', patient_name: 'Sample Patient A',
       cost_paise: 1850000, machine_id: 'm-t1', created_at: new Date('2026-11-20'), created_by: 'u-07' },
     // Planted: no prescription, so it cannot be marked records complete.
     { _id: 'c-901', ref: 'AVM-2026-0901', partner_id: 'p-coastal', state: 'created',
       patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: null, records: ['scan-u', 'scan-l'], patient_name: 'Sample Patient B',
+      prescription: null, patient_name: 'Sample Patient B',
       cost_paise: 1850000, created_at: new Date('2026-11-21'), created_by: 'u-07' },
     { _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal', state: 'approved',
       patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'phased', product: 'aligner',
-      prescription: 'rx-869', records: ['scan-u', 'scan-l'], plan_id: 'pl-3',
+      prescription: 'rx-869', plan_id: 'pl-3',
       patient_name: 'Sample Patient D', cost_paise: 2240000,
       created_at: new Date('2026-11-18'), created_by: 'u-07' },
     { _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline', state: 'in_planning',
       patient_id: 'pt-3', dentist_id: 'd-9', supply_type: 'phased', product: 'aligner',
-      prescription: 'rx-877', records: ['scan-u'], plan_id: 'pl-9',
+      prescription: 'rx-877', plan_id: 'pl-9',
       patient_name: 'Sample Patient C', cost_paise: 1980000,
       created_at: new Date('2026-11-19'), created_by: 'u-08' },
   ],
@@ -116,13 +117,13 @@ const store = memoryStore({
       state: 'active', created_at: new Date(), created_by: 'u-08' },
   ],
   patients: [
-    { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', patient_code: 'CO-001',
+    { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', dentist_id: 'd-1', patient_code: 'CO-001',
       patient_name: 'Sample Patient A', patient_age: 31, guardian_name: null,
       consent: true, state: 'in_treatment', created_at: new Date(), created_by: 'u-07' },
-    { _id: 'pt-2', ref: 'PT-000002', partner_id: 'p-coastal', patient_code: 'CO-002',
+    { _id: 'pt-2', ref: 'PT-000002', partner_id: 'p-coastal', dentist_id: 'd-1', patient_code: 'CO-002',
       patient_name: 'Sample Patient B', patient_age: 14, guardian_name: 'Sample Guardian',
       consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
-    { _id: 'pt-4', ref: 'PT-000004', partner_id: 'p-coastal', patient_code: 'PT-000004',
+    { _id: 'pt-4', ref: 'PT-000004', partner_id: 'p-coastal', dentist_id: 'd-1', patient_code: 'PT-000004',
       patient_name: null, patient_age: null, guardian_name: null,
       consent: true, state: 'erased', erased_at: new Date('2026-11-28'),
       created_at: new Date(), created_by: 'u-07' },
@@ -257,6 +258,7 @@ const store = memoryStore({
       case_id: 'c-884', lot_ids: ['l-b'], state: 'printing', reject_count: 0,
       started_at: new Date('2026-11-30'), created_at: new Date(), created_by: 'u-14' },
   ],
+  files: [],
   quality_results: [
     { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'S-0041', result: 'reject',
       defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
@@ -408,6 +410,8 @@ store.audit = async (e) => { store.events.push(e); await store.insert('audit_eve
 
 const app = createApi({
   store,
+  // In memory here, as everything else is. The real portal puts the bytes in
+  // GridFS, in the Atlas cluster in Mumbai.
   release: '0.1.0-dev',
   verifyToken: verifyAccess,
   webRoot: path.resolve('apps/web/dist'),
@@ -421,6 +425,7 @@ app.use('/api/partners', partnerRoutes());
 app.use('/api/dentists', dentistRoutes());
 app.use('/api/patients', patientRoutes());
 app.use('/api/cases', caseRoutes());
+app.use('/api/files', fileRoutes());
 app.use('/api/plans', planRoutes());
 app.use('/api/price-lists', priceListRoutes());
 app.use('/api/leads', leadRoutes());
