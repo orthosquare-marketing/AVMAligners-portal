@@ -118,10 +118,18 @@ export const SEED = {
   // record is a portal where nobody can start one.
   dentists: [
     { _id: 'd-1', ref: 'DR-00001', partner_id: 'p-coastal', name: 'Dr. A. Rao',
-      registration_number: 'TN-1234', clinic: 'ClearCoast Dental', city: 'Chennai',
+      registration_number: 'TN-1234', state_council: 'Tamil Nadu',
+      mobile: '+91 90000 10001', email: 'a.rao@example.com',
+      registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
+      clinic: 'ClearCoast Dental', city: 'Chennai', pin_code: '600001',
+      consent: true, consent_at: new Date('2026-11-01'),
       state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-07' },
     { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
-      registration_number: 'DL-7781', clinic: 'Northline Clinic', city: 'Delhi',
+      registration_number: 'DL-7781', state_council: 'Delhi',
+      mobile: '+91 90000 10009', email: 'b.singh@example.com',
+      registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
+      clinic: 'Northline Clinic', city: 'Delhi', pin_code: '110001',
+      consent: true, consent_at: new Date('2026-11-01'),
       state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-08' },
   ],
   // The records themselves. A case's drawer is these rows and nothing else:
@@ -173,7 +181,21 @@ export const SEED = {
   price_lists: [],
   leads: [],
   territories: [],
-  sequences: [],
+  // The reference counters, set past the sample data.
+  //
+  // Without these a dentist created in a test is handed DR-00001 — which the
+  // seed already uses — and the route then finds the seeded record instead of
+  // the new one. The test fails with a message about the wrong record, which
+  // costs an hour to read. In a real deployment the counter and the records
+  // grow together; here the seed has to say where it left off.
+  sequences: [
+    { key: 'dentist', next: 100 },
+    { key: 'patient', next: 100 },
+    { key: 'partner', next: 100 },
+    { key: 'ticket', next: 100 },
+    { key: 'box', next: 100 },
+    { key: 'consignment', next: 100 },
+  ],
 };
 
 // The model that owns each collection the routes write to, by the name they

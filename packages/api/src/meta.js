@@ -17,7 +17,7 @@ import {
   LOGINS, AREAS, ACCESS, ACCESS_GRID, MODULES, LIFECYCLES,
   REGISTERS, SETTINGS, UNDECIDED, RESERVED, REFS, levelFor,
   PHASE, OUT_OF_PHASE, inPhase,
-  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS,
+  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
 } from '@avm/core';
 
 const LETTER = { 0: 'none', 1: 'read', 2: 'write', 3: 'full' };
@@ -57,6 +57,7 @@ export function meta({ release = 'dev', outOfPhase = OUT_OF_PHASE.modules } = {}
       lead_sources: LEAD_SOURCES,
       business_types: BUSINESS_TYPES,
       consent_methods: CONSENT_METHODS,
+      practice_types: PRACTICE_TYPES,
     },
 
     settings: SETTINGS,

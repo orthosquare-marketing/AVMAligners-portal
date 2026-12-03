@@ -24,8 +24,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { move, PRACTICE_TYPES } from '@avm/core';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -37,12 +37,36 @@ const validate = (schema) => (req, res, next) => {
 
 // --- dentists -------------------------------------------------------------
 
+const pinCode = z.string().regex(/^[1-9][0-9]{5}$/, 'A pin code is six digits.');
+
+/**
+ * What the partner has to know about a dentist before we will let them near
+ * a patient's plan. Decided 03-12-2026.
+ *
+ * The registration number and its state council are compulsory for every
+ * practice type, including a visiting consultant with no clinic of their
+ * own: registration belongs to the person. The clinic's name and GSTIN are
+ * what become optional for them, and a personal address is asked for
+ * instead.
+ */
 const newDentist = z.object({
   name: z.string().min(2),
-  registration_number: z.string().optional(),
+  registration_number: z.string().min(3),
+  state_council: z.string().min(2),
+  practice_type: z.enum(PRACTICE_TYPES).default('own_clinic'),
+  mobile: z.string().min(6),
+  email: z.string().trim().email().transform((v) => v.toLowerCase()),
   clinic: z.string().optional(),
+  clinic_address: z.string().optional(),
+  clinic_gstin: z.string().optional(),
+  qualification: z.string().optional(),
+  years_of_practice: z.number().int().min(0).max(70).optional(),
   city: z.string().optional(),
+  pin_code: pinCode.optional(),
+  consent: z.boolean().default(false),
 });
+
+const editDentist = newDentist.partial().omit({ consent: true }).strict();
 
 export function dentistRoutes() {
   const r = Router();
@@ -51,10 +75,135 @@ export function dentistRoutes() {
   r.get('/', authorize('cases', 'read'), list({ filterable: ['state', 'city'], sort: { name: 1 } }));
   r.get('/:ref', authorize('cases', 'read'), get());
 
+  /**
+   * The partner proposes a dentist. Admin approves them.
+   *
+   * It starts `proposed` rather than `active` because approving one means
+   * somebody at our end has checked the Dental Council registration is real,
+   * and this is the person who will seal the medicolegal approval. A clinic
+   * that could make its own dentists active would be checking its own
+   * paperwork.
+   */
   r.post('/',
     authorize('cases', 'create'),
     validate(newDentist),
-    create({ entity: 'dentist', refKind: 'dentist', scopeField: 'partner_id' }));
+    async (req, res, next) => {
+      if (!req.body.consent) {
+        return res.status(400).json({
+          error: 'The dentist has to agree to their details being held before the record is made.',
+        });
+      }
+      // The portal's own clock, like every other consent in here.
+      req.body.consent_at = new Date();
+
+      // A dentist with their own clinic has to name it. A visiting
+      // consultant does not — and that is the whole reason the field exists.
+      if (req.body.practice_type !== 'visiting_consultant' && !req.body.clinic?.trim()) {
+        return res.status(400).json({
+          error: 'Name the clinic. A dentist who has none is a visiting consultant — say so instead.',
+        });
+      }
+      return create({ entity: 'dentist', refKind: 'dentist', scopeField: 'partner_id' })(req, res, next);
+    });
+
+  r.post('/:ref',
+    authorize('cases', 'update'),
+    validate(editDentist),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('dentists', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        // Changing the registration number undoes the check on it. Otherwise
+        // a record could be approved on one number and practise on another.
+        const patch = { ...req.body, updated_at: new Date(), updated_by: req.user.id };
+        if (req.body.registration_number
+          && req.body.registration_number !== found.registration_number) {
+          patch.registration_verified_at = null;
+          patch.registration_verified_by = null;
+          if (found.state === 'active') patch.state = 'proposed';
+        }
+
+        const updated = await req.db.update('dentists', { _id: found._id }, patch);
+        await req.audit('dentist.update', 'dentist', found.ref, {});
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * Admin says the registration number has been checked against the council.
+   *
+   * Separate from approving, on purpose: the check is the thing that takes
+   * the effort, and recording it is what makes the approval afterwards mean
+   * something rather than being a button somebody pressed.
+   */
+  r.post('/:ref/registration-checked',
+    authorize('access', 'update'),
+    validate(z.object({ note: z.string().max(200).optional() })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('dentists', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+        if (!found.registration_number) {
+          return res.status(409).json({
+            error: 'There is no registration number on this record to check.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const updated = await req.db.update('dentists', { _id: found._id }, {
+          registration_verified_at: new Date(),
+          registration_verified_by: req.user.id,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('dentist.registration_checked', 'dentist', found.ref, {
+          after: found.registration_number, reason: req.body.note,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * The program head says an approval has waited long enough.
+   *
+   * She cannot approve a dentist — the registration is a clinical credential
+   * and her side is commercial — but she answers for the partners waiting on
+   * it, so she can make the wait visible. Admin is still the one who acts;
+   * Management sees every escalation and how long it has stood.
+   */
+  r.post('/:ref/escalate',
+    authorize('cases', 'read'),
+    validate(z.object({ reason: z.string().min(5) })),
+    async (req, res, next) => {
+      try {
+        if (!['sales_program_head', 'admin', 'super_admin'].includes(req.user.role)) {
+          return res.status(403).json({
+            error: 'Escalating an approval is the Sales Program Head\'s.',
+            code: 'NOT_YOURS_TO_ESCALATE',
+          });
+        }
+
+        const found = await req.db.findOne('dentists', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+        if (found.state !== 'proposed') {
+          return res.status(409).json({
+            error: 'This dentist is not waiting for approval, so there is nothing to escalate.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const updated = await req.db.update('dentists', { _id: found._id }, {
+          escalated_at: new Date(),
+          escalated_by: req.user.id,
+          escalation_reason: req.body.reason,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('dentist.escalated', 'dentist', found.ref, { reason: req.body.reason });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
 
   /**
    * The partner asks for a login for one of their dentists.
@@ -98,14 +247,23 @@ export function dentistRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * A dentist's state moves.
+   *
+   * `authorizeMove`, not `authorize('cases', 'update')`. Approving a dentist
+   * is Admin's, and Admin holds read on cases rather than write — the people
+   * who move a record along are rarely the people who own its book. The
+   * lifecycle's `by` list decides who may make each move, which is how the
+   * partner can take their own dentist inactive and cannot make one active.
+   */
   r.post('/:ref/state',
-    authorize('cases', 'update'),
-    validate(z.object({ to: z.string().min(1) })),
+    authorizeMove('cases'),
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('dentists', req.scoped({ ref: req.params.ref }));
         if (!found) return notYours(res);
-        const out = move('dentist', found, req.body.to, req.user, {});
+        const out = move('dentist', found, req.body.to, req.user, { reason: req.body.reason });
         if (!out.ok) {
           return res.status(out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409)
             .json({ error: out.reason, code: out.code });

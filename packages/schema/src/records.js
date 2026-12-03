@@ -12,7 +12,9 @@
 // is not here.
 
 import mongoose from 'mongoose';
-import { LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS } from '@avm/core';
+import {
+  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
+} from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
   softState, paise,
@@ -119,9 +121,36 @@ export const Dentist = model('Dentist', 'dentists', {
   // aloud, and this one is allocated when the dentist is created.
   ref: { type: String, required: true, unique: true },
   name: { type: String, required: true },
-  registration_number: { type: String },
+  // The one field that is never optional. A treating dentist seals the
+  // medicolegal approval, so the portal has to know they are a registered
+  // practitioner — and registration belongs to the person, which is why a
+  // visiting consultant with no clinic still has one.
+  registration_number: { type: String, required: true },
+  state_council: { type: String, required: true },
+  // Checked by hand, because there is no national lookup to call. Who
+  // checked and when, so the approval means something.
+  registration_verified_at: { type: Date, default: null },
+  registration_verified_by: { type: String, default: null },
+  practice_type: { type: String, enum: PRACTICE_TYPES, default: 'own_clinic' },
+  mobile: { type: String, required: true },
+  // They sign in now, so this is no longer a nicety.
+  email: { type: String, required: true, lowercase: true, trim: true },
   clinic: { type: String },
+  clinic_address: { type: String, default: null },
+  clinic_gstin: { type: String, default: null },
+  qualification: { type: String, default: null },
+  years_of_practice: { type: Number, default: null },
   city: { type: String },
+  pin_code: { type: String, default: null, index: true },
+  // Their own consent to us holding their details, with the time it was
+  // given. The same rule as a lead: a tick with no time is not a record.
+  consent: { type: Boolean, default: false },
+  consent_at: { type: Date, default: null },
+  // Raised by the program head when an approval has been sitting too long.
+  // Management watches these; Admin still has to do the approving.
+  escalated_at: { type: Date, default: null },
+  escalated_by: { type: String, default: null },
+  escalation_reason: { type: String, default: null },
   // From 03-12-2026 a treating dentist can have a login, because the
   // medicolegal approval is theirs and a seal needs somebody signed in to
   // apply it. The partner asks for one; we issue it. Both halves are

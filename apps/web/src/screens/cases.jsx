@@ -576,6 +576,10 @@ export function People({ me }) {
   const held = me?.menu?.find((m) => m.key === 'M04')?.level ?? 0;
   const mayWork = held >= 2 && Boolean(me?.me?.partner_id);
   const mayErase = role === 'admin' || role === 'super_admin';
+  // Approving a dentist is saying their council registration is real, which
+  // is why it is Admin's and not the partner's or the program head's.
+  const mayApprove = role === 'admin' || role === 'super_admin';
+  const mayEscalate = role === 'sales_program_head';
 
   const act = async (fn, message, reload) => {
     setBusy(true);
@@ -608,6 +612,7 @@ export function People({ me }) {
       {adding && (
         <AddDentist
           busy={busy}
+          lists={me?.lists}
           onSave={(body) => act(
             () => post('/dentists', body),
             t('ui.dentistAdded'),
@@ -618,32 +623,90 @@ export function People({ me }) {
       )}
 
       <Table head={[
-        { label: 'Name' }, { label: 'Clinic' }, { label: 'City' },
-        { label: 'State' }, { label: 'Action' },
+        { label: 'Name' }, { label: 'Registration' }, { label: 'Clinic' },
+        { label: 'City' }, { label: 'State' }, { label: 'Action' },
       ]}>
-        {dentists.rows?.map((d) => (
+        {/* Anything waiting for approval comes first, and an escalated one
+            before that: the point of escalating is to be seen. */}
+        {[...(dentists.rows ?? [])].sort((a, b) => {
+          const rank = (d) => (d.escalated_at ? 0 : (d.state === 'proposed' ? 1 : 2));
+          return rank(a) - rank(b);
+        }).map((d) => (
           <tr key={d._id}>
-            <td><b>{d.name}</b></td>
-            <td>{d.clinic ?? '—'}</td>
+            <td>
+              <b>{d.name}</b>
+              {d.escalated_at && (
+                <> · <span style={{ color: 'var(--red)' }}>{t('ui.escalated')}</span></>
+              )}
+            </td>
+            <td>
+              {d.registration_number ?? '—'}
+              {d.registration_verified_at
+                ? <> · <span className="state">{t('ui.checked')}</span></>
+                : <> · <span className="muted">{t('ui.notChecked')}</span></>}
+            </td>
+            <td>{d.clinic ?? (d.practice_type === 'visiting_consultant' ? t('practice.visiting_consultant') : '—')}</td>
             <td>{d.city ?? '—'}</td>
             <td>{state(d.state)}</td>
             <td>
-              {mayWork && (
-                <button
-                  type="button"
-                  className="plain small"
-                  disabled={busy}
-                  onClick={() => act(
-                    () => post(`/dentists/${d._id}/state`, {
-                      to: d.state === 'active' ? 'inactive' : 'active',
-                    }),
-                    t('ui.dentistUpdated'),
-                    dentists.reload,
-                  )}
-                >
-                  {d.state === 'active' ? t('ui.makeInactive') : t('ui.makeActive')}
-                </button>
-              )}
+              <div className="row">
+                {mayApprove && d.state === 'proposed' && !d.registration_verified_at && (
+                  <button
+                    type="button" className="plain small" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/dentists/${d.ref}/registration-checked`, {}),
+                      t('ui.registrationChecked'),
+                      dentists.reload,
+                    )}
+                  >
+                    {t('ui.markChecked')}
+                  </button>
+                )}
+                {mayApprove && d.state === 'proposed' && d.registration_verified_at && (
+                  <button
+                    type="button" className="small" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/dentists/${d.ref}/state`, { to: 'active' }),
+                      t('ui.dentistApproved'),
+                      dentists.reload,
+                    )}
+                  >
+                    {t('ui.approveDentist')}
+                  </button>
+                )}
+                {mayEscalate && d.state === 'proposed' && !d.escalated_at && (
+                  <button
+                    type="button" className="plain small" disabled={busy}
+                    onClick={() => {
+                      const reason = window.prompt(t('ui.escalationReasonPrompt'));
+                      if (!reason || reason.trim().length < 5) return;
+                      act(
+                        () => post(`/dentists/${d.ref}/escalate`, { reason: reason.trim() }),
+                        t('ui.escalationRaised'),
+                        dentists.reload,
+                      );
+                    }}
+                  >
+                    {t('ui.escalate')}
+                  </button>
+                )}
+                {mayWork && ['active', 'inactive'].includes(d.state) && (
+                  <button
+                    type="button"
+                    className="plain small"
+                    disabled={busy}
+                    onClick={() => act(
+                      () => post(`/dentists/${d.ref}/state`, {
+                        to: d.state === 'active' ? 'inactive' : 'active',
+                      }),
+                      t('ui.dentistUpdated'),
+                      dentists.reload,
+                    )}
+                  >
+                    {d.state === 'active' ? t('ui.makeInactive') : t('ui.makeActive')}
+                  </button>
+                )}
+              </div>
             </td>
           </tr>
         ))}
@@ -698,9 +761,25 @@ export function People({ me }) {
   );
 }
 
-function AddDentist({ busy, onSave, onCancel }) {
-  const [form, setForm] = useState({ name: '', registration_number: '', clinic: '', city: '' });
+function AddDentist({ busy, lists, onSave, onCancel }) {
+  const [form, setForm] = useState({
+    name: '', registration_number: '', state_council: '', practice_type: 'own_clinic',
+    mobile: '', email: '', clinic: '', clinic_address: '', clinic_gstin: '',
+    qualification: '', years_of_practice: '', city: '', pin_code: '', consent: false,
+  });
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  // A visiting consultant has no clinic of their own, so the clinic stops
+  // being asked for and where they are is asked instead. The registration
+  // number is compulsory either way: it belongs to the person.
+  const visiting = form.practice_type === 'visiting_consultant';
+  const ready = form.name.trim().length >= 2
+    && form.registration_number.trim().length >= 3
+    && form.state_council.trim().length >= 2
+    && form.mobile.trim().length >= 6
+    && form.email.trim().length >= 5
+    && (visiting || form.clinic.trim().length > 1)
+    && form.consent;
 
   return (
     <form
@@ -709,29 +788,113 @@ function AddDentist({ busy, onSave, onCancel }) {
         e.preventDefault();
         onSave({
           name: form.name.trim(),
-          registration_number: form.registration_number.trim() || undefined,
+          registration_number: form.registration_number.trim(),
+          state_council: form.state_council.trim(),
+          practice_type: form.practice_type,
+          mobile: form.mobile.trim(),
+          email: form.email.trim(),
           clinic: form.clinic.trim() || undefined,
+          clinic_address: form.clinic_address.trim() || undefined,
+          clinic_gstin: form.clinic_gstin.trim() || undefined,
+          qualification: form.qualification.trim() || undefined,
+          years_of_practice: form.years_of_practice === ''
+            ? undefined : Number(form.years_of_practice),
           city: form.city.trim() || undefined,
+          pin_code: form.pin_code.trim() || undefined,
+          consent: form.consent,
         });
       }}
     >
       <h3>{t('ui.addDentist')}</h3>
+      <p className="sub">{t('ui.addDentistExplained')}</p>
+
       <Field label={t('col.name')} htmlFor="d-name">
         <input id="d-name" required minLength={2} value={form.name} onChange={set('name')} />
       </Field>
+
       <div className="formrow">
-        <Field label={t('col.registration')} htmlFor="d-reg">
-          <input id="d-reg" value={form.registration_number} onChange={set('registration_number')} />
+        <Field label={t('col.registration')} htmlFor="d-reg" hint={t('ui.dentistRegistrationHint')}>
+          <input
+            id="d-reg" required value={form.registration_number}
+            onChange={set('registration_number')}
+          />
         </Field>
-        <Field label={t('col.clinic')} htmlFor="d-clinic">
-          <input id="d-clinic" value={form.clinic} onChange={set('clinic')} />
+        <Field label={t('col.state_council')} htmlFor="d-council">
+          <input id="d-council" required value={form.state_council} onChange={set('state_council')} />
         </Field>
       </div>
-      <Field label={t('col.city')} htmlFor="d-city">
-        <input id="d-city" value={form.city} onChange={set('city')} />
+
+      <Field label={t('ui.howTheyPractise')} htmlFor="d-practice">
+        <select id="d-practice" value={form.practice_type} onChange={set('practice_type')}>
+          {(lists?.practice_types ?? ['own_clinic']).map((k) => (
+            <option key={k} value={k}>{t(`practice.${k}`)}</option>
+          ))}
+        </select>
       </Field>
+
+      <div className="formrow">
+        <Field label={t('col.mobile')} htmlFor="d-mobile">
+          <input id="d-mobile" required value={form.mobile} onChange={set('mobile')} />
+        </Field>
+        <Field label={t('col.email')} htmlFor="d-email" hint={t('ui.dentistSignsInHint')}>
+          <input id="d-email" type="email" required value={form.email} onChange={set('email')} />
+        </Field>
+      </div>
+
+      {!visiting && (
+        <div className="formrow">
+          <Field label={t('col.clinic')} htmlFor="d-clinic">
+            <input id="d-clinic" required value={form.clinic} onChange={set('clinic')} />
+          </Field>
+          <Field label={t('col.gstin')} htmlFor="d-gstin">
+            <input id="d-gstin" value={form.clinic_gstin} onChange={set('clinic_gstin')} />
+          </Field>
+        </div>
+      )}
+
+      <div className="formrow">
+        <Field
+          label={visiting ? t('ui.theirAddress') : t('ui.clinicAddress')}
+          htmlFor="d-address"
+        >
+          <input id="d-address" value={form.clinic_address} onChange={set('clinic_address')} />
+        </Field>
+        <Field label={t('col.city')} htmlFor="d-city">
+          <input id="d-city" value={form.city} onChange={set('city')} />
+        </Field>
+        <Field label={t('col.pin_code')} htmlFor="d-pin">
+          <input
+            id="d-pin" inputMode="numeric" maxLength={6}
+            value={form.pin_code} onChange={set('pin_code')}
+          />
+        </Field>
+      </div>
+
+      <div className="formrow">
+        <Field label={t('col.qualification')} htmlFor="d-qual">
+          <input id="d-qual" value={form.qualification} onChange={set('qualification')} />
+        </Field>
+        <Field label={t('col.years_of_practice')} htmlFor="d-years">
+          <input
+            id="d-years" inputMode="numeric" value={form.years_of_practice}
+            onChange={set('years_of_practice')}
+          />
+        </Field>
+      </div>
+
+      <label className="check">
+        <input
+          type="checkbox" checked={form.consent}
+          onChange={(e) => setForm({ ...form, consent: e.target.checked })}
+        />
+        <span>{t('ui.dentistConsent')}</span>
+      </label>
+      <p className="hint">{t('ui.adminApprovesHint')}</p>
+
       <div className="row mt">
-        <button type="submit" disabled={busy}>{busy ? t('ui.saving') : t('ui.save')}</button>
+        <button type="submit" disabled={busy || !ready}>
+          {busy ? t('ui.saving') : t('ui.save')}
+        </button>
         <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
       </div>
     </form>
