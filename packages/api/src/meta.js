@@ -17,6 +17,7 @@ import {
   LOGINS, AREAS, ACCESS, ACCESS_GRID, MODULES, LIFECYCLES,
   REGISTERS, SETTINGS, UNDECIDED, RESERVED, REFS, levelFor,
   PHASE, OUT_OF_PHASE, inPhase,
+  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS,
 } from '@avm/core';
 
 const LETTER = { 0: 'none', 1: 'read', 2: 'write', 3: 'full' };
@@ -47,6 +48,16 @@ export function meta({ release = 'dev', outOfPhase = OUT_OF_PHASE.modules } = {}
     ),
 
     registers: REGISTERS.map((r) => ({ ...r })),
+
+    // The controlled lists a screen has to draw as a list of choices. Served
+    // from the spine for the same reason the states are: a copy of them typed
+    // into a React component is a copy that drifts, and the day somebody adds
+    // a source the form would still offer yesterday's.
+    lists: {
+      lead_sources: LEAD_SOURCES,
+      business_types: BUSINESS_TYPES,
+      consent_methods: CONSENT_METHODS,
+    },
 
     settings: SETTINGS,
     // Named plainly, so a gap in the decisions is visible in the product

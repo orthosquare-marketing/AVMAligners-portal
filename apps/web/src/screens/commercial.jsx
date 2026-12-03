@@ -58,6 +58,10 @@ const onMyDesk = (role, lead) => {
 
 const WORKERS = [...BIZDEV_DESK, ...SALES_DESK, PROGRAM_HEAD, 'super_admin'];
 
+/** The name of a source, in the language in force. An older row may still
+ *  hold free text, so that is shown as it stands rather than as a blank. */
+const sourceName = (x) => (x ? t(`source.${x}`, x) : '—');
+
 const deskName = (desk) => (desk === 'sales' ? t('ui.salesDesk') : t('ui.bizdevDesk'));
 
 /**
@@ -161,6 +165,7 @@ export function Leads({ me }) {
 
       {adding && (
         <AddLead
+          lists={me?.lists}
           onDone={(message) => { setAdding(false); setNote(message); reload(); }}
           onCancel={() => setAdding(false)}
         />
@@ -180,7 +185,7 @@ export function Leads({ me }) {
                 )}
               </td>
               <td>{l.city ?? '—'}</td>
-              <td>{l.source ?? '—'}</td>
+              <td>{sourceName(l.source)}</td>
               <td>
                 {deskName(l.desk)}
                 {!onMyDesk(role, l) && <> · <span className="sub">{t('ui.viewOnly')}</span></>}
@@ -207,6 +212,7 @@ export function Leads({ me }) {
         <OneLead
           lead={rows.find((l) => l._id === open)}
           role={role}
+          lists={me?.lists}
           onChanged={(message) => { setNote(message); reload(); }}
           onClose={() => setOpen(null)}
         />
@@ -327,16 +333,123 @@ function HandOver({ lead, busy, onGiven, onRefused }) {
   );
 }
 
-/** A new enquiry. Consent is asked here because it decides what may follow. */
-function AddLead({ onDone, onCancel }) {
+/**
+ * What the call turned up — stage two.
+ *
+ * None of this is on the ad form: a form that asks a stranger for their firm
+ * name and what kind of business they run is a form nobody finishes. It is
+ * heard on the call and written down afterwards, by whoever is holding the
+ * lead.
+ */
+function WhatTheCallFound({ lead, lists, busy, onSaved, onRefused }) {
   const [form, setForm] = useState({
-    name: '', city: '', phone: '', source: '', territory: '', contact_consent: false,
+    firm_name: lead?.firm_name ?? '',
+    state_name: lead?.state_name ?? '',
+    business_type: lead?.business_type ?? '',
+    email: lead?.email ?? '',
+    pin_code: lead?.pin_code ?? '',
+    visit_needed: lead?.visit_needed ?? false,
+  });
+
+  React.useEffect(() => {
+    setForm({
+      firm_name: lead?.firm_name ?? '',
+      state_name: lead?.state_name ?? '',
+      business_type: lead?.business_type ?? '',
+      email: lead?.email ?? '',
+      pin_code: lead?.pin_code ?? '',
+      visit_needed: lead?.visit_needed ?? false,
+    });
+  }, [lead?._id]);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.whatTheCallFoundOut')}</h3>
+
+      <div className="formrow">
+        <Field label={t('col.firm_name')} htmlFor="l-firm">
+          <input id="l-firm" value={form.firm_name} onChange={set('firm_name')} />
+        </Field>
+        <Field label={t('col.business_type')} htmlFor="l-biztype">
+          <select id="l-biztype" value={form.business_type} onChange={set('business_type')}>
+            <option value="">{t('ui.chooseOne')}</option>
+            {(lists?.business_types ?? []).map((k) => (
+              <option key={k} value={k}>{t(`business.${k}`)}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <div className="formrow">
+        <Field label={t('col.email')} htmlFor="l-email2">
+          <input id="l-email2" type="email" value={form.email} onChange={set('email')} />
+        </Field>
+        <Field label={t('col.pin_code')} htmlFor="l-pin2">
+          <input
+            id="l-pin2" inputMode="numeric" maxLength={6}
+            value={form.pin_code} onChange={set('pin_code')}
+          />
+        </Field>
+        <Field label={t('col.state_name')} htmlFor="l-state">
+          <input id="l-state" value={form.state_name} onChange={set('state_name')} />
+        </Field>
+      </div>
+
+      <label className="check">
+        <input
+          type="checkbox" checked={form.visit_needed}
+          onChange={(e) => setForm({ ...form, visit_needed: e.target.checked })}
+        />
+        <span>{t('ui.visitNeeded')}</span>
+      </label>
+      <p className="hint">{t('ui.visitNeededHint')}</p>
+
+      <div className="row">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            try {
+              const out = await post(`/leads/${lead._id}`, {
+                firm_name: form.firm_name.trim() || undefined,
+                state_name: form.state_name.trim() || undefined,
+                business_type: form.business_type || undefined,
+                email: form.email.trim() || undefined,
+                pin_code: form.pin_code.trim() || undefined,
+                visit_needed: form.visit_needed,
+              });
+              onSaved(out, t('ui.leadSaved'));
+            } catch (err) {
+              onRefused(err.message);
+            }
+          }}
+        >
+          {t('ui.saveIt')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A new enquiry. Consent is asked here because it decides what may follow. */
+function AddLead({ lists, onDone, onCancel }) {
+  const [form, setForm] = useState({
+    name: '', city: '', phone: '', email: '', pin_code: '',
+    source: '', source_note: '', territory: '',
+    contact_consent: false, consent_method: '',
   });
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const ready = form.name.trim().length >= 2;
+  // Consent has to say how it was given, so the button stays disabled until
+  // it does — the server refuses it either way, and a control that is going
+  // to be refused should say so before it is pressed.
+  const ready = form.name.trim().length >= 2
+    && (!form.contact_consent || form.consent_method)
+    && (form.source !== 'other' || form.source_note.trim().length > 1);
 
   return (
     <form
@@ -350,9 +463,13 @@ function AddLead({ onDone, onCancel }) {
             name: form.name.trim(),
             city: form.city.trim() || undefined,
             phone: form.phone.trim() || undefined,
-            source: form.source.trim() || undefined,
+            email: form.email.trim() || undefined,
+            pin_code: form.pin_code.trim() || undefined,
+            source: form.source || undefined,
+            source_note: form.source === 'other' ? form.source_note.trim() : undefined,
             territory: form.territory.trim() || undefined,
             contact_consent: form.contact_consent,
+            consent_method: form.consent_method || undefined,
           });
           onDone(t('ui.leadAdded'));
         } catch (err) {
@@ -380,13 +497,39 @@ function AddLead({ onDone, onCancel }) {
       </div>
 
       <div className="formrow">
+        <Field label={t('col.email')} htmlFor="l-email">
+          <input id="l-email" type="email" value={form.email} onChange={set('email')} />
+        </Field>
+        <Field label={t('col.pin_code')} htmlFor="l-pin" hint={t('ui.pinCodeHint')}>
+          <input
+            id="l-pin" inputMode="numeric" maxLength={6}
+            value={form.pin_code} onChange={set('pin_code')}
+          />
+        </Field>
+      </div>
+
+      <div className="formrow">
+        {/* A list, not a box. As free text this became "meta", "Meta", "FB"
+            and "facebook ad" — four sources in every report that counts
+            them. */}
         <Field label={t('col.source')} htmlFor="l-source" hint={t('ui.sourceHint')}>
-          <input id="l-source" value={form.source} onChange={set('source')} />
+          <select id="l-source" value={form.source} onChange={set('source')}>
+            <option value="">{t('ui.chooseSource')}</option>
+            {(lists?.lead_sources ?? []).map((k) => (
+              <option key={k} value={k}>{t(`source.${k}`)}</option>
+            ))}
+          </select>
         </Field>
         <Field label={t('col.territory')} htmlFor="l-territory">
           <input id="l-territory" value={form.territory} onChange={set('territory')} />
         </Field>
       </div>
+
+      {form.source === 'other' && (
+        <Field label={t('ui.whereFrom')} htmlFor="l-sourcenote" hint={t('ui.whereFromHint')}>
+          <input id="l-sourcenote" value={form.source_note} onChange={set('source_note')} />
+        </Field>
+      )}
 
       <label className="check">
         <input
@@ -397,6 +540,22 @@ function AddLead({ onDone, onCancel }) {
       </label>
       <p className="hint">{t('ui.consentNeeded')}</p>
 
+      {/* A tick on its own says nothing about what they agreed to. The time
+          is the portal's own, taken when the lead is created. */}
+      {form.contact_consent && (
+        <Field label={t('ui.howConsentGiven')} htmlFor="l-consentmethod">
+          <select
+            id="l-consentmethod" value={form.consent_method}
+            onChange={set('consent_method')}
+          >
+            <option value="">{t('ui.chooseOne')}</option>
+            {(lists?.consent_methods ?? []).map((k) => (
+              <option key={k} value={k}>{t(`consent.${k}`)}</option>
+            ))}
+          </select>
+        </Field>
+      )}
+
       <div className="row">
         <button type="submit" disabled={busy || !ready}>{t('ui.addIt')}</button>
         <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
@@ -406,7 +565,7 @@ function AddLead({ onDone, onCancel }) {
 }
 
 /** One lead: what happened on each call, and where it goes next. */
-function OneLead({ lead, role, onChanged, onClose }) {
+function OneLead({ lead, role, lists, onChanged, onClose }) {
   const [l, setL] = useState(lead);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -479,7 +638,7 @@ function OneLead({ lead, role, onChanged, onClose }) {
 
       <dl className="facts">
         <div><dt>{t('col.phone')}</dt><dd>{l?.phone ?? '—'}</dd></div>
-        <div><dt>{t('col.source')}</dt><dd>{l?.source ?? '—'}</dd></div>
+        <div><dt>{t('col.source')}</dt><dd>{sourceName(l?.source)}</dd></div>
         <div><dt>{t('col.territory')}</dt><dd>{l?.territory ?? '—'}</dd></div>
         <div>
           <dt>{t('col.consent')}</dt>
@@ -520,6 +679,16 @@ function OneLead({ lead, role, onChanged, onClose }) {
           lead={l}
           busy={busy}
           onMoved={(out, message) => { setL(out); onChanged(message); }}
+          onRefused={setRefusal}
+        />
+      )}
+
+      {mayCall && (
+        <WhatTheCallFound
+          lead={l}
+          lists={lists}
+          busy={busy}
+          onSaved={(out, message) => { setL(out); onChanged(message); }}
           onRefused={setRefusal}
         />
       )}

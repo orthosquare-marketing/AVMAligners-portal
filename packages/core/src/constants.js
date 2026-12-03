@@ -324,6 +324,51 @@ export const BOTH_DESKS = 'sales_program_head';
 
 const DESKS = [...DESK.bizdev, ...DESK.sales, BOTH_DESKS];
 
+/**
+ * Where an enquiry came from.
+ *
+ * A fixed list, decided 03-12-2026, because `source` was a free-text box and
+ * "meta", "Meta", "FB" and "facebook ad" are four different sources in every
+ * report that counts them. The names of the platforms are not translated —
+ * Facebook is Facebook in all ten languages — so only the words around them
+ * carry a key.
+ *
+ * `other` is deliberate and carries a note box. Without it everything that
+ * does not fit is forced into the nearest wrong source, and the report stops
+ * meaning anything at all.
+ */
+export const LEAD_SOURCES = [
+  'facebook_paid', 'facebook_organic',
+  'instagram_paid', 'instagram_organic',
+  'meta_paid', 'google_paid',
+  'website',
+  'linkedin_paid', 'linkedin_organic',
+  'whatsapp',
+  'referral_partner', 'referral_dentist',
+  'trade_show',
+  'inbound_call',
+  'email_campaign',
+  'walk_in',
+  'sales_own_lead',
+  'other',
+];
+
+/** What kind of business the enquiry is. Asked on the qualifying call. */
+export const BUSINESS_TYPES = [
+  'distributor', 'dental_clinic', 'dental_chain', 'lab', 'other',
+];
+
+/**
+ * How consent to be contacted was given.
+ *
+ * The tick alone is not a record of consent: the DPDP Act asks what they
+ * agreed to and how. The time comes with it, and for a web form the version
+ * of the wording they saw.
+ */
+export const CONSENT_METHODS = [
+  'web_form', 'phone', 'whatsapp', 'in_person', 'email', 'imported',
+];
+
 export const LIFECYCLES = {
   lead: {
     start: 'new',

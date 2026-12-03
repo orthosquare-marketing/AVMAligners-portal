@@ -536,9 +536,39 @@ check('an enquiry is not created without consent to be contacted',
   noConsent.status === 400, noConsent.data);
 
 const lead = await call('POST', '/leads', {
-  token, body: { name: `E2E Enquiry ${tag}`, city: 'Pune', contact_consent: true },
+  token,
+  body: {
+    name: `E2E Enquiry ${tag}`, city: 'Pune', pin_code: '411001',
+    email: ' E2E@Example.COM ', source: 'meta_paid',
+    utm: { source: 'facebook', medium: 'paid_social', campaign: `e2e-${tag}` },
+    gclid: 'Cj0E2E', fbclid: 'IwARE2E',
+    contact_consent: true, consent_method: 'web_form', consent_version: 'v1',
+  },
 });
 check('and is created with it', lead.status === 201, lead.data);
+check('the campaign details are kept with the enquiry',
+  lead.data?.gclid === 'Cj0E2E' && lead.data?.utm?.campaign === `e2e-${tag}`,
+  lead.data?.utm);
+check('and the address is stored in one form, whatever was typed',
+  lead.data?.email === 'e2e@example.com', lead.data?.email);
+
+const tickOnly = await call('POST', '/leads', {
+  token, body: { name: `E2E No Method ${tag}`, contact_consent: true },
+});
+check('a consent tick with nothing behind it is refused',
+  tickOnly.status === 400, tickOnly.data);
+
+const freeText = await call('POST', '/leads', {
+  token,
+  body: { name: `E2E Free ${tag}`, source: 'facebook ad', contact_consent: true, consent_method: 'phone' },
+});
+check('a source invented on the spot is refused', freeText.status === 400, freeText.data);
+
+const badPin = await call('POST', '/leads', {
+  token,
+  body: { name: `E2E Pin ${tag}`, pin_code: '1234', contact_consent: true, consent_method: 'phone' },
+});
+check('and so is a pin code that is not one', badPin.status === 400, badPin.data);
 
 const leadsUnseen = await call('GET', '/leads?limit=5');
 check('another user cannot see the enquiries', leadsUnseen.status === 401, leadsUnseen.status);
@@ -565,14 +595,14 @@ if (!bdToken || !salesToken || !programToken) {
 
 const inbound = await call('POST', '/leads', {
   token: bdToken,
-  body: { name: `E2E Inbound ${tag}`, city: 'Nagpur', contact_consent: true },
+  body: { name: `E2E Inbound ${tag}`, city: 'Nagpur', contact_consent: true, consent_method: 'web_form' },
 });
 check('a lead the call centre enters starts on its own desk',
   inbound.status === 201 && inbound.data.desk === 'bizdev', inbound.data);
 
 const outbound = await call('POST', '/leads', {
   token: salesToken,
-  body: { name: `E2E Outbound ${tag}`, city: 'Kolhapur', contact_consent: true },
+  body: { name: `E2E Outbound ${tag}`, city: 'Kolhapur', contact_consent: true, consent_method: 'in_person' },
 });
 check('a lead the field enters starts on the sales desk',
   outbound.status === 201 && outbound.data.desk === 'sales', outbound.data);
