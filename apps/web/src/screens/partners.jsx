@@ -53,7 +53,9 @@ export function Partners({ me }) {
     <>
       <h1>{t('module.M05')}</h1>
       <p className="sub">
-        {mine ? t('ui.yourAccount') : `${total} ${total === 1 ? t('ui.account') : t('ui.accounts')}.`}
+        {/* The words already end in a full stop, in all ten languages; a
+            second one here read as "7 accounts.." on the screen. */}
+        {mine ? t('ui.yourAccount') : `${total} ${total === 1 ? t('ui.account') : t('ui.accounts')}`}
         {' '}{t('ui.threeNamesOneAccount')}
       </p>
 

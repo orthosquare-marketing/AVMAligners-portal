@@ -153,29 +153,23 @@ export default function App() {
 
 // ---------------------------------------------------------------------------
 
-/** The sun, the moon, and the device's own choice. */
-const THEME_MARK = { system: '◐', light: '☀', dark: '☾' };
-
 /**
  * Language and appearance.
  *
- * Three shapes of the same two choices. `compact` is the pair under a rule on
- * the sign-in card; `inline` is the pair in the phone's top bar, where there
- * is no room for labels and the control has to carry its own meaning; the
- * plain one is the pair in the menu.
- *
- * The ids differ per shape because two of these can be on the page at once —
- * the bar and the menu — and a repeated id makes a label point at the wrong
- * control.
+ * Two shapes of the same two choices: `compact` is the pair under a rule on
+ * the sign-in card, and the plain one is the pair inside the account menu.
+ * There is only one of each on the page at a time, but the ids still carry a
+ * prefix, because two labels pointing at one control is a bug that shows up
+ * only for somebody using a screen reader.
  */
-function Settings({ settings, compact, inline, idPrefix = 'set' }) {
+function Settings({ settings, compact, idPrefix = 'set' }) {
   const { language, chooseLanguage, theme, chooseTheme } = settings;
   const lang = `${idPrefix}-language`;
   const mode = `${idPrefix}-theme`;
 
   return (
-    <div className={`settings${compact ? ' compact' : ''}${inline ? ' inline' : ''}`}>
-      {!inline && <label htmlFor={lang}>{t('ui.language')}</label>}
+    <div className={`settings${compact ? ' compact' : ''}`}>
+      <label htmlFor={lang}>{t('ui.language')}</label>
       <select
         id={lang}
         value={language}
@@ -190,37 +184,19 @@ function Settings({ settings, compact, inline, idPrefix = 'set' }) {
         ))}
       </select>
 
-      {inline ? (
-        // In the bar a list would show one truncated word, so appearance is
-        // a single control that steps through the three settings. The label
-        // says what the next tap does, which is what a person wants to know
-        // before they tap it.
-        <button
-          type="button"
-          className="plain mark"
-          aria-label={`${t('ui.theme')}: ${t(`ui.theme${theme[0].toUpperCase()}${theme.slice(1)}`)}`}
-          title={`${t('ui.theme')}: ${t(`ui.theme${theme[0].toUpperCase()}${theme.slice(1)}`)}`}
-          onClick={() => chooseTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length])}
-        >
-          {THEME_MARK[theme]}
-        </button>
-      ) : (
-        <>
-          <label htmlFor={mode}>{t('ui.theme')}</label>
-          <select
-            id={mode}
-            value={theme}
-            aria-label={t('ui.theme')}
-            onChange={(e) => chooseTheme(e.target.value)}
-          >
-            {THEMES.map((x) => (
-              <option key={x} value={x}>
-                {t(`ui.theme${x[0].toUpperCase()}${x.slice(1)}`)}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
+      <label htmlFor={mode}>{t('ui.theme')}</label>
+      <select
+        id={mode}
+        value={theme}
+        aria-label={t('ui.theme')}
+        onChange={(e) => chooseTheme(e.target.value)}
+      >
+        {THEMES.map((x) => (
+          <option key={x} value={x}>
+            {t(`ui.theme${x[0].toUpperCase()}${x.slice(1)}`)}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -281,24 +257,118 @@ function SignIn({ onSignedIn, settings }) {
 
 // ---------------------------------------------------------------------------
 
+/**
+ * The letters on the account button. Two words give two letters, one word
+ * gives one: a name in any of these ten scripts is still recognisable by the
+ * shape it starts with, and anything cleverer than this gets a Tamil or
+ * Devanagari name wrong.
+ */
+function initialsOf(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '·';
+  if (parts.length === 1) return [...parts[0]][0];
+  return [...parts[0]][0] + [...parts[parts.length - 1]][0];
+}
+
+/**
+ * Who is signed in, top right, where every portal keeps it.
+ *
+ * It holds the three things that belong to the person rather than to the
+ * work: their name and role, how the portal talks to them, and the way out.
+ * Shut, it is a name and a role; open, it is the same panel on a phone as on
+ * a desk, so there is one place to look either way.
+ */
+function Account({ me, settings, onSignOut }) {
+  const [open, setOpen] = useState(false);
+  const box = React.useRef(null);
+
+  // A menu that stays open after you have looked away is a menu in the way.
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open]);
+
+  const initials = initialsOf(me.me.name);
+
+  return (
+    <div className={`account${open ? ' open' : ''}`} ref={box}>
+      <button
+        type="button"
+        className="plain accountbutton"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={t('ui.accountMenu')}
+        onClick={() => setOpen((x) => !x)}
+      >
+        <span className="avatar" aria-hidden="true">{initials}</span>
+        <span className="accountwords">
+          <b>{me.me.name}</b>
+          <small>{roleName(me.me.role)}</small>
+        </span>
+        <span className="chev" aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div className="accountmenu">
+          <div className="accountwho">
+            <span className="avatar big" aria-hidden="true">{initials}</span>
+            <span>
+              <b>{me.me.name}</b>
+              <small>{roleName(me.me.role)}</small>
+            </span>
+          </div>
+
+          <Settings settings={settings} idPrefix="acct" />
+
+          <button
+            className="plain wide"
+            type="button"
+            onClick={() => { setOpen(false); onSignOut(); }}
+          >
+            {t('ui.signOut')}
+          </button>
+
+          <div className="release">{me.release}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Shell({ me, screen, onScreen, onSignOut, settings }) {
+  // On a phone the menu is a drawer. Twenty-five modules in a column is a
+  // fine way to find things on a desk and a wall of text on a handset, where
+  // the screen has to belong to the work and not to the list of work.
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Twenty-five screens is more than anybody scans. The filter reads the
+  // module's name and its area in the language in force, so "quality" and
+  // "क्वालिटी" both find the same row.
+  const [query, setQuery] = useState('');
+
   // The menu is grouped by area, in the spine's own order.
   const groups = useMemo(() => {
+    const look = query.trim().toLowerCase();
     const out = [];
     for (const m of me.menu) {
+      if (look
+        && !moduleName(m).toLowerCase().includes(look)
+        && !areaName(m.area).toLowerCase().includes(look)) continue;
       let g = out.find((x) => x.area === m.area);
       if (!g) { g = { area: m.area, items: [] }; out.push(g); }
       g.items.push(m);
     }
     return out;
-  }, [me.menu]);
+  }, [me.menu, query]);
 
   const current = screen ?? me.menu.find((m) => m.built) ?? me.menu[0];
-
-  // On a phone the menu is a drawer. Twenty-five modules in a column is a
-  // fine way to find things on a desk and a wall of text on a handset, where
-  // the screen has to belong to the work and not to the list of work.
-  const [menuOpen, setMenuOpen] = useState(false);
 
   // Picking something is the end of using the menu, so it closes itself.
   const go = (m) => { onScreen(m); setMenuOpen(false); };
@@ -315,17 +385,22 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
         >
           {menuOpen ? '✕' : '☰'}
         </button>
-        <div className="brand">
-          <img className="mark" src="/icon-192.png" alt="" />
-          <span className="words">
-            AVMAligners
-            <small>{current ? moduleName(current) : me.release}</small>
-          </span>
-        </div>
 
-        {/* On a phone these live in the bar, not only in the menu: changing
-            the language should not require opening the list of modules. */}
-        <Settings settings={settings} inline idPrefix="bar" />
+        {/* The mark the partners and the clinics already know, whole, in the
+            corner every portal keeps its name in. */}
+        <img className="wordmark" src="/logo.png" alt="AVMAligners — Invisible &amp; Sleek" />
+
+        {/* Where you are. The drawer stops showing it the moment it closes,
+            and on a desk the sidebar is a list of everything rather than a
+            statement about this screen. */}
+        {current && (
+          <div className="where">
+            <span className="area">{areaName(current.area)}</span>
+            <span className="now">{moduleName(current)}</span>
+          </div>
+        )}
+
+        <Account me={me} settings={settings} onSignOut={onSignOut} />
       </header>
 
       {/* Tapping away from an open drawer closes it, which is what every
@@ -338,48 +413,48 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
       />
 
       <aside className="side">
-        <div className="brand">
-          <img className="mark" src="/icon-192.png" alt="" />
-          <span className="words">
-            AVMAligners
-            <small>{me.release}</small>
-          </span>
+        <div className="find">
+          <input
+            type="search"
+            value={query}
+            placeholder={t('ui.findScreen')}
+            aria-label={t('ui.findScreen')}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </div>
 
-        <nav>
+        <nav aria-label={t('ui.openMenu')}>
           {groups.map((g) => (
-            <div key={g.area}>
+            <div className="navgroup" key={g.area}>
               <div className="group">{areaName(g.area)}</div>
               {g.items.map((m) => (
                 <button
                   key={m.key}
                   type="button"
                   className={`item${m.key === current?.key ? ' on' : ''}${m.built ? '' : ' gap'}`}
+                  aria-current={m.key === current?.key ? 'page' : undefined}
                   onClick={() => go(m)}
                 >
-                  <span>{moduleName(m)}</span>
+                  <span className="itemname">{moduleName(m)}</span>
                   {!m.built && <span className="phase">{t('ui.phase')} {m.phase}</span>}
                 </button>
               ))}
             </div>
           ))}
-        </nav>
 
-        <div className="who">
-          <b>{me.me.name}</b>
-          <span>{roleName(me.me.role)}</span>
-          <Settings settings={settings} idPrefix="side" />
-          <button className="plain" type="button" onClick={onSignOut}>{t('ui.signOut')}</button>
-        </div>
+          {groups.length === 0 && <div className="nomatch">{t('ui.nothingMatches')}</div>}
+        </nav>
       </aside>
 
       <main>
-        {!current ? <Nothing />
-          : !current.built ? <Gap module={current} />
-            : BUILT[current.key] ? BUILT[current.key](me)
-              : SCREENS[current.key]
-                              ? React.createElement(SCREENS[current.key], { me, module: current })
-                              : <NoScreen module={current} />}
+        <div className="page">
+          {!current ? <Nothing />
+            : !current.built ? <Gap module={current} />
+              : BUILT[current.key] ? BUILT[current.key](me)
+                : SCREENS[current.key]
+                  ? React.createElement(SCREENS[current.key], { me, module: current })
+                  : <NoScreen module={current} />}
+        </div>
       </main>
     </div>
   );

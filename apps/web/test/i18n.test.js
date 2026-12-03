@@ -128,3 +128,30 @@ test('every table heading has a key in every language', async () => {
   }
   assert.deepEqual([...new Set(untranslated)], []);
 });
+
+/**
+ * Two rows with the same key.
+ *
+ * The dictionaries are object literals, so a repeated key is not an error:
+ * JavaScript keeps the last one and discards the first without a word. That
+ * has already cost this project twice — a seed that declared `plans` twice,
+ * and a second 'ui.yourAccount' added here, which quietly took over the one
+ * the partners screen was using. Nothing in the running app can see it, so
+ * the check reads the source.
+ */
+test('no dictionary key is written twice', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const dir = new URL('../src/i18n/', import.meta.url);
+
+  const twice = [];
+  for (const file of ['ui.js', 'modules.js', 'states.js']) {
+    const src = fs.readFileSync(path.join(dir.pathname, file), 'utf8');
+    const seen = new Set();
+    for (const m of src.matchAll(/^\s{2}'([^']+)':/gm)) {
+      if (seen.has(m[1])) twice.push(`${file}: ${m[1]}`);
+      seen.add(m[1]);
+    }
+  }
+  assert.deepEqual(twice, [], `${twice.join(', ')} — the later row silently wins`);
+});
