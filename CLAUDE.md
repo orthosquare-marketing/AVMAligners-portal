@@ -30,3 +30,5 @@ MERN: MongoDB (Mongoose), Express, React (Vite), Node 20+. Plain JavaScript, ES 
 
 ## Verify before committing
 Start the portal and run `npm test` (the end-to-end checks in `scripts/e2e.mjs`). Add checks for anything new, including a "another user cannot see this" check for each new record type.
+
+Also run `node scripts/demo-data.mjs --check` after any change to a model. It is the only thing that builds every record type against real mongoose validation, so it catches what the unit tests cannot: a new enum the sample data violates, a required field nothing fills. It has now caught two changes after they were pushed and before they were merged; running it first is cheaper.
