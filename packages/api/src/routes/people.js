@@ -24,7 +24,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, PRACTICE_TYPES } from '@avm/core';
+import { move, PRACTICE_TYPES, CONSENT_METHODS } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
@@ -286,10 +286,33 @@ export function dentistRoutes() {
 const newPatient = z.object({
   patient_code: z.string().min(1),
   patient_name: z.string().min(2),
-  patient_age: z.number().int().min(0).max(120).optional(),
+  date_of_birth: z.coerce.date().optional(),
+  sex: z.enum(['female', 'male', 'other']).optional(),
   guardian_name: z.string().nullish(),
+  guardian_relationship: z.string().max(60).nullish(),
+  guardian_contact: z.string().max(60).nullish(),
   consent: z.boolean().default(false),
+  consent_method: z.enum(CONSENT_METHODS).optional(),
+  consent_version: z.string().max(100).optional(),
 });
+
+/**
+ * How old they are today, from the date of birth.
+ *
+ * Worked out rather than stored, which is the point of holding the date: a
+ * seventeen-year-old turns eighteen partway through an eighteen-month
+ * treatment, and a number typed in on the first day would still say
+ * seventeen on the last.
+ */
+export function ageOn(dob, when = new Date()) {
+  if (!dob) return null;
+  const born = new Date(dob);
+  if (Number.isNaN(born.getTime())) return null;
+  let age = when.getFullYear() - born.getFullYear();
+  const month = when.getMonth() - born.getMonth();
+  if (month < 0 || (month === 0 && when.getDate() < born.getDate())) age -= 1;
+  return age;
+}
 
 export function patientRoutes() {
   const r = Router();
@@ -302,18 +325,31 @@ export function patientRoutes() {
     authorize('cases', 'create'),
     validate(newPatient),
     async (req, res, next) => {
-      // A minor needs a guardian named on the record. Refused here rather
-      // than warned about later, because a tray gets made from this.
-      if (req.body.patient_age !== undefined
-          && req.body.patient_age < 18
-          && !req.body.guardian_name) {
-        return res.status(400).json({
-          error: 'A patient under eighteen needs a guardian named on the record.',
-        });
+      // A minor needs a guardian named on the record, and a way to reach
+      // them. Refused here rather than warned about later, because a tray
+      // gets made from this. The age comes from the date of birth, so it is
+      // right on the day it is asked rather than on the day it was typed.
+      const age = ageOn(req.body.date_of_birth);
+      if (age !== null && age < 18) {
+        if (!req.body.guardian_name) {
+          return res.status(400).json({
+            error: 'A patient under eighteen needs a guardian named on the record.',
+          });
+        }
+        if (!req.body.guardian_contact) {
+          return res.status(400).json({
+            error: 'A guardian needs a way to be reached. A name on its own is not one.',
+          });
+        }
       }
       if (!req.body.consent) {
         return res.status(400).json({
           error: 'A patient record needs consent recorded before it is created.',
+        });
+      }
+      if (!req.body.consent_method) {
+        return res.status(400).json({
+          error: 'Say how consent was given — a tick on its own is not a record of consent.',
         });
       }
       req.body.consent_at = new Date();
@@ -355,7 +391,10 @@ export function patientRoutes() {
         if (req.body.to === 'erased') {
           patch.patient_name = null;
           patch.guardian_name = null;
-          patch.patient_age = null;
+          patch.guardian_relationship = null;
+          patch.guardian_contact = null;
+          patch.date_of_birth = null;
+          patch.sex = null;
           patch.patient_code = found.ref;      // keep the chain readable
           patch.erased_at = new Date();
         }

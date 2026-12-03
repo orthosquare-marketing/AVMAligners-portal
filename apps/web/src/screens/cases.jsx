@@ -54,6 +54,9 @@ const CASE_FILES = [
 // M10 · Cases and records
 // ---------------------------------------------------------------------------
 
+/** Raising a case is the treating dentist's — SOLE_AUTHORITY in the spine. */
+const SOLE_CASE_RAISER = 'dentist';
+
 export function Cases({ me }) {
   const { rows, total, refusal, reload } = useRows('/cases?limit=100');
   // The case carries the patient's id, and an id on screen tells nobody
@@ -76,7 +79,14 @@ export function Cases({ me }) {
   const held = me?.menu?.find((m) => m.key === 'M10')?.level ?? 0;
   // Only a partner can open a case: the record is filed against their
   // account, and a case with nobody behind it has nowhere to go.
-  const mayOpen = held >= 2 && Boolean(me?.me?.partner_id);
+  // Raising a case is the treating dentist's, and has been since 03-12-2026.
+  // This asked for a partner_id instead, which is the one thing a dentist
+  // login does not have — so the button was hidden from the only role that
+  // may press it, and shown to the partner, whom the server refuses. Both
+  // halves of that were wrong, and neither showed up as an error: the
+  // dentist simply had no way in, and the partner got a refusal after the
+  // press rather than a disabled control before it.
+  const mayOpen = held >= 2 && [SOLE_CASE_RAISER, 'super_admin'].includes(role);
 
   return (
     <>
@@ -98,6 +108,7 @@ export function Cases({ me }) {
 
       {adding && (
         <NewCase
+          me={me}
           onDone={(message) => {
             setAdding(false); setNote(message);
             reload();
@@ -159,7 +170,7 @@ export function Cases({ me }) {
  * are not, because a partner sending a second case for the same patient
  * should not be made to type them again.
  */
-function NewCase({ onDone, onCancel }) {
+function NewCase({ me, onDone, onCancel }) {
   const patients = useRows('/patients?limit=200');
   const dentists = useRows('/dentists?limit=200');
 
@@ -171,6 +182,7 @@ function NewCase({ onDone, onCancel }) {
   const [newPatient, setNewPatient] = useState(null);
   const [form, setForm] = useState({
     supply_type: 'full', product: 'aligner', prescription: '', needed_by: '',
+    place_of_treatment: '', declaration: false,
   });
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -189,9 +201,13 @@ function NewCase({ onDone, onCancel }) {
       const patientBody = newPatient && {
         patient_code: newPatient.patient_code.trim(),
         patient_name: newPatient.patient_name.trim(),
-        ...(newPatient.patient_age === '' ? {} : { patient_age: Number(newPatient.patient_age) }),
+        ...(newPatient.date_of_birth ? { date_of_birth: newPatient.date_of_birth } : {}),
+        ...(newPatient.sex ? { sex: newPatient.sex } : {}),
         guardian_name: newPatient.guardian_name?.trim() || null,
+        guardian_relationship: newPatient.guardian_relationship?.trim() || null,
+        guardian_contact: newPatient.guardian_contact?.trim() || null,
         consent: Boolean(newPatient.consent),
+        ...(newPatient.consent_method ? { consent_method: newPatient.consent_method } : {}),
       };
       const p = patientId || (await post('/patients', patientBody))._id;
 
@@ -204,6 +220,8 @@ function NewCase({ onDone, onCancel }) {
         product: form.product.trim(),
         prescription: form.prescription.trim() || null,
         needed_by: form.needed_by || null,
+        place_of_treatment: form.place_of_treatment.trim() || undefined,
+        declaration: form.declaration,
       });
       onDone(`${out.ref} — ${t('ui.caseOpened')}`);
     } catch (err) {
@@ -229,7 +247,11 @@ function NewCase({ onDone, onCancel }) {
             onChange={(e) => {
               if (e.target.value === 'new') {
                 setPatientId('');
-                setNewPatient({ patient_code: '', patient_name: '', patient_age: '', guardian_name: '', consent: false });
+                setNewPatient({
+                  patient_code: '', patient_name: '', date_of_birth: '', sex: '',
+                  guardian_name: '', guardian_relationship: '', guardian_contact: '',
+                  consent: false, consent_method: '',
+                });
               } else { setNewPatient(null); setPatientId(e.target.value); }
             }}
           >
@@ -241,7 +263,9 @@ function NewCase({ onDone, onCancel }) {
           </select>
         </Field>
 
-        {newPatient && <NewPatientFields value={newPatient} onChange={setNewPatient} />}
+        {newPatient && (
+          <NewPatientFields value={newPatient} lists={me?.lists} onChange={setNewPatient} />
+        )}
 
         {/* The dentist is whoever is signed in. A treating dentist raises
             their own cases, so asking them to pick a dentist from a list is
@@ -279,19 +303,61 @@ function NewCase({ onDone, onCancel }) {
         <p className="hint">{t('ui.recordsAfterOpening')}</p>
       </div>
 
+      {/* 4 · the declaration
+          Where the patient was actually seen, and the dentist saying the
+          case is theirs and correct. It is kept with their name and the
+          time, which is what makes it evidence rather than a sentence in an
+          agreement nobody can produce. */}
+      <div className="step mt">
+        <h3>{t('ui.stepDeclaration')}</h3>
+        <Field
+          label={t('col.place_of_treatment')}
+          htmlFor="c-place"
+          hint={t('ui.placeOfTreatmentHint')}
+        >
+          <input id="c-place" value={form.place_of_treatment} onChange={set('place_of_treatment')} />
+        </Field>
+
+        <label className="check">
+          <input
+            type="checkbox" checked={form.declaration}
+            onChange={(e) => setForm({ ...form, declaration: e.target.checked })}
+          />
+          <span>{t('ui.theDeclaration')}</span>
+        </label>
+        <p className="hint">{t('ui.declarationKept')}</p>
+      </div>
+
       <Refusal>{refusal}</Refusal>
 
       <div className="row mt">
-        <button type="submit" disabled={busy}>{busy ? t('ui.saving') : t('ui.openTheCase')}</button>
+        <button type="submit" disabled={busy || !form.declaration}>
+          {busy ? t('ui.saving') : t('ui.openTheCase')}
+        </button>
         <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
       </div>
     </form>
   );
 }
 
+/** How old somebody is today, from their birthday. Never stored. */
+const ageFrom = (dob) => {
+  if (!dob) return null;
+  const born = new Date(dob);
+  if (Number.isNaN(born.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - born.getFullYear();
+  const month = now.getMonth() - born.getMonth();
+  if (month < 0 || (month === 0 && now.getDate() < born.getDate())) age -= 1;
+  return age;
+};
+
 /** A patient who is not on file yet. Consent and the guardian are the point. */
-function NewPatientFields({ value, onChange }) {
-  const minor = value.patient_age !== '' && Number(value.patient_age) < 18;
+function NewPatientFields({ value, lists, onChange }) {
+  // From the birthday, not from a number somebody typed. Treatment runs
+  // eighteen months: an age typed on the first day is wrong for most of it.
+  const age = ageFrom(value.date_of_birth);
+  const minor = age !== null && age < 18;
   const set = (k) => (e) => onChange({
     ...value, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
   });
@@ -307,14 +373,36 @@ function NewPatientFields({ value, onChange }) {
         </Field>
       </div>
 
-      <Field label={t('col.age')} htmlFor="c-page">
-        <input id="c-page" type="number" min="0" max="120" value={value.patient_age} onChange={set('patient_age')} />
-      </Field>
+      <div className="formrow">
+        <Field
+          label={t('col.date_of_birth')}
+          htmlFor="c-pdob"
+          hint={age === null ? t('ui.dobHint') : `${age} ${t('ui.yearsOld')}`}
+        >
+          <input id="c-pdob" type="date" value={value.date_of_birth} onChange={set('date_of_birth')} />
+        </Field>
+        <Field label={t('col.sex')} htmlFor="c-psex">
+          <select id="c-psex" value={value.sex} onChange={set('sex')}>
+            <option value="">{t('ui.notSaid')}</option>
+            <option value="female">{t('sex.female')}</option>
+            <option value="male">{t('sex.male')}</option>
+            <option value="other">{t('sex.other')}</option>
+          </select>
+        </Field>
+      </div>
 
       {minor && (
-        <Field label={t('col.guardian')} htmlFor="c-guardian" hint={t('ui.guardianNeeded')}>
-          <input id="c-guardian" required value={value.guardian_name} onChange={set('guardian_name')} />
-        </Field>
+        <div className="formrow">
+          <Field label={t('col.guardian')} htmlFor="c-guardian" hint={t('ui.guardianNeeded')}>
+            <input id="c-guardian" required value={value.guardian_name} onChange={set('guardian_name')} />
+          </Field>
+          <Field label={t('col.guardian_relationship')} htmlFor="c-grel">
+            <input id="c-grel" value={value.guardian_relationship} onChange={set('guardian_relationship')} />
+          </Field>
+          <Field label={t('col.guardian_contact')} htmlFor="c-gcontact" hint={t('ui.guardianContactHint')}>
+            <input id="c-gcontact" required value={value.guardian_contact} onChange={set('guardian_contact')} />
+          </Field>
+        </div>
       )}
 
       <div className="field check">
@@ -324,6 +412,17 @@ function NewPatientFields({ value, onChange }) {
         </label>
         <p className="hint">{t('ui.consentExplained')}</p>
       </div>
+
+      {value.consent && (
+        <Field label={t('ui.howConsentGiven')} htmlFor="c-consentmethod">
+          <select id="c-consentmethod" value={value.consent_method} onChange={set('consent_method')}>
+            <option value="">{t('ui.chooseOne')}</option>
+            {(lists?.consent_methods ?? []).map((k) => (
+              <option key={k} value={k}>{t(`consent.${k}`)}</option>
+            ))}
+          </select>
+        </Field>
+      )}
     </>
   );
 }
@@ -347,7 +446,7 @@ function CaseFiles({ caseId, role, onChanged }) {
   const [busy, setBusy] = useState(0);
   const [refusal, setRefusal] = useState(null);
 
-  const mayAdd = ['dentist', 'super_admin'].includes(role);
+  const mayAdd = [SOLE_CASE_RAISER, 'super_admin'].includes(role);
 
   const load = async () => {
     try {
@@ -723,7 +822,7 @@ export function People({ me }) {
           <tr key={p._id}>
             <td className="ref">{p.patient_code}</td>
             <td>{p.patient_name}</td>
-            <td className="num">{p.patient_age ?? '—'}</td>
+            <td className="num">{ageFrom(p.date_of_birth) ?? '—'}</td>
             <td>
               {p.consent_at
                 ? <span className="state">{formatDate(p.consent_at)}</span>

@@ -529,6 +529,7 @@ test('approving a plan moves its case to approved', async () => {
         { _id: 'c-waiting', ref: 'AVM-2026-0990', partner_id: 'p-coastal', state: 'in_planning',
           patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
           prescription: 'sample',
+          declaration: true,
           created_at: new Date(), created_by: 'u-07' },
       ],
       plans: [
@@ -558,6 +559,7 @@ test('and the seal stands even when the case cannot follow', async () => {
         { _id: 'c-gone', ref: 'AVM-2026-0991', partner_id: 'p-coastal', state: 'dispatched',
           patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
           prescription: 'sample',
+          declaration: true,
           created_at: new Date(), created_by: 'u-07' },
       ],
       plans: [

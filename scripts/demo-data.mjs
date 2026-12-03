@@ -224,7 +224,10 @@ const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i
     partner_id: dentist.partner_id,
     patient_code: `P-${String(i + 1).padStart(4, '0')}`,
     patient_name: `Sample Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
-    patient_age: 18 + ((i * 7) % 30),
+    // A birthday, not an age: the age is worked out when it is needed, so a
+    // long treatment cannot leave a stale number on the record.
+    date_of_birth: day(365 * (18 + ((i * 7) % 30)) + (i * 11)),
+    sex: ['female', 'male', 'other'][i % 3],
     consent: true,
     consent_at: day(90 - i),
     ...lived('active', day(90 - i)), ...stamp(day(90 - i)),

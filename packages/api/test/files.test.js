@@ -226,7 +226,7 @@ test('the dentist raises the case, and the partner no longer can', async () => {
 
   const theirs = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', prescription: 'rx' },
+    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', prescription: 'rx', declaration: true },
   });
   assert.equal(theirs.status, 201, JSON.stringify(theirs.body));
   // The partner comes from the chair, not from a field somebody fills in.
@@ -235,7 +235,7 @@ test('the dentist raises the case, and the partner no longer can', async () => {
 
   const partners = await call(app, 'POST', '/api/cases', {
     as: 'partnerA',
-    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner' },
+    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true },
   });
   assert.equal(partners.status, 403);
   assert.match(partners.body.error, /Treating Dentist alone/);
@@ -245,7 +245,7 @@ test('seniority does not buy a case either', async () => {
   const { app } = seed();
   const r = await call(app, 'POST', '/api/cases', {
     as: 'super',
-    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner' },
+    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true },
   });
   assert.equal(r.status, 403);
 });
@@ -254,7 +254,7 @@ test('a case is not complete until the records are actually there', async () => 
   const { app } = seed();
   const made = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', prescription: 'rx-9' },
+    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', prescription: 'rx-9', declaration: true },
   });
   const ref = made.body.ref;
 
