@@ -198,11 +198,11 @@ function mustBeWritable(collection, doc) {
   }
 }
 
-export function portal({ seed = SEED, outOfPhase } = {}) {
+export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
   const store = memoryStore(seed);
   // The same four methods the real one has, holding the bytes in memory, so
   // a test can upload a real file and read it back without a database.
-  const files = memoryFiles();
+  const files = memoryFiles({ slowMs: slowFiles });
 
   for (const method of ['insert', 'update']) {
     const inner = store[method].bind(store);

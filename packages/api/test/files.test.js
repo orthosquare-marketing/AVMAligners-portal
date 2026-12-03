@@ -323,3 +323,22 @@ test('the factory still sees no clinical content', async () => {
   const quality = await call(app, 'GET', '/api/cases/AVM-2026-0884', { as: 'quality' });
   assert.equal(quality.status, 403);
 });
+
+test('an upload waits for the bytes to land before it answers', async () => {
+  // The fast in-memory store resolved in the same tick, so the parser
+  // finishing and the write finishing were indistinguishable — and against a
+  // real GridFS the parser won, so every upload came back "No file was
+  // attached". A store that takes a moment is the only way to tell them
+  // apart, which is why this one does.
+  const { app } = portal({ slowFiles: 60, seed: { ...SEED, files: [] } });
+  const bytes = jpeg(4096);
+
+  const up = await upload(app, '/api/files?kind=record&of=c-884', {
+    as: 'dentist', bytes, filename: 'slow.jpg', contentType: 'image/jpeg',
+  });
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  assert.equal(up.body.size_bytes, bytes.length);
+
+  const back = await download(app, `/api/files/${up.body._id}/content`, { as: 'dentist' });
+  assert.ok(back.bytes.equals(bytes));
+});

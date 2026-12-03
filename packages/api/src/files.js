@@ -118,9 +118,20 @@ export function gridFiles() {
   };
 }
 
-/** The same four methods, in memory, for the tests and the dev portal. */
-export function memoryFiles() {
+/**
+ * The same four methods, in memory, for the tests and the dev portal.
+ *
+ * `slowMs` exists because the fast version hid a real fault: a store that
+ * resolves in the same tick made every upload route look correct, while
+ * against a real GridFS the parser finished before the write landed and
+ * every upload came back "No file was attached". A store that takes a moment
+ * is the only way a test can tell those apart.
+ */
+export function memoryFiles({ slowMs = 0 } = {}) {
   const held = new Map();
+  const slowly = async () => {
+    if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
+  };
 
   return {
     kind: 'memory',
@@ -135,6 +146,7 @@ export function memoryFiles() {
         size += c.length;
       }
       const bytes = Buffer.concat(chunks);
+      await slowly();
       held.set(String(id), { bytes, filename, contentType, metadata });
       return { id, size, sha256: hash.digest('hex') };
     },

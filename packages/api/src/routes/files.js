@@ -208,6 +208,16 @@ export function fileRoutes() {
       let written = null;
       let filename = null;
       let contentType = null;
+      // The write is in flight when busboy says it has finished parsing:
+      // busboy's 'close' fires once the stream is consumed, and consuming it
+      // is not the same as the database having finished with it. Holding the
+      // promise is what makes 'close' wait for the bytes to actually land.
+      //
+      // The memory store hid this completely — it resolves in the same tick,
+      // so 'close' always ran last and every test passed. Against a real
+      // GridFS the write takes long enough that 'close' won the race and
+      // every upload came back "No file was attached".
+      let storing = null;
 
       bb.on('field', (name, value) => {
         if (name === 'note') note = String(value).slice(0, 500);
@@ -229,12 +239,13 @@ export function fileRoutes() {
         // somebody lies about the length.
         stream.on('limit', () => { tooBig = true; });
 
+        storing = req.files.put(id, stream, {
+          filename, contentType,
+          metadata: { kind, [parent.field]: parentId },
+        });
         try {
-          written = await req.files.put(id, stream, {
-            filename, contentType,
-            metadata: { kind, [parent.field]: parentId },
-          });
-        } catch (e) {
+          written = await storing;
+        } catch {
           await req.files.remove(id).catch(() => {});
           return fail(500, { error: 'The file could not be stored.' });
         }
@@ -243,6 +254,8 @@ export function fileRoutes() {
       bb.on('close', async () => {
         if (answered) return;
         try {
+          // Wait for the bytes to land before deciding anything about them.
+          if (storing) await storing.catch(() => {});
           if (!fileSeen || !written) {
             return fail(400, { error: 'No file was attached.' });
           }
