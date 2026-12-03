@@ -229,6 +229,9 @@ const caseStates = [
   'closed', 'cancelled',
 ];
 
+// Which cases have their records, so the file rows below match the states.
+const hasRecords = (state) => state !== 'created';
+
 const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
   const dentist = dentists.find((d) => d.partner_id === patient.partner_id) ?? dentists[0];
   const partner = partners.find((p) => String(p._id) === patient.partner_id);
@@ -242,7 +245,6 @@ const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
     supply_type: partner?.supply_type_default ?? 'full',
     product: 'aligner',
     prescription: `rx-${i + 1}`,
-    records: state === 'created' ? [] : ['scan-upper', 'scan-lower', 'photos'],
     planner_id: ['created', 'records_complete'].includes(state) ? null : 'demo-planner',
     cost_paise: rupees(18500 + (i % 4) * 1200),
     needed_by: day(-(10 + (i % 20))),
@@ -250,6 +252,40 @@ const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
     ...lived(state, at), ...stamp(at),
   };
 }));
+
+// The records themselves. A case's drawer is these rows and nothing else,
+// so a sample case that claims to have its records has to have them —
+// otherwise the sample set cannot be moved through the states it is in.
+//
+// The bytes are not written: --check builds rows and writes nothing, and a
+// sample set is not the place to put 200 MB of video. The rows carry a size
+// and a hash so every screen and count behaves as it will with real files.
+//
+// Read the sizes, because they are the honest ones: four files is about
+// 31 MB per case, so these eighteen sample cases describe roughly 558 MB —
+// more than the whole 512 MB budget the portal runs on today. The sample
+// set is the clearest statement of why the Atlas tier has to go up before
+// real cases with scans and video go in.
+await add(ALL_RECORDS.FileRecord, cases
+  .filter((c) => hasRecords(c.state))
+  .flatMap((c, i) => ([
+    ['record', 'intraoral-upper.jpg', 'image/jpeg', 2_400_000],
+    ['record', 'intraoral-lower.jpg', 'image/jpeg', 2_310_000],
+    ['record', 'opg.jpg', 'image/jpeg', 3_800_000],
+    ['scan', 'upper.stl', 'model/stl', 24_000_000],
+  ].map(([kind, filename, type, size], n) => ({
+    _id: `demo-file-${i + 1}-${n + 1}`,
+    kind,
+    filename,
+    content_type: type,
+    size_bytes: size,
+    sha256: `${i}${n}`.padStart(64, '0'),
+    case_id: String(c._id),
+    partner_id: c.partner_id,
+    dentist_id: c.dentist_id,
+    state: 'uploaded',
+    ...lived('uploaded', day(78 - i * 3)), ...stamp(day(78 - i * 3)),
+  })))));
 
 const past = (state) => !['created', 'records_complete'].includes(state);
 const planned = cases.filter((c) => past(c.state));
