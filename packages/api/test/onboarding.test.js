@@ -10,7 +10,7 @@ const seed = () => portal({
       {
         _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
         type: 'distributor', white_label: false, territory: 'south', city: 'Chennai',
-        state: 'in_onboarding', reviewed_by: 'u-05',
+        state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
         credit_limit_paise: 50000000,
         created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06',
@@ -19,7 +19,7 @@ const seed = () => portal({
         // Reviewed, but the non-disclosure agreement is missing.
         _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique',
         type: 'channel_partner', white_label: true, territory: 'west', city: 'Pune',
-        state: 'in_onboarding', reviewed_by: 'u-05',
+        state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
         created_at: new Date('2026-11-12'), created_by: 'u-06', owner_id: 'u-06',
       },
@@ -34,7 +34,7 @@ const seed = () => portal({
       {
         _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
         type: 'distributor', white_label: false, territory: 'north', city: 'Delhi',
-        state: 'live', reviewed_by: 'u-05',
+        state: 'live', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
         created_at: new Date('2026-10-01'), created_by: 'u-06', owner_id: 'u-06',
       },
@@ -72,36 +72,73 @@ test('distributor, channel partner and OEM are one account under three names', a
 
 // --- the hand-off ---------------------------------------------------------
 
-test('a reviewed and complete onboarding goes live', async () => {
+/**
+ * Empanelment takes two signatures as of 03-12-2026: the program head
+ * proposes the account and Admin makes it live. Neither can do both, which is
+ * the whole point of splitting it, so each half of that is a test.
+ */
+test('a reviewed and complete onboarding is proposed, and then goes live', async () => {
   const { app, store } = seed();
-  const { status, body } = await call(app, 'POST', '/api/partners/CP-0001/state', {
+
+  const proposed = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'proposed' },
+  });
+  assert.equal(proposed.status, 200, JSON.stringify(proposed.body));
+  assert.equal(proposed.body.state, 'proposed');
+
+  const live = await call(app, 'POST', '/api/partners/CP-0001/state', {
     as: 'admin', body: { to: 'live' },
   });
-  assert.equal(status, 200);
-  assert.equal(body.state, 'live');
+  assert.equal(live.status, 200);
+  assert.equal(live.body.state, 'live');
   assert.equal(store.events.at(-1).action, 'partner.state');
 });
 
-test('an onboarding missing its non-disclosure agreement does not go live', async () => {
+test('Admin cannot make an account live that nobody has proposed', async () => {
+  const { app, store } = seed();
+  // The step that was removed on 03-12-2026, asserted as removed. Admin holds
+  // the move and the papers are complete; what is missing is the proposal.
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'admin', body: { to: 'live' },
+  });
+  assert.equal(status, 409);
+  assert.match(body.error, /not from in_onboarding/);
+  assert.equal(store._data.partners.find((p) => p.ref === 'CP-0001').state, 'in_onboarding');
+});
+
+test('the program head cannot make an account live by herself', async () => {
+  const { app } = seed();
+  await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'proposed' },
+  });
+  // She proposed it. Making it live is somebody else's signature.
+  const herself = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'live' },
+  });
+  assert.equal(herself.status, 403);
+  assert.match(herself.body.error, /is for admin/);
+});
+
+test('an onboarding missing its non-disclosure agreement is not proposed', async () => {
   const { app, store } = seed();
   const { status, body } = await call(app, 'POST', '/api/partners/CP-0002/state', {
-    as: 'admin', body: { to: 'live' },
+    as: 'programHead', body: { to: 'proposed' },
   });
   assert.equal(status, 409);
   assert.match(body.error, /cannot go live without: nda/);
   assert.equal(store._data.partners.find((p) => p.ref === 'CP-0002').state, 'in_onboarding');
 });
 
-test('an unreviewed onboarding does not go live, however complete', async () => {
+test('an unreviewed onboarding is not proposed, however complete', async () => {
   const { app } = seed();
   const { status, body } = await call(app, 'POST', '/api/partners/CP-0003/state', {
-    as: 'admin', body: { to: 'live' },
+    as: 'programHead', body: { to: 'proposed' },
   });
   assert.equal(status, 409);
   assert.match(body.error, /has not reviewed/);
 });
 
-test('a sales head reviews but cannot make an account live', async () => {
+test('a sales head reviews but cannot propose or empanel', async () => {
   const { app } = seed();
 
   const review = await call(app, 'POST', '/api/partners/CP-0003/review', {
@@ -110,42 +147,82 @@ test('a sales head reviews but cannot make an account live', async () => {
   assert.equal(review.status, 200);
   assert.equal(review.body.reviewed_by, 'u-05');
 
-  // Reviewing is not approving. A regional sales head does not empanel.
+  // Reviewing is not proposing, and proposing is not approving. A regional
+  // sales head does neither.
+  const propose = await call(app, 'POST', '/api/partners/CP-0003/state', {
+    as: 'salesHead', body: { to: 'proposed' },
+  });
+  assert.equal(propose.status, 403);
+  assert.match(propose.body.error, /is for sales_program_head/);
+
+  // Refused as a move before it is even refused as hers: an onboarding does
+  // not go live at all, by anybody, until it has been proposed.
   const live = await call(app, 'POST', '/api/partners/CP-0003/state', {
     as: 'salesHead', body: { to: 'live' },
   });
-  assert.equal(live.status, 403);
-  assert.match(live.body.error, /is for admin/);
+  assert.equal(live.status, 409);
+  assert.match(live.body.error, /not from in_onboarding/);
 });
 
-test('the program head empanels an account, and nobody signs after her', async () => {
+test('Admin sends a proposal back, with a reason, and it is editable again', async () => {
   const { app, store } = seed();
-
-  const live = await call(app, 'POST', '/api/partners/CP-0001/state', {
-    as: 'programHead', body: { to: 'live' },
+  await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'proposed' },
   });
-  assert.equal(live.status, 200);
-  assert.equal(live.body.state, 'live');
 
-  // There is no second step waiting behind her: the account is live now.
-  const row = store._data.partners.find((p) => p._id === 'p-coastal');
-  assert.equal(row.state, 'live');
+  // A proposal is out of the sales side's hands while it sits with Admin.
+  const frozen = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'salesMember', body: { city: 'Madurai' },
+  });
+  assert.equal(frozen.status, 409);
+
+  const thin = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'admin', body: { to: 'in_onboarding', reason: 'no' },
+  });
+  assert.equal(thin.status, 409);
+  assert.match(thin.body.error, /at least five characters/);
+
+  const back = await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'admin', body: { to: 'in_onboarding', reason: 'the GSTIN on the agreement does not match' },
+  });
+  assert.equal(back.status, 200);
+  assert.equal(back.body.state, 'in_onboarding');
+
+  // The reason is kept, because it is what tells the program head what to fix.
+  const row = store._data.partners.find((p) => p.ref === 'CP-0001');
+  assert.match(row.state_reason, /GSTIN on the agreement/);
+
+  // And it can be corrected again now that it has come back.
+  const fixed = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'salesMember', body: { city: 'Madurai' },
+  });
+  assert.equal(fixed.status, 200);
 });
 
-test('the program head still cannot empanel an incomplete onboarding', async () => {
+test('the onboarding screen asks for both halves of the empanelment at once', async () => {
   const { app } = seed();
-
-  // Her approval finishes the process; it does not excuse it. The guards are
-  // the same whoever makes the move.
-  const noNda = await call(app, 'POST', '/api/partners/CP-0002/state', {
-    as: 'programHead', body: { to: 'live' },
+  await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'proposed' },
   });
-  assert.equal(noNda.status, 409);
 
-  const unreviewed = await call(app, 'POST', '/api/partners/CP-0003/state', {
-    as: 'programHead', body: { to: 'live' },
+  // Dropping a proposal off the list the moment it was made would leave
+  // nobody able to see what they were waiting for.
+  const { status, body } = await call(app, 'GET', '/api/partners?state=in_onboarding,proposed', {
+    as: 'admin',
   });
-  assert.equal(unreviewed.status, 409);
+  assert.equal(status, 200);
+  const states = body.rows.map((p) => p.state).sort();
+  assert.deepEqual([...new Set(states)], ['in_onboarding', 'proposed']);
+  // And a live account is not in it.
+  assert.ok(!body.rows.some((p) => p.ref === 'CP-0004'));
+});
+
+test('a comma is only a list where the route says it is', async () => {
+  const { app } = seed();
+  // A territory is quite reasonably called "Mumbai, Thane". Splitting every
+  // filter on commas would turn one territory into two that do not exist.
+  const { body } = await call(app, 'GET', '/api/partners?territory=west,north', { as: 'admin' });
+  assert.equal(body.rows.length, 0);
 });
 
 test('an account carries the credit of the lead it grew out of', async () => {

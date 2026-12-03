@@ -2,15 +2,17 @@
 //
 // Accounts (M05): every account, and what may be done to a live one.
 // Onboarding and approval (M08): adding one, correcting it while it is still
-// an onboarding, the sales head's review, and Admin making it live.
+// an onboarding, the sales head's review, the program head's proposal, and
+// Admin making it live.
 //
-// Three people, three steps, on purpose. A sales member builds the
-// onboarding, a sales head says it is complete, and only Admin makes it
-// live — and only when GSTIN, agreement and NDA are actually on the record.
-// The screen does not enforce any of that; the spine does. What the screen
-// does is show each person the step that is theirs and say, in the rule's own
-// words, why a step is not available yet. Those two are different jobs, and
-// keeping them apart is why this file never decides anything.
+// Four steps and three desks, on purpose. A sales member builds the
+// onboarding, a sales head says it is complete, the program head proposes it,
+// and only Admin makes it live — and only when GSTIN, agreement and NDA are
+// actually on the record. The screen does not enforce any of that; the spine
+// does. What the screen does is show each person the step that is theirs and
+// say, in the rule's own words, why a step is not available yet. Those two
+// are different jobs, and keeping them apart is why this file never decides
+// anything.
 
 import React, { useEffect, useState } from 'react';
 
@@ -47,7 +49,10 @@ export function Partners({ me }) {
   // gets the list, which is what they came for anyway.
   const mayMove = (me?.me?.role === 'admin' || me?.me?.role === 'super_admin') && !mine;
 
-  const onboarding = rows?.filter((p) => p.state === 'in_onboarding').length ?? 0;
+  // An account the program head has proposed has not been empanelled yet, so
+  // it counts towards the line pointing at the onboarding screen.
+  const notLiveYet = ['in_onboarding', 'proposed'];
+  const onboarding = rows?.filter((p) => notLiveYet.includes(p.state)).length ?? 0;
 
   return (
     <>
@@ -87,7 +92,7 @@ export function Partners({ me }) {
               <td>{state(p.state)}</td>
               <td className="num">{rupees(p.credit_limit_paise)}</td>
               <td>
-                {mayMove && p.state !== 'in_onboarding' && (
+                {mayMove && !notLiveYet.includes(p.state) && (
                   <button
                     type="button"
                     className="plain small"
@@ -204,7 +209,12 @@ function ManageAccount({ partner, onChanged, onClose }) {
 // ---------------------------------------------------------------------------
 
 export function Onboarding({ me }) {
-  const { rows, refusal, reload } = useRows('/partners?state=in_onboarding&limit=100');
+  // Both halves of the empanelment, in one list. An account the program head
+  // has proposed is still an onboarding as far as anybody working on it is
+  // concerned — it has simply stopped being editable and is waiting on Admin.
+  // Dropping it off this screen the moment it was proposed would mean nobody
+  // could see what they were waiting for.
+  const { rows, refusal, reload } = useRows('/partners?state=in_onboarding,proposed&limit=100');
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -238,10 +248,13 @@ export function Onboarding({ me }) {
       <div className="mt">
         <Table head={[
           { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
-          { label: 'Territory' }, { label: 'Papers' }, { label: 'Reviewed' },
-          { label: 'Action' },
+          { label: 'Territory' }, { label: 'State' }, { label: 'Papers' },
+          { label: 'Reviewed' }, { label: 'Action' },
         ]}>
-          {rows?.map((p) => {
+          {/* Proposed first: it is the one waiting on somebody. */}
+          {rows?.slice().sort((a, b) => (
+            (b.state === 'proposed') - (a.state === 'proposed')
+          )).map((p) => {
             const short = papersMissing(p);
             return (
               <tr key={p.ref}>
@@ -249,6 +262,7 @@ export function Onboarding({ me }) {
                 <td>{p.name}</td>
                 <td>{typeName(p.type)}</td>
                 <td>{words(p.territory)}</td>
+                <td>{state(p.state)}</td>
                 <td>
                   {short.length === 0
                     ? <span className="state">{t('ui.papersComplete')}</span>
@@ -259,8 +273,10 @@ export function Onboarding({ me }) {
                     )}
                 </td>
                 <td>
-                  {p.reviewed_at
-                    ? formatDate(p.reviewed_at)
+                  {/* Reviewed is reviewed_by, as the guard has it; the date
+                      is only how it is shown, and may be absent. */}
+                  {p.reviewed_by
+                    ? (p.reviewed_at ? formatDate(p.reviewed_at) : t('col.reviewed'))
                     : <span className="muted">{t('ui.notYet')}</span>}
                 </td>
                 <td>
@@ -453,9 +469,9 @@ function AddPartner({ onDone, onCancel }) {
 }
 
 /**
- * One onboarding: correct it, review it, make it live.
+ * One onboarding: correct it, review it, propose it, make it live.
  *
- * The three steps are shown together and in order, so that anybody looking
+ * The four steps are shown together and in order, so that anybody looking
  * at the account can see where it has got to — including the person whose
  * step it is not. What they cannot do is still visible; it is simply not
  * theirs to press.
@@ -470,12 +486,24 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
 
   const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M08')?.level ?? 0;
-  const mayEdit = held >= 2;
-  const mayReview = held >= 3;
+  const proposed = p?.state === 'proposed';
+  // Editing and reviewing belong to an onboarding, not to a proposal: once
+  // it has gone to Admin it is out of the sales side's hands until it comes
+  // back. The server says the same thing, in both routes.
+  const mayEdit = held >= 2 && !proposed;
+  const mayReview = held >= 3 && !proposed;
+  // The two signatures of 03-12-2026. Named by role, because the day a real
+  // Sales Head exists these come apart on their own.
+  const mayPropose = role === 'sales_program_head' || role === 'super_admin';
   const mayGoLive = role === 'admin' || role === 'super_admin';
 
   const short = papersMissing(p);
-  const reviewed = Boolean(p?.reviewed_at);
+  // The guard reads `reviewed_by`, so this must too. It read `reviewed_at`,
+  // and a record carrying one without the other — which the review route
+  // never writes, but sample and imported data do — showed the step as not
+  // done while the server would have allowed the next one. A control the
+  // server would accept is not disabled in this portal.
+  const reviewed = Boolean(p?.reviewed_by);
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -542,7 +570,12 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
       <div className="step mt">
         <h3>{t('ui.step2Review')}</h3>
         {reviewed
-          ? <p className="hint">{t('ui.reviewedOn')} {formatDate(p.reviewed_at)}{p.review_note ? ` — ${p.review_note}` : ''}</p>
+          ? (
+            <p className="hint">
+              {p.reviewed_at ? `${t('ui.reviewedOn')} ${formatDate(p.reviewed_at)}` : t('col.reviewed')}
+              {p.review_note ? ` — ${p.review_note}` : ''}
+            </p>
+          )
           : <p className="hint">{t('ui.notReviewedYet')}</p>}
         {mayReview && !reviewed && (
           <div className="row">
@@ -564,27 +597,76 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
         )}
       </div>
 
-      {/* 3 · live */}
+      {/* 3 · the proposal */}
       <div className="step mt">
-        <h3>{t('ui.step3Live')}</h3>
-        {short.length > 0 && (
+        <h3>{t('ui.step3Propose')}</h3>
+        {proposed
+          ? (
+            <p className="hint">
+              {t('ui.proposedOn')} {formatDate(p.state_changed_at)} — {t('ui.waitingWithAdmin')}
+            </p>
+          )
+          : <p className="hint">{t('ui.notProposedYet')}</p>}
+        {!proposed && short.length > 0 && (
           <p className="hint">
             {t('ui.cannotGoLiveWithout')} {short.map((k) => t(`col.${k}`)).join(', ')}.
           </p>
         )}
-        {short.length === 0 && !reviewed && <p className="hint">{t('ui.reviewFirst')}</p>}
-        {mayGoLive
+        {!proposed && short.length === 0 && !reviewed && <p className="hint">{t('ui.reviewFirst')}</p>}
+        {!proposed && (mayPropose
           ? (
             <div className="row">
               <button
                 type="button"
                 disabled={busy || short.length > 0 || !reviewed}
                 onClick={() => act(
+                  () => post(`/partners/${p.ref}/state`, { to: 'proposed' }),
+                  `${p.name} — ${t('state.proposed')}`,
+                )}
+              >
+                {t('ui.proposeAccount')}
+              </button>
+            </div>
+          )
+          : <p className="hint">{t('ui.programHeadProposes')}</p>)}
+      </div>
+
+      {/* 4 · live */}
+      <div className="step mt">
+        <h3>{t('ui.step4Live')}</h3>
+        {!proposed && <p className="hint">{t('ui.proposeFirst')}</p>}
+        {mayGoLive
+          ? (
+            <div className="row">
+              <button
+                type="button"
+                disabled={busy || !proposed}
+                onClick={() => act(
                   () => post(`/partners/${p.ref}/state`, { to: 'live' }),
                   `${p.name} — ${t('state.live')}`,
                 ).then((ok) => { if (ok) onClose(); })}
               >
                 {t('ui.makeLive')}
+              </button>
+              {/* Admin's refusal. There is no 'rejected' state: a refused
+                  account is one still being onboarded, and the reason is
+                  what tells the program head what to fix. */}
+              <button
+                type="button"
+                className="plain"
+                disabled={busy || !proposed}
+                onClick={() => {
+                  const reason = window.prompt(t('ui.reasonPrompt'));
+                  if (!reason || reason.trim().length < 5) return;
+                  act(
+                    () => post(`/partners/${p.ref}/state`, {
+                      to: 'in_onboarding', reason: reason.trim(),
+                    }),
+                    t('ui.onboardingSentBack'),
+                  );
+                }}
+              >
+                {t('ui.sendBackToProgramHead')}
               </button>
             </div>
           )

@@ -410,17 +410,35 @@ export const LIFECYCLES = {
 
   partner: {
     start: 'in_onboarding',
-    states: ['in_onboarding', 'live', 'on_hold', 'dormant', 'closed'],
+    states: ['in_onboarding', 'proposed', 'live', 'on_hold', 'dormant', 'closed'],
     moves: [
-      // Empanelment. Until 02-12-2026 this was Admin's alone and the sales
-      // side could only hand the file over; now the program head finishes it
-      // herself and nobody signs after her. Admin keeps the move because the
-      // account still has to be unblocked when she is away.
-      { from: ['in_onboarding'], to: 'live', by: ['admin', 'sales_program_head'], needs: ['onboarding_reviewed', 'documents_complete'] },
+      // Empanelment, in two signatures as of 03-12-2026.
+      //
+      // It has moved twice. Until 02-12-2026 it was Admin's alone and the
+      // sales side could only hand the file over. On 02-12 the program head
+      // was given the move and nobody signed after her. On 03-12 Gaurav put
+      // Admin back at the end: the program head *proposes* the account and
+      // Admin makes it live. Two people, two steps, neither able to do both.
+      //
+      // The names here are roles and not people, which is the whole point.
+      // Three roles sit on one person today, so the sales member's road —
+      // member, head, program head — collapses into one review and one
+      // proposal. The day a real Sales Head is appointed the steps come
+      // apart on their own and nothing here changes.
+      { from: ['in_onboarding'], to: 'proposed', by: ['sales_program_head'], needs: ['onboarding_reviewed', 'documents_complete'] },
+      // Admin alone, and the papers are checked a second time. Nothing can
+      // edit the account once it has left onboarding, so this cannot catch a
+      // document removed in between — it catches the one proposed through a
+      // route nobody has written yet, which is what a second check is for.
+      { from: ['proposed'], to: 'live', by: ['admin'], needs: ['documents_complete'] },
+      // Sent back, with a reason the program head can read and act on. This
+      // is the whole of Admin's refusal: there is no 'rejected' state,
+      // because a refused account is one still being onboarded.
+      { from: ['proposed'], to: 'in_onboarding', by: ['admin'], needs: ['reason_given'] },
       { from: ['live'], to: 'on_hold', by: ['admin'], needs: ['reason_given'] },
       { from: ['on_hold'], to: 'live', by: ['admin'], needs: ['reason_given'] },
       { from: ['live', 'on_hold'], to: 'dormant', by: ['admin'] },
-      { from: ['live', 'on_hold', 'dormant'], to: 'closed', by: ['admin'], needs: ['reason_given'] },
+      { from: ['in_onboarding', 'proposed', 'live', 'on_hold', 'dormant'], to: 'closed', by: ['admin'], needs: ['reason_given'] },
     ],
   },
 

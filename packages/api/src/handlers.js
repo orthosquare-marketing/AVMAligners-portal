@@ -15,9 +15,24 @@ export const list = (opts = {}) => async (req, res, next) => {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
 
+    // A filter is an exact match unless the route has named that key in
+    // `oneOf`, where a comma means "any of these". Only the named keys get
+    // that reading: a territory is quite reasonably called "Mumbai, Thane",
+    // and splitting every filter on commas would quietly turn one territory
+    // into two that do not exist. A screen that shows two states of one thing
+    // side by side — an onboarding and the proposal it becomes — is the
+    // reason this exists.
     const filter = {};
+    const oneOf = opts.oneOf ?? [];
     for (const key of opts.filterable ?? []) {
-      if (req.query[key] !== undefined) filter[key] = req.query[key];
+      const given = req.query[key];
+      if (given === undefined) continue;
+      if (oneOf.includes(key) && String(given).includes(',')) {
+        const many = String(given).split(',').map((v) => v.trim()).filter(Boolean);
+        if (many.length) filter[key] = { $in: many };
+        continue;
+      }
+      filter[key] = given;
     }
 
     const { rows, total } = await req.db.find(req.collection, req.scoped(filter), {

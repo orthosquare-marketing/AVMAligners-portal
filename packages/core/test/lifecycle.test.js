@@ -133,14 +133,33 @@ test('a case with nothing uploaded cannot be marked records complete', () => {
   assert.match(r.reason, /No records have been uploaded/);
 });
 
-test('an onboarding missing its non-disclosure agreement cannot go live', () => {
-  const r = canMove('partner', PARTNERS.dentique, 'live', USERS.admin);
+test('an onboarding missing its non-disclosure agreement cannot be proposed', () => {
+  const r = canMove('partner', PARTNERS.dentique, 'proposed', USERS.programHead);
   assert.match(r.reason, /cannot go live without: nda/);
 });
 
-test('an unreviewed onboarding cannot go live', () => {
-  const r = canMove('partner', PARTNERS.smilenest, 'live', USERS.admin);
+test('an unreviewed onboarding cannot be proposed', () => {
+  const r = canMove('partner', PARTNERS.smilenest, 'proposed', USERS.programHead);
   assert.match(r.reason, /has not reviewed/);
+});
+
+test('empanelment takes two signatures, and neither can give both', () => {
+  // 03-12-2026: the program head proposes, Admin makes it live. Before that
+  // the program head did both in one press, and the two halves of this test
+  // are what stop it quietly becoming one again.
+  const hers = canMove('partner', PARTNERS.coastal, 'proposed', USERS.programHead);
+  assert.ok(hers.ok, hers.reason);
+  assert.ok(!canMove('partner', PARTNERS.coastal, 'live', USERS.programHead).ok);
+
+  const proposed = { ...PARTNERS.coastal, state: 'proposed' };
+  const his = canMove('partner', proposed, 'live', USERS.admin);
+  assert.ok(his.ok, his.reason);
+  assert.ok(!canMove('partner', proposed, 'proposed', USERS.admin).ok);
+
+  // And Admin cannot skip the proposal.
+  const skipped = canMove('partner', PARTNERS.coastal, 'live', USERS.admin);
+  assert.ok(!skipped.ok);
+  assert.match(skipped.reason, /not from in_onboarding/);
 });
 
 test('a lot with no test certificate is not released into use', () => {

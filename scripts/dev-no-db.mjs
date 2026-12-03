@@ -13,7 +13,7 @@ import path from 'node:path';
 import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
-import { seqKey } from '../packages/core/src/index.js';
+import { seqKey, REFS } from '../packages/core/src/index.js';
 import { sessionRoutes } from '../packages/api/src/routes/session.js';
 import { userRoutes, roleRoutes, auditRoutes } from '../packages/api/src/routes/users.js';
 import { caseRoutes } from '../packages/api/src/routes/cases.js';
@@ -89,20 +89,29 @@ const store = memoryStore({
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
       white_label: false, territory: 'south', city: 'Chennai', state: 'live',
-      reviewed_by: 'u-05', gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
       credit_limit_paise: 50000000, created_at: new Date('2026-10-02'), created_by: 'u-06' },
     { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental', type: 'distributor',
       white_label: false, territory: 'north', city: 'Delhi', state: 'live',
-      reviewed_by: 'u-05', gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
       credit_limit_paise: 30000000, created_at: new Date('2026-10-01'), created_by: 'u-06' },
     { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', type: 'channel_partner',
       white_label: true, territory: 'West', city: 'Pune', state: 'in_onboarding',
-      reviewed_by: 'u-05', gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
       credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },
     { _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest', type: 'oem',
       white_label: true, territory: 'West', city: 'Mumbai', state: 'in_onboarding',
       reviewed_by: null, gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
       credit_limit_paise: 0, created_at: new Date('2026-11-14'), created_by: 'u-06' },
+    // Reviewed, complete, and proposed by the program head: Admin's step.
+    // Without one of these in the sample set, the fourth step of the
+    // empanelment has nothing to show and nobody would see it.
+    { _id: 'p-aligno', ref: 'CP-0005', name: 'Aligno Dental Depot', type: 'distributor',
+      white_label: false, territory: 'West', city: 'Nashik', state: 'proposed',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
+      gstin: '27EEEEE0000E1Z5', agreement: 'ag-5', nda: 'nda-5',
+      state_changed_at: new Date('2026-11-30'), state_changed_by: 'u-20',
+      credit_limit_paise: 0, created_at: new Date('2026-11-18'), created_by: 'u-06' },
   ],
   dentists: [
     { _id: 'd-1', ref: 'DR-00001', partner_id: 'p-coastal', name: 'Dr. A. Rao',
@@ -435,13 +444,34 @@ const store = memoryStore({
 // created partner is handed CP-0001, which already exists here — and in a
 // real database the unique index would refuse the insert.
 //
+// This used to be a hand-written list of how many of each the seed held, and
+// it drifted the first time anybody added a record: a fifth partner was
+// seeded as CP-0005 while the counter still said four, so the first account
+// opened against this portal was handed CP-0005 and quietly operated on the
+// seeded one instead. Counting them is the portal's own rule — where a
+// figure can be counted from rows that exist, count it — applied to the
+// scaffolding that was asserting it instead.
+//
 // The same applies to any historical import: set every sequence past the
 // highest reference already in the data, or the first new record collides.
-for (const [kind, next] of Object.entries({
-  partner: 4, case: 901, box: 453, consignment: 124, batch: 1126,
-  ticket: 232, invoice: 441, receipt: 12, purchase_order: 88,
-  nonconformance: 7, dentist: 9, patient: 4,
-})) {
+const highestRef = (prefix) => {
+  let top = 0;
+  for (const rows of Object.values(store._data)) {
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      if (typeof row?.ref !== 'string' || !row.ref.startsWith(`${prefix}-`)) continue;
+      // The last run of digits: CP-0005, AVM-2026-0901 and PT-000004 all end
+      // in the number the counter hands out.
+      const tail = row.ref.match(/(\d+)$/);
+      if (tail) top = Math.max(top, Number(tail[1]));
+    }
+  }
+  return top;
+};
+
+for (const [kind, spec] of Object.entries(REFS)) {
+  const next = highestRef(spec.prefix);
+  if (!next) continue;
   const key = seqKey(kind);
   for (let i = 0; i < next; i += 1) await store.nextSeq(key);
 }
