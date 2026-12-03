@@ -31,9 +31,16 @@
   --radius: 14px;
   --radius-control: 8px;
   --gap: 16px;
-  /* The height of the phone's top bar, including whatever the handset keeps
-     for itself at the top. The drawer and the scrim both start below it. */
-  --topbar: calc(60px + env(safe-area-inset-top, 0px));
+  /* The height of the top bar, including whatever the handset keeps for
+     itself above it. The sidebar, the drawer and the scrim all start below
+     it, so this is the one number that holds the shell together. */
+  --topbar: calc(68px + env(safe-area-inset-top, 0px));
+  --sidebar: 252px;
+
+  /* Two weights of shadow: one that lifts a panel off the page, one that
+     says a menu is floating over it. */
+  --shadow-soft: 0 1px 2px rgba(26, 26, 46, 0.05);
+  --shadow-pop: 0 12px 32px rgba(26, 26, 46, 0.14), 0 2px 6px rgba(26, 26, 46, 0.07);
 
   /* Inter for Latin, then the Noto family for each Indian script. The
      browser takes the first family that has the character, so one stack
@@ -83,6 +90,8 @@
     --done: #5fd39b;
     --done-pale: #16281f;
     --shadow: rgba(0, 0, 0, 0.55);
+    --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
     color-scheme: dark;
   }
 }
@@ -105,10 +114,19 @@
   --done: #5fd39b;
   --done-pale: #16281f;
   --shadow: rgba(0, 0, 0, 0.55);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
   color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
+
+/* Every control says where the keyboard is, in one ring, in one colour. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
 
 body {
   margin: 0;
@@ -120,20 +138,30 @@ a { color: var(--indigo); }
 
 /* --- sign in ------------------------------------------------------------ */
 
+/* The first screen anybody sees. A wash of the brand indigo behind the card,
+   so the portal looks like something before it has been asked for anything. */
 .signin {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: var(--gap);
+  padding: calc(var(--gap) + env(safe-area-inset-top, 0px))
+    max(var(--gap), env(safe-area-inset-right, 0px))
+    calc(var(--gap) + env(safe-area-inset-bottom, 0px))
+    max(var(--gap), env(safe-area-inset-left, 0px));
+  background:
+    radial-gradient(70ch 50ch at 50% -10%, var(--indigo-pale), transparent 70%),
+    var(--bg);
 }
 
 .signin form {
   width: 100%;
-  max-width: 380px;
+  max-width: 392px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 28px 26px;
+  border-radius: 18px;
+  padding: 32px 30px 28px;
+  box-shadow: var(--shadow-pop);
 }
 
 .brand {
@@ -197,7 +225,12 @@ button {
   background: var(--indigo);
   color: var(--on-indigo);
   cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.06s ease;
 }
+
+/* A control answers the press itself, so a slow network never reads as a
+   button that did not take. */
+button:not(:disabled):active { transform: translateY(1px); }
 
 /* :not(.item) matters. The sidebar items are buttons too, and without it
    this rule outranks .item.on — a selected item under the pointer turns
@@ -230,39 +263,220 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
 
 /* --- the shell ---------------------------------------------------------- */
 
+/* The bar runs the whole width, and the sidebar and the work sit under it.
+   One row for who you are and what this is, one row for the work. */
 .shell {
   display: grid;
-  grid-template-columns: 232px 1fr;
+  grid-template-columns: var(--sidebar) 1fr;
+  grid-template-rows: var(--topbar) 1fr;
+  grid-template-areas: 'bar bar' 'side main';
   min-height: 100vh;
 }
 
-.side {
-  background: var(--surface);
-  border-right: 1px solid var(--line);
-  padding: 20px 0;
+.topbar {
+  grid-area: bar;
   display: flex;
-  flex-direction: column;
-  /* The column stretched to the height of the page, not the window, so on a
-     long screen the name and the sign-out sat halfway down it and scrolled
-     away with the table. Pinned to the window, the menu scrolls inside the
-     sidebar and the footer stays where a footer belongs. The drawer rules
-     below take this over on a phone. */
+  align-items: center;
+  gap: 18px;
   position: sticky;
   top: 0;
-  height: 100vh;
-  height: 100dvh;
+  /* Above the drawer, so the ✕ that closes it is never underneath it. */
+  z-index: 50;
+  height: var(--topbar);
+  padding: 0 18px;
+  padding-top: env(safe-area-inset-top, 0px);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 
-.side .brand { padding: 0 20px 18px; }
+/* The whole mark, as supplied — the block and the line under it — kept at a
+   height where both still read. */
+.wordmark {
+  flex: none;
+  height: 46px;
+  width: auto;
+  display: block;
+}
 
-.side nav { flex: 1; overflow-y: auto; }
+/* Where you are, beside the mark, behind a hairline. */
+.where {
+  min-width: 0;
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+  line-height: 1.25;
+}
 
-.group {
-  padding: 14px 20px 5px;
+.where .area {
+  display: block;
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
+  color: var(--ink-faint);
+}
+
+.where .now {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- who is signed in, top right ---------------------------------------- */
+
+.account { position: relative; margin-left: auto; flex: none; }
+
+.accountbutton {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 999px;
+  background: none;
+  border-color: transparent;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.accountbutton:hover:not(:disabled) { background: var(--surface-lift); }
+.account.open .accountbutton { background: var(--surface-lift); border-color: var(--line); }
+
+.avatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--indigo);
+  color: var(--on-indigo);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  display: grid;
+  place-items: center;
+  text-transform: uppercase;
+}
+
+.avatar.big { width: 40px; height: 40px; font-size: 14px; }
+
+.accountwords {
+  min-width: 0;
+  text-align: left;
+  line-height: 1.25;
+  max-width: 190px;
+}
+
+.accountwords b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accountwords small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A chevron drawn rather than typed, so it is the same shape in every font
+   the ten languages fall back to. */
+.chev {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: -3px 2px 0 2px;
+  border-right: 1.6px solid var(--ink-faint);
+  border-bottom: 1.6px solid var(--ink-faint);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+.account.open .chev { transform: rotate(225deg); margin-top: 3px; }
+
+.accountmenu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 272px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 16px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+
+.accountwho {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.accountwho b { display: block; font-size: 14px; }
+.accountwho small { display: block; font-size: 12px; color: var(--ink-faint); }
+.accountwho span { min-width: 0; }
+
+.accountmenu .settings { margin: 14px 0 16px; }
+.accountmenu .wide { margin-top: 0; }
+
+.release {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- the menu of screens ------------------------------------------------- */
+
+.side {
+  grid-area: side;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  padding: 14px 0 10px;
+  display: flex;
+  flex-direction: column;
+  /* Pinned under the bar, so the list scrolls inside itself and the work
+     scrolls on its own. The drawer rules below take this over on a phone. */
+  position: sticky;
+  top: var(--topbar);
+  height: calc(100vh - var(--topbar));
+  height: calc(100dvh - var(--topbar));
+}
+
+/* Twenty-five screens is more than anybody scans. */
+.find { padding: 0 14px 10px; flex: 0 0 auto; }
+
+.find input {
+  padding: 8px 11px;
+  font-size: 13px;
+  background: var(--surface-lift);
+  border-radius: 999px;
+}
+
+.find input::-webkit-search-cancel-button { cursor: pointer; }
+
+.side nav { flex: 1; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+.navgroup + .navgroup { margin-top: 2px; }
+
+.group {
+  padding: 14px 20px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
   color: var(--ink-faint);
 }
 
@@ -271,22 +485,25 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
-  padding: 7px 20px;
+  width: calc(100% - 20px);
+  margin: 1px 10px;
+  padding: 8px 12px;
   border: 0;
+  border-radius: 9px;
   background: none;
   text-align: left;
   font: inherit;
-  color: var(--ink);
+  color: var(--ink-soft);
   cursor: pointer;
-  border-left: 3px solid transparent;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
-.item:hover { background: var(--indigo-pale); }
+.itemname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.item:hover { background: var(--surface-lift); color: var(--ink); }
 
 .item.on {
   background: var(--indigo-pale);
-  border-left-color: var(--indigo);
   font-weight: 600;
   color: var(--indigo);
 }
@@ -294,9 +511,10 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
 /* A module in the plan but not in the code. Shown, not hidden: a partner who
    can see what is coming does not have to ask. */
 .item.gap { color: var(--ink-faint); }
-.item.gap:hover { background: var(--surface-lift); }
+.item.gap:hover { background: var(--surface-lift); color: var(--ink-faint); }
 
 .phase {
+  flex: none;
   font-size: 10px;
   font-weight: 600;
   color: var(--ink-faint);
@@ -307,29 +525,31 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
   white-space: nowrap;
 }
 
-.who {
-  border-top: 1px solid var(--line);
-  padding: 14px 20px 0;
-  margin-top: 10px;
-  font-size: 13px;
-  /* It is the footer of the sidebar: it never scrolls and never shrinks. */
-  flex: 0 0 auto;
-  padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-}
+.item.on .phase { background: var(--surface); }
 
-.who b { display: block; }
-.who span { display: block; color: var(--ink-faint); }
-.who button { margin-top: 10px; font-size: 13px; padding: 5px 11px; }
+.nomatch { padding: 18px 20px; font-size: 13px; color: var(--ink-faint); }
 
-main { padding: 26px 30px; min-width: 0; }
+main { grid-area: main; padding: 26px 30px 40px; min-width: 0; }
+
+/* A line of work does not get wider than it can be read across. */
+.page { max-width: 1240px; }
 
 h1 {
-  margin: 0 0 4px;
-  font-size: 21px;
+  margin: 0 0 5px;
+  font-size: 22px;
+  font-weight: 650;
   letter-spacing: -0.3px;
 }
 
-.sub { color: var(--ink-faint); font-size: 14px; margin-bottom: 22px; }
+/* A line of explanation under a heading. Held to a readable measure: the
+   work below it may be as wide as the screen, a sentence may not. */
+.sub {
+  color: var(--ink-faint);
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 78ch;
+  margin-bottom: 22px;
+}
 
 /* --- tables ------------------------------------------------------------- */
 
@@ -338,6 +558,7 @@ h1 {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+  box-shadow: var(--shadow-soft);
 }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -388,18 +609,6 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 .signin .logo { margin: 0 auto 22px; max-width: 220px; }
 
-/* In the shell the mark stands in for the wordmark, small and square. */
-.mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  flex: none;
-}
-
-.side .brand, .topbar .brand { display: flex; align-items: center; gap: 10px; }
-.side .brand .mark { margin: 0; }
-.brand .words { min-width: 0; }
-
 .empty { padding: 34px; text-align: center; color: var(--ink-faint); }
 
 .gapnote {
@@ -417,9 +626,9 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .mt { margin-top: 18px; }
 
-/* The top bar and the scrim exist only on a phone. On a desk the sidebar is
-   always there and neither is wanted. */
-.topbar, .scrim { display: none; }
+/* On a desk the sidebar is always there, so nothing opens it and nothing
+   needs covering. */
+.burger, .scrim { display: none; }
 
 /* --- on a phone --------------------------------------------------------- */
 
@@ -431,38 +640,29 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
      grows a dead band under itself. Only the work should take the slack. */
   .shell {
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: var(--topbar) 1fr;
+    grid-template-areas: 'bar' 'main';
   }
 
-  .topbar {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    position: sticky;
-    top: 0;
-    /* Above the drawer, so the ✕ that closes it is never underneath it, and
-       so the line saying where you are stays on screen either way. */
-    z-index: 50;
-    height: var(--topbar);
-    padding: 10px 14px;
-    padding-top: calc(10px + env(safe-area-inset-top, 0px));
-    background: var(--surface);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .topbar .brand { font-size: 17px; }
-  /* The bar says where you are, which is the thing the drawer stops showing
-     the moment it closes. */
-  .topbar .brand small { font-size: 12px; }
+  .topbar { gap: 10px; padding: 0 12px; padding-top: env(safe-area-inset-top, 0px); }
 
   .burger {
+    display: block;
     flex: none;
-    width: 42px;
-    height: 42px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     font-size: 17px;
     line-height: 1;
   }
+
+  /* The bar has to hold the mark, where you are and the account on a 390px
+     screen. The mark gives a little, the name gives way first, and the
+     account keeps its size because it is what a thumb reaches for. */
+  .wordmark { height: 34px; }
+  .where { display: none; }
+  .accountwords { display: none; }
+  .accountbutton { padding: 5px; }
 
   .side {
     /* The drawer is its own fixed panel; the desktop pinning does not apply. */
@@ -473,7 +673,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
     left: 0;
     z-index: 40;
     width: min(84vw, 300px);
-    padding-top: 8px;
+    padding-top: 12px;
     border-right: 1px solid var(--line);
     box-shadow: 0 0 40px var(--shadow);
     transform: translateX(-100%);
@@ -482,9 +682,6 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
   }
 
   .menu-open .side { transform: translateX(0); }
-
-  /* The bar already carries the name, so the drawer does not repeat it. */
-  .side .brand { display: none; }
 
   .scrim {
     display: block;
@@ -497,12 +694,11 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
   .scrim[hidden] { display: none; }
 
   /* A finger is not a mouse pointer. */
-  .item { padding: 11px 20px; }
-  .who button { padding: 9px 14px; }
+  .item { padding: 11px 12px; }
 
   main {
     padding: 18px 16px;
-    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
   }
 
   h1 { font-size: 19px; }
@@ -567,76 +763,32 @@ select:focus {
   padding: 10px;
 }
 
+/* The same plate in the bar, sized to the mark rather than to the card. */
+:root[data-theme='dark'] .wordmark,
+:root:not([data-theme='light']) .wordmark {
+  background: var(--white);
+  border-radius: 7px;
+  padding: 4px 7px;
+  box-sizing: content-box;
+}
+
 @media (prefers-color-scheme: light) {
   :root:not([data-theme='dark']) .signin .logo {
     background: none;
     padding: 0;
   }
+
+  :root:not([data-theme='dark']) .wordmark { background: none; padding: 0; }
 }
 
 :root[data-theme='light'] .signin .logo { background: none; padding: 0; }
+:root[data-theme='light'] .wordmark { background: none; padding: 0; }
 
-/* The pair in the phone's top bar. Narrow, no labels, and the only two
-   controls on the bar besides the menu — so they are reachable without
-   opening the list of modules first. */
-.settings.inline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  /* Never squeezed: the two controls keep their size and the name beside
-     them is what shortens. */
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-.settings.inline select {
-  width: auto;
-  min-width: 0;
-  max-width: 104px;
-  padding: 7px 6px;
-  font-size: 13px;
-  background: var(--surface);
-}
-
-/* The appearance control is a glyph wide. */
-.settings.inline .mark {
-  width: 42px;
-  height: 38px;
-  padding: 0;
-  font-size: 16px;
-  line-height: 1;
-  text-align: center;
-  background: var(--surface);
-  color: var(--ink);
-  border-color: var(--line);
-}
-
-/* On a desk the bar is not shown at all, so neither are these. */
-@media (min-width: 861px) { .settings.inline { display: none; } }
-
-/* The bar has to hold the mark, the name and both controls on a 390px
-   screen, so the name is what gives way. */
-@media (max-width: 860px) {
-  /* The bar is a grid row, and a grid item that refuses to shrink widens
-     the whole column — which drags the page, and every table on it, past
-     the edge of the screen. So everything in here may shrink to nothing,
-     and the name is what gives way first. */
-  .topbar { min-width: 0; overflow: hidden; }
-  .topbar .brand { min-width: 0; flex: 1 1 auto; overflow: hidden; }
-  .topbar .brand .words {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .topbar .brand .words small {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: block;
-  }
-}
+/* The bar is a grid row, and a grid item that refuses to shrink widens the
+   whole column — which drags the page, and every table on it, past the edge
+   of the screen. So the bar may shrink, and where-you-are gives way first. */
+.topbar { min-width: 0; }
+.where { flex: 0 1 auto; overflow: hidden; }
 
 /* --- screens that write -------------------------------------------------- */
 
