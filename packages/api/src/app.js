@@ -60,6 +60,8 @@ export function createApi({
   // two routes that need it answer 503 saying so rather than failing
   // halfway through taking a payment.
   razorpay = null,
+  // How a paper gets signed. Absent without keys, and the routes say so.
+  leegality = null,
   verifyToken,                      // (token) => claims, or null
   webRoot = null,                   // the built front end, if there is one
   // Modules built but held back from this phase. Defaults to the spine's own
@@ -71,6 +73,7 @@ export function createApi({
   const app = express();
   app.locals.outOfPhase = outOfPhase;
   app.locals.razorpay = razorpay;
+  app.locals.leegality = leegality;
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: false }));
@@ -84,6 +87,10 @@ export function createApi({
     limit: '2mb',
     verify: (req, res, buf) => {
       if (req.url.startsWith('/api/payments/razorpay/webhook')) req.rawBody = buf;
+      // Leegality verifies from a field in the parsed body rather than over
+      // the raw bytes, so it needs nothing here. Named anyway, because the
+      // next person looking for "where is the webhook raw body kept" should
+      // find the answer for both and not assume one was forgotten.
     },
   }));
 

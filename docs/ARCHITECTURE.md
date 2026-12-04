@@ -355,6 +355,45 @@ check is a single thing to forget. The approval itself is a register row with
 the approver's name, their registration number, and a fingerprint of exactly
 what they approved.
 
+## Signing a paper (Leegality)
+
+Live in phase 1, because onboarding (M05/M08) is. `packages/api/src/leegality.js`
+is the seam, the same four-methods-two-implementations shape as the rest.
+
+It exists for the two papers an account cannot go live without. `agreement`
+and `nda` were strings on the partner record, and `documents_complete`
+passed the moment somebody typed into them. Afterwards those fields hold the
+id of a signed PDF in the file store, with an audit trail behind it, and the
+guard passes on evidence.
+
+- `POST /api/partners/:ref/esign` — send a draft out. The draft is a
+  `partner_doc` PDF already uploaded against that partner, named by file id
+  and checked to be theirs. One paper may be out at a time: two live
+  documents means two signed copies arriving and nothing to say which the
+  account went live on.
+- `POST /api/partners/esign/webhook` — no session, because the caller is
+  Leegality. Verified by `mac` in the body: a hex HMAC-SHA1 of the document
+  id keyed with the account's Private Salt. A field and not a header, which
+  is their design.
+- `POST /api/partners/:ref/esign/check` — ask rather than wait. A webhook
+  that never arrives would otherwise leave an account stuck in onboarding
+  with no way forward from inside the portal. Same collection path.
+
+Four things come from Leegality's documentation and are not choices of ours.
+Creating a request is `v3.0` and fetching the signed file is `v3.3`, both on
+`X-Auth-Token` — the `v4` download endpoint wants a bearer token, which is a
+second credential to keep, so this stays on one key. The signed file is
+never handed over directly: `fetchDocument` returns a CDN link that expires
+in **fifteen seconds**, so it is followed at once, server-side. Their API
+takes the document base64 inside a JSON body, which makes this the one place
+in the portal a whole file sits in memory — hence a cap well under their
+15 MB, since base64 adds a third again. And the Basic plan has **one
+workflow**, so `profileId` is shared by both papers.
+
+Keys live in the environment (`LEEGALITY_TOKEN`, `LEEGALITY_SALT`,
+`LEEGALITY_PROFILE_ID`, `LEEGALITY_SANDBOX`) — see `.env.example`. Sandbox
+until somebody means to sign for real.
+
 ## Taking money (Razorpay)
 
 Built, and switched off with the rest of M22. `packages/api/src/razorpay.js`

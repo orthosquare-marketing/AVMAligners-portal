@@ -11,6 +11,7 @@ import { createApi } from '../src/app.js';
 import { memoryStore } from '../src/store.js';
 import { memoryFiles } from '../src/files.js';
 import { memoryGateway } from '../src/razorpay.js';
+import { memoryLeegality } from '../src/leegality.js';
 import { verifyAccess } from '../src/auth.js';
 import { mountRoutes } from '../src/routes/index.js';
 
@@ -233,6 +234,7 @@ function mustBeWritable(collection, doc) {
 export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
   const store = memoryStore(seed);
   const razorpay = memoryGateway();
+  const leegality = memoryLeegality();
   // The same four methods the real one has, holding the bytes in memory, so
   // a test can upload a real file and read it back without a database.
   const files = memoryFiles({ slowMs: slowFiles });
@@ -270,6 +272,7 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
     // webhook, replayed webhook, forged signature — is exercised in full by
     // the suite and not for the first time on a deployment.
     razorpay,
+    leegality,
     release: '0.1.0-test',
     // A suite for a module held back from phase 1 passes outOfPhase: [] so
     // it can still run the module end to end. The code and these tests are
@@ -291,7 +294,7 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
 
   app.finish();
 
-  return { app, store, razorpay };
+  return { app, store, files, razorpay, leegality };
 }
 
 /** A request against the app with no server and no socket. */
