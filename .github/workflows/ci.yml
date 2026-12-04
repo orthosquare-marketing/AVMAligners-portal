@@ -112,7 +112,12 @@ jobs:
       - name: Sample data goes in and comes out
         run: |
           set -o pipefail
-          npm run demo -- --yes | tee /tmp/demo.txt
+          # --anyway because the end-to-end run above has already put real
+          # records in this database, and the sample data now refuses to be
+          # written beside real work. That refusal is the point of it: on a
+          # database that will hold real cases the register rows it writes
+          # could never be removed. This one is thrown away with the runner.
+          npm run demo -- --yes --anyway | tee /tmp/demo.txt
           grep -q 'cases' /tmp/demo.txt || { echo 'the sample data wrote no cases'; exit 1; }
 
           node -e "
