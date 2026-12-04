@@ -412,6 +412,48 @@ test('a sales member sees the leads they own and the ones they sourced', async (
   assert.ok(!ids.includes('l-1'), 'the call centre board was on a sales member list');
 });
 
+test('a head\'s book is their members\' books, counted and not copied', async () => {
+  const { app } = seed();
+
+  // Asked for on 04-12-2026: a head's figures have to come from the records
+  // their people hold, not from a second list kept beside them. That is
+  // already how it works, and this is the test that says so — a head reads
+  // by territory, a member by ownership, and the one is built out of the
+  // other with nothing in between to drift.
+  const head = await call(app, 'GET', '/api/leads', { as: 'salesHead' });
+  const member = await call(app, 'GET', '/api/leads', { as: 'salesMember' });
+  assert.equal(head.status, 200);
+
+  const his = new Set(head.body.rows.map((l) => l._id));
+  for (const lead of member.body.rows) {
+    assert.ok(his.has(lead._id),
+      `the member holds ${lead._id} and the head cannot see it`);
+  }
+  assert.ok(head.body.rows.length >= member.body.rows.length);
+
+  // And the head's reach is the territories on the records themselves. A
+  // lead outside them is not theirs to read, however it is owned — which is
+  // the half that stops "derive it from the members" turning into "show the
+  // head everything".
+  const outside = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: {
+      name: 'Far Dental', city: 'Guwahati', territory: 'east',
+      phone: '+91 90000 44444', pin_code: '781001', source: 'website',
+      contact_consent: true, consent_method: 'web_form',
+    },
+  });
+  assert.equal(outside.status, 201, JSON.stringify(outside.body));
+
+  const far = String(outside.body._id);
+  assert.ok(far && far !== 'undefined', 'the new lead came back without an id');
+  assert.equal(outside.body.territory, 'east');
+
+  const after = await call(app, 'GET', '/api/leads', { as: 'salesHead' });
+  assert.ok(!after.body.rows.some((l) => String(l._id) === far),
+    'a head read a lead outside every territory they hold');
+});
+
 test('a channel partner never sees the lead pipeline', async () => {
   const { app } = seed();
   assert.equal((await call(app, 'GET', '/api/leads', { as: 'partnerA' })).status, 404);

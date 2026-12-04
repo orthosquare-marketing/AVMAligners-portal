@@ -15,6 +15,8 @@
 #
 #   yes      write the sample data
 #   anyway   the same, past the refusal to write beside real records
+#   logins   a demo login per role nobody holds, then attach — needs
+#            DEMO_PASSWORD in the environment, which is never printed
 #   attach   hand the sample data already here to the logins that exist now
 #   remove   take the sample data out again
 #
@@ -37,6 +39,16 @@ elif [ "$SEED_DEMO" = "anyway" ]; then
   echo "SEED_DEMO=anyway — loading the sample data even though this database is not empty."
   node scripts/demo-data.mjs --yes --anyway || echo "Sample data did not load. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "logins" ]; then
+  # A login for every role nobody holds, and then the sample data handed to
+  # them — one deploy rather than two, because the second is useless without
+  # the first. DEMO_PASSWORD has to be in the environment too; it is never
+  # printed, and both variables come out again afterwards.
+  echo "SEED_DEMO=logins — issuing a demo login per empty role, then attaching the sample data."
+  node scripts/demo-data.mjs --logins --attach || echo "Demo logins did not finish. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+  echo "DEMO_PASSWORD can stay: nothing reads it unless SEED_DEMO is set, and it is"
+  echo "the only place the demo logins' password is written down."
 elif [ "$SEED_DEMO" = "attach" ]; then
   # The sample data is already here, but a login made since it was written
   # owns none of it and opens onto an empty portal. This hands what is here
