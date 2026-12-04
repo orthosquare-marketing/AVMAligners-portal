@@ -2,6 +2,7 @@
 //
 //   node scripts/demo-data.mjs --yes        put the sample data in
 //   node scripts/demo-data.mjs --remove     take it out again
+//   node scripts/demo-data.mjs --logins     a demo login per role nobody holds
 //   node scripts/demo-data.mjs --attach     hand it to the logins there now
 //   node scripts/demo-data.mjs --check      build every row, write nothing
 //
@@ -26,7 +27,10 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef } from '@avm/core';
+import { makeRef, LOGINS, OUT_OF_PHASE } from '@avm/core';
+// The portal's own hashing, not a second copy of it. A demo login that was
+// hashed differently from a real one is a demo of something else.
+import { hashPassword } from '@avm/api/src/auth.js';
 
 const MARK = 'demo';
 const args = process.argv.slice(2);
@@ -38,12 +42,18 @@ const removing = args.includes('--remove');
 // dentist and the sales member. Rather than making the seed re-runnable
 // (which would double every record), this re-points what is there.
 const attaching = args.includes('--attach');
+// --logins issues a demo login for every role nobody holds, so that the
+// roles whose whole screen is "mine" can be opened and looked at. The
+// password is never written here, never printed and never stored in the
+// repository: it is read from DEMO_PASSWORD in the environment, the same way
+// the first Super Admin's is, and the log says only which emails were made.
+const issuing = args.includes('--logins');
 // --check builds every row and validates it against its model without a
 // database. It exists because half a run is the worst outcome here: the
 // register rows written before the bad row cannot be deleted afterwards.
 // One wrong state used to mean exactly that, found only in CI.
 const checking = args.includes('--check');
-const confirmed = args.includes('--yes') || removing || checking || attaching;
+const confirmed = args.includes('--yes') || removing || checking || attaching || issuing;
 
 if (!confirmed) {
   console.error(`
@@ -94,13 +104,27 @@ if (checking) {
     M.findOneAndUpdate = async () => null;
     M.deleteMany = async () => ({ deletedCount: 0 });
     M.countDocuments = async () => 0;
+    // Reads, for the passes that re-point records rather than write them.
+    // They answer the way an empty database would, with two exceptions:
+    // findOne hands back something shaped like a record, and distinct hands
+    // back the territories, because otherwise --logins would skip the two
+    // documents most worth validating — the dentist's and the partner's,
+    // which are the only ones carrying a chair and an account.
+    const lean = (v) => ({ lean: async () => v, then: (f) => Promise.resolve(v).then(f) });
+    M.find = (...a) => lean([]);
+    M.findOne = (...a) => lean({
+      _id: '000000000000000000000001', name: `Sample ${M.modelName}`, partner_id: '000000000000000000000002',
+    });
+    M.distinct = async () => ['West', 'South', 'North'];
   };
   for (const M of Object.values(ALL_RECORDS)) only(M);
   for (const M of Object.values(REG)) only(M);
 }
 
 const dbName = checking ? 'nothing (--check)' : mongoose.connection.name;
-const doing = removing ? 'Removing from' : attaching ? 'Re-attaching in' : 'Writing to';
+const doing = removing ? 'Removing from'
+  : issuing ? 'Issuing demo logins in'
+    : attaching ? 'Re-attaching in' : 'Writing to';
 console.log(`\n  ${doing} ${dbName}, registers in ${REGISTER_DB}\n`);
 
 // ---------------------------------------------------------------------------
@@ -108,10 +132,15 @@ console.log(`\n  ${doing} ${dbName}, registers in ${REGISTER_DB}\n`);
 if (removing) {
   let gone = 0;
   for (const M of Object.values(ALL_RECORDS)) {
-    // Users are never touched: the demo never creates one, and deleting a
-    // login because it shares a marker would be a nasty surprise.
-    if (M.collection.name === 'users') continue;
-    const out = await M.deleteMany({ created_by: MARK });
+    // Users used to be skipped outright, because the demo made none and
+    // deleting a login over a shared marker would be a nasty surprise.
+    // --logins now makes them, so they come out again — but only the ones
+    // this script made, which are stamped demo *and* sit on the .test domain
+    // that cannot belong to a person. A real login that somebody stamped
+    // demo by accident is left alone.
+    const out = M.collection.name === 'users'
+      ? await M.deleteMany({ created_by: MARK, email: /@avmaligners\.test$/ })
+      : await M.deleteMany({ created_by: MARK });
     if (out.deletedCount) console.log(`  ${String(out.deletedCount).padStart(4)}  ${M.collection.name}`);
     gone += out.deletedCount;
   }
@@ -119,6 +148,128 @@ if (removing) {
   console.log('  Register rows stay: they are append-only and always were.\n');
   await mongoose.disconnect();
   process.exit(0);
+}
+
+// --- a login for every role nobody holds -------------------------------------
+//
+// Why this exists. A role with no login cannot be looked at: not by signing
+// in as it, and — correctly — not through a role view either, because a view
+// of a role scoped to one person stands in a holder's shoes and there is
+// nobody to stand in for. The portal was reported as showing the dentist and
+// the sales member nothing, and under both of those sat the same fact: those
+// two roles had never been issued a login at all.
+//
+// The password is read from DEMO_PASSWORD and never written down. It is not
+// in this file, not in the repository, not in the log and not in the
+// response — the host's environment holds it and nothing else does. That is
+// the same rule the portal keeps for a real temporary password, and a demo
+// is not a reason to keep it less carefully.
+//
+// Roles phase 1 does not issue are skipped. The access area would refuse to
+// create them, and a script that quietly made what the portal refuses would
+// be demonstrating a portal that does not exist.
+
+if (issuing) {
+  const secret = process.env.DEMO_PASSWORD;
+  if (!secret || secret.length < 12) {
+    console.error(`
+  DEMO_PASSWORD is not set, or is shorter than 12 characters.
+
+  These logins can sign in to the portal, so they get a real password, and
+  this script will not invent one or print one. Set DEMO_PASSWORD in the
+  environment and run this again.
+`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+
+  const held = new Set(
+    (await ALL_RECORDS.User.find({ state: { $ne: 'disabled' } }, { role: 1 }).lean())
+      .map((u) => u.role),
+  );
+
+  // Somebody for the two roles that are a person rather than a desk, so the
+  // login points at a real record instead of at nothing.
+  const aPartner = await ALL_RECORDS.Partner.findOne({ created_by: MARK }).lean();
+  const aDentist = await ALL_RECORDS.Dentist.findOne({ created_by: MARK }).lean();
+  // The territories the sample leads and accounts actually carry. A head's
+  // scope is their territories, so taking the list from the records is what
+  // makes the head's screen add up to what their members are holding —
+  // rather than a list typed here that drifts from the data the next time
+  // the sample changes.
+  const areas = await ALL_RECORDS.Lead.distinct('territory', { created_by: MARK });
+
+  const hash = await hashPassword(secret);
+  const made = [];
+  const skipped = [];
+
+  for (const login of LOGINS) {
+    if (login.key === 'super_admin') continue;          // the bootstrap's own
+    if (held.has(login.key)) continue;                  // somebody already holds it
+    if (OUT_OF_PHASE.logins.includes(login.key)) { skipped.push(login.name); continue; }
+
+    // No demo credential for a role that reads the whole business. Admin,
+    // Management and the Sales Program Head are scope 'all', and a password
+    // shared around a demo is a master key to every record in the portal.
+    // They also gain nothing from this: a role view of them already works
+    // without a holder, because a role that reads everything reads the same
+    // book whoever is looking. The roles that needed a login are exactly the
+    // ones whose records belong to one person.
+    if (login.scope === 'all') { skipped.push(`${login.name} — reads everything`); continue; }
+
+    const extra = {};
+    let name = `${login.name} (demo)`;
+    if (login.scope === 'partner') {
+      if (!aPartner) { skipped.push(`${login.name} — no sample partner`); continue; }
+      extra.partner_id = String(aPartner._id);
+      name = `${aPartner.name} (demo)`;
+    }
+    if (login.scope === 'own_chair') {
+      if (!aDentist) { skipped.push(`${login.name} — no sample dentist`); continue; }
+      extra.dentist_id = String(aDentist._id);
+      name = `${aDentist.name} (demo)`;
+    }
+    // A head reads their territories, and those are the territories their
+    // members' records carry. Counted from the rows, never a second list.
+    if (login.scope === 'territory') extra.territories = areas;
+
+    await ALL_RECORDS.User.create({
+      name,
+      // .test can never be a real mailbox, so nothing here can ever reach a
+      // person by accident.
+      email: `demo.${login.key}@avmaligners.test`,
+      password_hash: hash,
+      role: login.key,
+      level: login.level,
+      state: 'active',
+      // A demo login is handed to whoever is looking at the portal, so it is
+      // not asked to change a password it was never told.
+      must_change_password: false,
+      failed_sign_ins: 0,
+      grants: [],
+      ...extra,
+      // Stamped demo like everything else here, which is what --remove finds.
+      created_at: new Date(), created_by: MARK,
+      updated_at: new Date(), updated_by: MARK,
+    });
+    made.push(`demo.${login.key}@avmaligners.test`);
+  }
+
+  if (made.length) {
+    console.log(`  ${made.length} demo login(s) issued:\n`);
+    for (const e of made) console.log(`    ${e}`);
+    console.log('\n  They all use the password in DEMO_PASSWORD, which is not printed here.');
+    console.log('  That variable is the only place it is written down, so leave it where');
+    console.log('  it is — nothing reads it unless SEED_DEMO is set.\n');
+  } else {
+    console.log('  No login to issue: every role in this phase already has one.\n');
+  }
+  if (skipped.length) console.log(`  Not issued: ${skipped.join(', ')}\n`);
+
+  if (!attaching) {
+    await mongoose.disconnect();
+    process.exit(0);
+  }
 }
 
 // --- handing the sample data to the logins that exist now --------------------
@@ -133,7 +284,7 @@ if (removing) {
 // here, and only records stamped demo: a real case is never moved onto
 // somebody else's chair by a script run from an environment variable.
 
-if (attaching && !checking) {
+if (attaching) {
   const users = await ALL_RECORDS.User.find(
     { state: { $ne: 'disabled' } },
     { _id: 1, role: 1, name: 1, dentist_id: 1 },
