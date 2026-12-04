@@ -292,7 +292,35 @@ if (attaching) {
   const holding = (role) => users.filter((u) => u.role === role);
   const mine = { created_by: MARK };
   let moved = 0;
-  const say = (n, what) => { if (n) { console.log(`  ${String(n).padStart(4)}  ${what}`); moved += n; } };
+  // A zero is printed, not swallowed. The first run of this said nothing at
+  // all about leads or partner accounts, and silence read as "there were
+  // none to move" when it actually meant "there are none here" — which is a
+  // different problem with a different fix, and the log is where somebody
+  // has to be able to tell the two apart.
+  const say = (n, what) => { console.log(`  ${String(n).padStart(4)}  ${what}`); moved += n; };
+
+  // What sample data is actually here, before anything is handed out. A
+  // half-written seed looks exactly like a fully written one until you count
+  // it: the records are created in order, so a run that died in the middle
+  // leaves the early collections full and the late ones empty.
+  console.log('  Sample data in this database:\n');
+  const census = {};
+  for (const [label, M] of [
+    ['partners', ALL_RECORDS.Partner], ['dentists', ALL_RECORDS.Dentist],
+    ['patients', ALL_RECORDS.Patient], ['cases', ALL_RECORDS.Case],
+    ['plans', ALL_RECORDS.Plan], ['leads', ALL_RECORDS.Lead],
+    ['territories', ALL_RECORDS.Territory], ['tickets', ALL_RECORDS.Ticket],
+  ]) {
+    census[label] = await M.countDocuments(mine);
+    console.log(`  ${String(census[label]).padStart(4)}  ${label}`);
+  }
+  const thin = Object.entries(census).filter(([, n]) => n === 0).map(([k]) => k);
+  if (thin.length) {
+    console.log(`\n  Nothing at all in: ${thin.join(', ')}.`);
+    console.log('  The seed writes these in order, so empty late collections mean a run');
+    console.log('  that stopped partway. SEED_DEMO=rebuild writes the whole set again.');
+  }
+  console.log('');
 
   // A dentist's chair. The cases have to move to the dentist, not the
   // dentist to the cases: a login's dentist_id is issued by the access area
@@ -383,7 +411,8 @@ if (attaching) {
   }
 
   if (!moved) {
-    console.log('  Nothing to re-attach: no sample data, or no logins to hand it to.');
+    console.log('\n  Nothing moved. The census above says which of the two it is:');
+    console.log('  no sample data to hand out, or no login holding the role.');
   } else {
     console.log(`\n  ${moved} sample records now belong to a login that exists.`);
   }
