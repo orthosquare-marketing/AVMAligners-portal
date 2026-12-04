@@ -488,6 +488,14 @@ export const Invoice = model('Invoice', 'invoices', {
   due_date: { type: Date, index: true },
   cancelled_reason: { type: String, default: null },
   replaced_by: { type: String, default: null },
+  // The Razorpay page this invoice can be paid on. The id is kept so that a
+  // second request returns the link already issued rather than a second one,
+  // and so a payment arriving on a link can be traced back to the invoice it
+  // was raised for. Nothing about a card is here, or could be: the payer
+  // types that on Razorpay's page and it never reaches this portal.
+  pay_link_id: { type: String, default: null },
+  pay_link_url: { type: String, default: null },
+  pay_link_at: { type: Date, default: null },
 }, [
   [{ partner_id: 1, state: 1, due_date: 1 }],  // the statement, and the chase list
   [{ state: 1, due_date: 1 }],                 // the overdue screen

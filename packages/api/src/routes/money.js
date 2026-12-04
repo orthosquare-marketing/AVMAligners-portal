@@ -27,6 +27,104 @@ const validate = (schema) => (req, res, next) => {
 
 const rupeesToPaise = (rupees) => Math.round(Number(rupees) * 100);
 
+/**
+ * Who the register says took the money when a gateway did.
+ *
+ * Not a person, and deliberately not whichever person last touched the
+ * invoice. A register row that named a colleague for an act a machine
+ * performed is the same lie the role view was built to avoid.
+ */
+const GATEWAY_ACTOR = { id: 'razorpay', role: 'gateway', name: 'Razorpay (webhook)' };
+
+/**
+ * Money in, from wherever it came.
+ *
+ * Accounts keying in a bank transfer and Razorpay posting a webhook are the
+ * same act: a receipt into R10, which is append-only, and the invoices it
+ * covers brought up to date. Written once because two copies of "how money
+ * is applied" is two sets of arithmetic to disagree, and the one that
+ * disagrees quietly is the one nobody is looking at.
+ *
+ * `actor` is passed rather than read off the request: a webhook has no user,
+ * and the register will not take a row without somebody's name against it.
+ * What it gets is the gateway's name, which is the truth — a machine took
+ * this money, and the register should say so rather than borrow whichever
+ * person happened to be signed in.
+ *
+ * Over-applying is refused rather than rounded away: money cannot be matched
+ * to more than an invoice is owed, and what is left over sits on the partner
+ * account where a person can see it.
+ */
+async function receiveMoney(req, {
+  partner_id, method, reference, amountPaise, receivedAt, matchTo = [], actor,
+}) {
+  const now = new Date();
+  const seq = await req.db.nextSeq(seqKey('receipt', now));
+  const receiptRef = makeRef('receipt', seq, { year: now.getFullYear() });
+
+  let left = amountPaise;
+  const applied = [];
+  for (const ref of matchTo) {
+    const inv = await req.db.findOne('invoices', { ref, partner_id });
+    if (!inv) return { error: `No invoice ${ref} for this partner.` };
+    const owed = (inv.total_paise ?? 0) - (inv.paid_paise ?? 0);
+    const take = Math.min(owed, left);
+    if (take <= 0) continue;
+    applied.push({ ref, take });
+    left -= take;
+  }
+
+  const payment = await req.db.insert('payments', {
+    partner_id,
+    method,
+    reference: reference ?? null,
+    amount_paise: amountPaise,
+    received_at: receivedAt ?? now,
+    matched_to: applied.map((a) => a.ref),
+    receipt_ref: receiptRef,
+    state: applied.length ? 'matched' : 'unmatched',
+    state_changed_at: now,
+    state_changed_by: actor.id,
+    created_at: now,
+    created_by: actor.id,
+    updated_at: now,
+    updated_by: actor.id,
+  });
+
+  await req.db.insert('receipts', {
+    at: now,
+    receipt_ref: receiptRef,
+    partner_id,
+    method,
+    bank_reference: reference ?? null,
+    amount_paise: amountPaise,
+    matched_to: applied.map((a) => a.ref),
+    actor_id: actor.id,
+    actor_role: actor.role,
+    actor_name: actor.name,
+    created_by: actor.id,
+    release: req.release,
+  });
+
+  for (const a of applied) {
+    const inv = await req.db.findOne('invoices', { ref: a.ref });
+    const paid = (inv.paid_paise ?? 0) + a.take;
+    const patch = { paid_paise: paid, updated_at: now, updated_by: actor.id };
+    if (paid >= (inv.total_paise ?? 0)) {
+      patch.state = 'paid';
+      patch.state_changed_at = now;
+      patch.state_changed_by = actor.id;
+    } else if (inv.state === 'sent' || inv.state === 'overdue') {
+      patch.state = 'part_paid';
+      patch.state_changed_at = now;
+      patch.state_changed_by = actor.id;
+    }
+    await req.db.update('invoices', { _id: inv._id }, patch);
+  }
+
+  return { payment, receiptRef, matched: applied, unapplied: left };
+}
+
 // ---------------------------------------------------------------------------
 // M22 · Invoices and payments
 // ---------------------------------------------------------------------------
@@ -34,6 +132,65 @@ const rupeesToPaise = (rupees) => Math.round(Number(rupees) * 100);
 export function invoiceRoutes() {
   const r = Router();
   r.use(needsModule('M22'), withScope('invoices'));
+
+  /**
+   * A page this invoice can be paid on.
+   *
+   * Raised by us, not by the payer: the amount is what the invoice says is
+   * owed, read here and sent to Razorpay, so there is no step at which a
+   * number the payer controls becomes the number we bill. Our own invoice
+   * reference goes with it, and Razorpay requires that to be unique — so a
+   * second link for the same invoice is refused by Razorpay itself rather
+   * than by a check of ours that somebody could forget to write.
+   *
+   * The link is kept on the invoice so that asking twice hands back the one
+   * already issued, and so a partner reading their own invoice can see it
+   * without anybody sending it to them.
+   */
+  r.post('/:ref/pay-link', authorize('money', 'create'), async (req, res, next) => {
+    try {
+      const gateway = req.app.locals.razorpay;
+      if (!gateway?.configured()) {
+        return res.status(503).json({ error: 'Razorpay is not set up on this deployment.' });
+      }
+
+      const invoice = await req.db.findOne('invoices', req.scoped({ ref: req.params.ref }));
+      if (!invoice) return notYours(res);
+      if (invoice.pay_link_url) {
+        return res.json({ url: invoice.pay_link_url, id: invoice.pay_link_id, already: true });
+      }
+      if (['paid', 'cancelled'].includes(invoice.state)) {
+        return res.status(409).json({ error: `An invoice that is ${invoice.state} cannot be paid.` });
+      }
+      const owed = (invoice.total_paise ?? 0) - (invoice.paid_paise ?? 0);
+      if (owed <= 0) return res.status(409).json({ error: 'Nothing is owed on this invoice.' });
+
+      const partner = await req.db.findOne('partners', { _id: invoice.partner_id });
+      const link = await gateway.link({
+        ref: invoice.ref,
+        amountPaise: owed,
+        name: partner?.name,
+        email: partner?.email,
+        phone: partner?.phone,
+      });
+
+      const now = new Date();
+      await req.db.update('invoices', { _id: invoice._id }, {
+        pay_link_id: link.id,
+        pay_link_url: link.url,
+        pay_link_at: now,
+        updated_at: now,
+        updated_by: req.user.id,
+      });
+      // The amount is in the trail, because a link is a demand for money and
+      // what it asked for is the part worth being able to look up later.
+      await req.audit('invoice.pay_link', 'invoice', invoice.ref, {
+        after: { amount_paise: owed, link_id: link.id },
+      });
+
+      res.status(201).json({ url: link.url, id: link.id, amount_paise: owed });
+    } catch (e) { next(e); }
+  });
 
   r.get('/', authorize('money', 'read'),
     list({ filterable: ['state', 'partner_id'], sort: { due_date: 1 } }));
@@ -268,6 +425,98 @@ export function invoiceRoutes() {
 
 export function paymentRoutes() {
   const r = Router();
+
+  /**
+   * Razorpay telling us somebody paid.
+   *
+   * This is the one route in the portal with no session behind it, because
+   * the caller is a machine in Mumbai with no login. What stands in for one
+   * is the signature: an HMAC of the exact bytes received, keyed with a
+   * secret only Razorpay and this portal hold. Anything that fails it is
+   * refused before a single field of the body is read, because an unsigned
+   * body is not evidence of anything.
+   *
+   * It is mounted before withScope deliberately — there is no user to build
+   * a scope from — and it reads nothing it was given except the payment id.
+   * The amount, the invoice and whether the money actually arrived all come
+   * from asking Razorpay about that id, so a forged body with a real
+   * signature could still only lie about things we go and check.
+   *
+   * Arriving twice is normal: Razorpay retries until it gets a 2xx, and a
+   * retry after a timeout can follow a webhook we did handle. The receipt
+   * register is append-only, so a second receipt for one payment can never
+   * be taken back — which makes the check for one already written the most
+   * important line here, not a nicety.
+   */
+  r.post('/razorpay/webhook', needsModule('M22'), async (req, res, next) => {
+    try {
+      const gateway = req.app.locals.razorpay;
+      if (!gateway?.configured()) {
+        return res.status(503).json({ error: 'Razorpay is not set up on this deployment.' });
+      }
+      if (!gateway.signed(req.rawBody, req.get('x-razorpay-signature'))) {
+        // Deliberately says nothing about why. A caller probing for the
+        // difference between a wrong secret and a wrong body learns nothing.
+        return res.status(400).json({ error: 'Refused.' });
+      }
+
+      const entity = req.body?.payload?.payment?.entity;
+      const paymentId = entity?.id;
+      if (!paymentId) return res.status(200).json({ ok: true, ignored: 'no payment in this event' });
+
+      // Already receipted? Then say yes and write nothing. Razorpay stops
+      // retrying on a 2xx, and the money is already in the register.
+      const seen = await req.db.findOne('payments', { method: 'razorpay', reference: paymentId });
+      if (seen) return res.json({ ok: true, receipt_ref: seen.receipt_ref, already: true });
+
+      // Razorpay's own account of it, not the body we were handed.
+      const paid = await gateway.payment(paymentId);
+      if (paid.status !== 'captured') {
+        return res.json({ ok: true, ignored: `payment is ${paid.status}` });
+      }
+
+      const ref = paid.invoiceRef ?? req.body?.payload?.payment_link?.entity?.reference_id;
+      const invoice = ref ? await req.db.findOne('invoices', { ref }) : null;
+      if (!invoice) {
+        // Money arrived quoting an invoice reference that is not ours.
+        //
+        // It cannot be receipted: a receipt belongs to a partner, and
+        // without the invoice there is no partner to name. Inventing one
+        // would put a stranger's money on somebody's statement, which is a
+        // worse outcome than not recording it — the money is still sitting
+        // in Razorpay where it can be seen and refunded.
+        //
+        // So it goes in the audit trail, which is the register for "this
+        // happened and somebody needs to look". Answered 200 so Razorpay
+        // stops retrying something that will never succeed.
+        await req.audit('payment.unplaceable', 'payment', paymentId, {
+          actor: GATEWAY_ACTOR,
+          after: { amount_paise: paid.amountPaise, quoted_invoice: ref ?? null },
+        });
+        return res.json({ ok: true, ignored: 'no invoice of ours was quoted', placed: false });
+      }
+
+      const owed = (invoice.total_paise ?? 0) - (invoice.paid_paise ?? 0);
+      const taken = await receiveMoney(req, {
+        partner_id: invoice.partner_id,
+        method: 'razorpay',
+        reference: paymentId,
+        amountPaise: paid.amountPaise,
+        // Only matched where it is what the invoice is actually owed. A
+        // payment for some other amount is money we have, against an
+        // invoice we will not silently call settled.
+        matchTo: paid.amountPaise === owed ? [invoice.ref] : [],
+        actor: GATEWAY_ACTOR,
+      });
+
+      res.json({
+        ok: true,
+        receipt_ref: taken.receiptRef,
+        matched: taken.matched.length > 0,
+      });
+    } catch (e) { next(e); }
+  });
+
   r.use(needsModule('M22'), withScope('payments'));
 
   r.get('/', authorize('money', 'read'),
@@ -286,82 +535,27 @@ export function paymentRoutes() {
     })),
     async (req, res, next) => {
       try {
-        const amount = rupeesToPaise(req.body.rupees);
-        const now = new Date();
-        const year = now.getFullYear();
-        const seq = await req.db.nextSeq(seqKey('receipt', now));
-        const receiptRef = makeRef('receipt', seq, { year });
-
-        // Match what we can, and refuse to over-apply: money cannot be
-        // matched to more than an invoice is owed.
-        let left = amount;
-        const applied = [];
-        for (const ref of req.body.matched_to) {
-          const inv = await req.db.findOne('invoices', { ref, partner_id: req.body.partner_id });
-          if (!inv) return res.status(400).json({ error: `No invoice ${ref} for this partner.` });
-          const owed = (inv.total_paise ?? 0) - (inv.paid_paise ?? 0);
-          const take = Math.min(owed, left);
-          if (take <= 0) continue;
-          applied.push({ ref, take });
-          left -= take;
-        }
-
-        const payment = await req.db.insert('payments', {
+        const taken = await receiveMoney(req, {
           partner_id: req.body.partner_id,
           method: req.body.method,
           reference: req.body.reference ?? null,
-          amount_paise: amount,
-          received_at: req.body.received_at,
-          matched_to: applied.map((a) => a.ref),
-          receipt_ref: receiptRef,
-          state: applied.length ? 'matched' : 'unmatched',
-          state_changed_at: now,
-          state_changed_by: req.user.id,
-          created_at: now,
-          created_by: req.user.id,
-          updated_at: now,
-          updated_by: req.user.id,
+          amountPaise: rupeesToPaise(req.body.rupees),
+          receivedAt: req.body.received_at,
+          matchTo: req.body.matched_to,
+          actor: req.user,
         });
+        if (taken.error) return res.status(400).json({ error: taken.error });
 
-        await req.db.insert('receipts', {
-          at: now,
-          receipt_ref: receiptRef,
-          partner_id: req.body.partner_id,
-          method: req.body.method,
-          bank_reference: req.body.reference ?? null,
-          amount_paise: amount,
-          matched_to: applied.map((a) => a.ref),
-          actor_id: req.user.id,
-          actor_role: req.user.role,
-          actor_name: req.user.name,
-          created_by: req.user.id,
-          release: req.release,
-        });
-
-        for (const a of applied) {
-          const inv = await req.db.findOne('invoices', { ref: a.ref });
-          const paid = (inv.paid_paise ?? 0) + a.take;
-          const patch = { paid_paise: paid, updated_at: now, updated_by: req.user.id };
-          if (paid >= (inv.total_paise ?? 0)) {
-            patch.state = 'paid';
-            patch.state_changed_at = now;
-            patch.state_changed_by = req.user.id;
-          } else if (inv.state === 'sent' || inv.state === 'overdue') {
-            patch.state = 'part_paid';
-            patch.state_changed_at = now;
-            patch.state_changed_by = req.user.id;
-          }
-          await req.db.update('invoices', { _id: inv._id }, patch);
-        }
-
-        await req.audit('payment.receive', 'payment', receiptRef, {
-          after: { amount_paise: amount, matched: applied.length },
+        await req.audit('payment.receive', 'payment', taken.receiptRef, {
+          after: { amount_paise: taken.payment.amount_paise, matched: taken.matched.length },
         });
 
         res.status(201).json({
-          ...req.redact(payment),
-          unapplied_paise: left,
-          note: left > 0 ? 'Some of this is unapplied and sits on the partner account.' : undefined,
+          ...req.redact(taken.payment),
+          unapplied_paise: taken.unapplied,
+          note: taken.unapplied > 0
+            ? 'Some of this is unapplied and sits on the partner account.'
+            : undefined,
         });
       } catch (e) { next(e); }
     });
