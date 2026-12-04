@@ -36,13 +36,16 @@ const check = (s, cond, extra) => (cond ? ok(s) : bad(s, extra));
 // than one that fails: nobody notices it has stopped protecting anything.
 let skipped = 0;
 const skip = (s, why) => { skipped += 1; console.log(`  SKIP  ${s} — ${why}`); };
+// Something worth knowing that is not a pass or a fail.
+const note = (what) => console.log(`  note  ${what}`);
 
-async function call(method, path, { token, body } = {}) {
+async function call(method, path, { token, body, headers = {} } = {}) {
   const res = await fetch(`${PORTAL}/api${path}`, {
     method,
     headers: {
       'content-type': 'application/json',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -885,6 +888,48 @@ check('no session, no records', nobody.status === 401);
 
 const badToken = await call('GET', '/cases', { token: 'not-a-token' });
 check('a bad token is refused', badToken.status === 401);
+
+// --- what each role actually sees -----------------------------------------
+//
+// This is here rather than in the unit tests because the unit tests run
+// against a seed that is correct by construction. The question this answers
+// is about a real deployment: does a person holding this role, on this
+// database, open the portal onto anything at all?
+//
+// It was added on 04-12-2026, after the dentist and the sales member were
+// reported as seeing nothing. Two separate faults sat behind that — a role
+// view that stood in nobody's shoes, and sample data handed only to the
+// logins that existed the day it was written — and neither showed up in any
+// test, because both were about this database rather than about the rules.
+
+const view = await call('GET', '/view-as', { token });
+check('the roles to look through are listed', view.status === 200);
+
+const personal = (view.data.roles ?? []).filter((r) => r.personal);
+const unheld = personal.filter((r) => r.held === false).map((r) => r.name ?? r.key);
+if (unheld.length) note(`no login holds: ${unheld.join(', ')}`);
+
+const empty = [];
+for (const role of personal.filter((r) => r.held)) {
+  const seen = await call('GET', '/me', { token, headers: { 'x-view-as': role.key } });
+  // A view of a role somebody holds must say whose book it is showing. No
+  // name means the view is standing in nobody's shoes, which is the fault
+  // that made every one of these screens empty.
+  check(`${role.key}: the view stands in a real holder`,
+    seen.status === 200 && !!seen.data.viewing_as?.standing_in?.name,
+    JSON.stringify(seen.data.viewing_as ?? seen.data));
+
+  // And whether there is anything on that person's home screen. Not a
+  // failure — a new sales member really does start with nothing — but the
+  // thing somebody wants to know before showing the portal to a room.
+  const home = await call('GET', '/home', { token, headers: { 'x-view-as': role.key } });
+  const tiles = [...(home.data.period ?? []), ...(home.data.now ?? [])];
+  if (home.status === 200 && !tiles.some((t) => t.value > 0)) empty.push(role.key);
+}
+if (empty.length) {
+  note(`holds the role but opens onto an empty home: ${empty.join(', ')}`);
+  note('if that is the sample data, SEED_DEMO=attach hands it to these logins');
+}
 
 // --- the undecided settings are still visible -----------------------------
 

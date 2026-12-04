@@ -386,7 +386,13 @@ function ViewingBanner({ viewing, onLeave }) {
       <div className="viewbanner-say">
         <strong>{t('ui.viewingAs')} {roleName(viewing.role)}</strong>
         <span>{t('ui.viewingReadOnly')}</span>
-        {viewing.personal && <span>{t('ui.viewingPersonal')}</span>}
+        {/* Whose records these are. Named where there is a name, because a
+            screenshot of somebody's own patients must say whose they are —
+            and where the role is personal and nobody holds it, the old
+            explanation is still the true one. */}
+        {viewing.personal && (viewing.standing_in
+          ? <span>{t('ui.viewingBook')} {viewing.standing_in.name}</span>
+          : <span>{t('ui.viewingNobody')}</span>)}
       </div>
       <button type="button" onClick={() => onLeave(null)}>{t('ui.leaveView')}</button>
     </div>
@@ -396,8 +402,11 @@ function ViewingBanner({ viewing, onLeave }) {
 /**
  * The picker, in the account menu, for the Super Admin alone.
  *
- * A role and never a person, so that nothing in the audit trail can ever
- * carry somebody else's name against an act they did not commit.
+ * A role and never a person: nothing in the audit trail can ever carry
+ * somebody else's name against an act they did not commit. What the view
+ * borrows, for a role whose records belong to one person, is that person's
+ * scope for reading — the banner names them — so the screens show a real
+ * book instead of an empty one.
  */
 function ViewAsPicker({ onViewAs }) {
   const [roles, setRoles] = useState(null);
@@ -422,7 +431,9 @@ function ViewAsPicker({ onViewAs }) {
         <option value="">{t('ui.pickRole')}</option>
         {roles.map((r) => (
           <option key={r.key} value={r.key}>
-            {roleName(r.key)}{r.personal ? ` — ${t('ui.shapeOnly')}` : ''}
+            {/* A role nobody holds opens onto empty screens, so the picker
+                says so before he picks it rather than after. */}
+            {roleName(r.key)}{r.personal && r.held === false ? ` — ${t('ui.shapeOnly')}` : ''}
           </option>
         ))}
       </select>
