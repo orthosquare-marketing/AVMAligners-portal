@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { MODULES, OUT_OF_PHASE } from '@avm/core';
 import { portal, call, USERS } from './harness.js';
 
 // End to end: a request goes in, a status and a sentence come out. No
@@ -33,18 +34,28 @@ test('the menu is built from the spine, so no screen is offered that would be re
   assert.equal(partner.logins, undefined, 'a partner was told who else exists');
 
   const mgmt = (await call(app, 'GET', '/api/me', { as: 'management' })).body;
-  // Nineteen, not twenty-five: six modules are built and switched off for
-  // phase 1. Management reads everything that is switched on.
-  assert.equal(mgmt.menu.length, 19, 'Management reads everything in this phase');
+  // Management reads everything that is switched on — counted from the
+  // phase list rather than written here as a number. The number was 19 and
+  // became 22 when the money area came into phase 1, and a test that has to
+  // be edited every time the phase moves is a test people edit without
+  // reading.
+  assert.equal(
+    mgmt.menu.length, MODULES.length - OUT_OF_PHASE.modules.length,
+    'Management reads everything in this phase',
+  );
   assert.ok(mgmt.logins.length === 21);
-  for (const held of ['M06', 'M18', 'M19', 'M22', 'M23', 'M24']) {
+  for (const held of OUT_OF_PHASE.modules) {
     assert.ok(!mgmt.menu.some((m) => m.key === held), `${held} is not in phase 1`);
+  }
+  // And the ones that are on really are on.
+  for (const key of ['M06', 'M22', 'M23']) {
+    assert.ok(mgmt.menu.some((m) => m.key === key), `${key} should be in phase 1`);
   }
 });
 
 test('a module held back from this phase is refused, and says it is a decision', async () => {
   const { app } = portal();
-  const r = await call(app, 'GET', '/api/price-lists', { as: 'super' });
+  const r = await call(app, 'GET', '/api/stock', { as: 'super' });
   assert.equal(r.status, 503);
   assert.equal(r.body.code, 'OUT_OF_PHASE');
   // Not a 404 and not a 501: somebody reading this must not go hunting for a
