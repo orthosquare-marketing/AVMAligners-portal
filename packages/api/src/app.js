@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { redact, OUT_OF_PHASE } from '@avm/core';
 import { memoryFiles } from './files.js';
 import { userFromClaims } from './middleware.js';
+import { viewAs, viewableRoles } from '@avm/core';
 import { meta, metaForUser } from './meta.js';
 
 export function createApi({
@@ -70,10 +71,13 @@ export function createApi({
         before: details.before,
         after: details.after,
         reason: details.reason,
-        actor_id: req.user?.id ?? 'anonymous',
-        actor_role: req.user?.role ?? 'none',
-        actor_name: req.user?.name,
-        created_by: req.user?.id ?? 'anonymous',
+        // The real person, never the role being looked through. Nothing can
+        // be written from inside a role view, so this should never differ —
+        // and an audit trail is exactly the wrong place to rely on "should".
+        actor_id: (req.real_user ?? req.user)?.id ?? 'anonymous',
+        actor_role: (req.real_user ?? req.user)?.role ?? 'none',
+        actor_name: (req.real_user ?? req.user)?.name,
+        created_by: (req.real_user ?? req.user)?.id ?? 'anonymous',
         ip: req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip,
         release,
       });
@@ -135,6 +139,38 @@ export function createApi({
       // The rules then see the role alone, which is the floor and never more.
     }
 
+    // Viewing as a role (03-12-2026). The real user is kept, and req.user —
+    // the one every rule in the portal reads — becomes the role's floor.
+    // Doing it here rather than in each route is the point: there is no rule
+    // that has to remember to ask, because none of them can tell.
+    //
+    // The read-only promise is kept in one line below and not in nineteen
+    // screens: while a view is on, anything that is not a GET is refused
+    // before it reaches a route. Nothing he presses can act in anybody's
+    // name, including his own, because the surest way to keep that promise
+    // is to make writing impossible rather than to make it careful.
+    const wants = req.get('x-view-as');
+    if (wants) {
+      const v = viewAs(req.user, wants);
+      if (!v.ok) return res.status(403).json({ error: v.reason, code: v.code });
+
+      // Leaving or changing the view is itself a POST, and it is the one
+      // that has to get through — otherwise switching from one role to
+      // another depends on the front end remembering to drop the header,
+      // which is a promise kept in the wrong place.
+      const aboutTheViewItself = req.path === '/api/view-as';
+      if (!aboutTheViewItself && req.method !== 'GET' && req.method !== 'HEAD') {
+        return res.status(403).json({
+          error: `You are viewing the portal as ${v.login.name}. Nothing can be changed from inside a role view — leave it first.`,
+          code: 'VIEWING_AS',
+        });
+      }
+
+      req.real_user = req.user;
+      req.user = v.user;
+      req.viewing_as = v.login;
+    }
+
     next();
   });
 
@@ -146,9 +182,58 @@ export function createApi({
   });
 
   // What this user may see of the spine, and the menu built from it.
+  //
+  // Inside a role view this is the whole trick: the menu comes out of the
+  // same function, fed the role's floor, so what he sees is what that role
+  // sees — not a copy of the menu with items hidden, which would be a second
+  // thing to keep in step with the first.
   app.get('/api/me', (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
-    res.json(metaForUser(req.user, { release, outOfPhase }));
+    const body = metaForUser(req.user, { release, outOfPhase });
+    if (req.viewing_as) {
+      body.viewing_as = {
+        role: req.viewing_as.key,
+        name: req.viewing_as.name,
+        // True where this role's records are scoped to one person, so the
+        // screen can say why its tables are empty.
+        personal: req.viewing_as.scope !== 'all',
+        // Who is really looking. The banner says both, because a screenshot
+        // of this taken out of context must not read as that person's own.
+        really: { id: req.real_user.id, name: req.real_user.name, role: req.real_user.role },
+      };
+    }
+    res.json(body);
+  });
+
+  // The roles he may look through, and the record that he did.
+  //
+  // The portal is told a view has begun so that it can be written down. The
+  // view itself rides on a header, so this cannot be the thing that enforces
+  // it — a header sent without calling this would still be read-only, and
+  // would still show him only what he can already read as Super Admin. What
+  // it buys is the trail: the decision of 03-12-2026 says every use goes in
+  // the audit, and this is where that is kept.
+  app.get('/api/view-as', (req, res) => {
+    if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+    const who = req.real_user ?? req.user;
+    if (who.role !== 'super_admin') {
+      return res.status(403).json({
+        error: 'Only the Super Admin can view the portal as another role.',
+        code: 'NO_ACCESS',
+      });
+    }
+    res.json({ roles: viewableRoles() });
+  });
+
+  app.post('/api/view-as', async (req, res) => {
+    if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+    // req.user is already the shadow inside a view, so the real one is asked.
+    const who = req.real_user ?? req.user;
+    const v = viewAs(who, req.body?.role);
+    if (!v.ok) return res.status(403).json({ error: v.reason, code: v.code });
+
+    await req.audit('session.view_as', 'role', v.login.key);
+    res.json({ role: v.login.key, name: v.login.name, personal: v.personal });
   });
 
   app.mount = (fn) => { fn(app); return app; };

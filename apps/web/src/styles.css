@@ -273,6 +273,14 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
   min-height: 100vh;
 }
 
+/* A role view gets a row of its own between the bar and the work, so the
+   banner pushes the portal down rather than sitting on top of it. A warning
+   that covers the first line of what it is warning about is worse than none. */
+.shell.viewing {
+  grid-template-rows: var(--topbar) auto 1fr;
+  grid-template-areas: 'bar bar' 'warn warn' 'side main';
+}
+
 .topbar {
   grid-area: bar;
   display: flex;
@@ -644,6 +652,11 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
     grid-template-areas: 'bar' 'main';
   }
 
+  .shell.viewing {
+    grid-template-rows: var(--topbar) auto 1fr;
+    grid-template-areas: 'bar' 'warn' 'main';
+  }
+
   .topbar { gap: 10px; padding: 0 12px; padding-top: env(safe-area-inset-top, 0px); }
 
   .burger {
@@ -983,3 +996,41 @@ button.small { padding: 5px 10px; font-size: 13px; }
 .matrix .lvl1 { color: var(--ink-soft); }
 .matrix .lvl2 { color: var(--indigo); font-weight: 600; }
 .matrix .lvl3 { color: var(--indigo); font-weight: 700; background: var(--indigo-pale); }
+
+/* Viewing the portal as a role.
+   Loud on purpose: a screenshot of this must never pass for that role's own
+   screen, and nobody should press a control for ten seconds before working
+   out why nothing happens. It spans both columns, above the work. */
+.viewbanner {
+  grid-area: warn;
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
+  background: var(--warn-bg, #7a3e00);
+  color: var(--warn-fg, #fff6e9);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.25);
+}
+.viewbanner-say { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.viewbanner-say strong { font-size: 0.95rem; }
+.viewbanner-say span { font-size: 0.82rem; opacity: 0.92; }
+.viewbanner button {
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 8px;
+  padding: 8px 14px;
+  min-height: 44px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.viewbanner button:hover { background: rgba(255, 255, 255, 0.26); }
+
+.viewas { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.viewas > span { font-size: 0.78rem; opacity: 0.75; }
+.viewas select { width: 100%; min-height: 44px; }
