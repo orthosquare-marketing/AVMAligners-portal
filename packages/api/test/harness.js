@@ -9,22 +9,9 @@
 import { AuditEvent, ALL_RECORDS, ALL_REGISTERS, REGISTER_COLLECTIONS } from '@avm/schema';
 import { createApi } from '../src/app.js';
 import { memoryStore } from '../src/store.js';
-import { caseRoutes } from '../src/routes/cases.js';
-import { sessionRoutes } from '../src/routes/session.js';
-import { userRoutes, roleRoutes, auditRoutes } from '../src/routes/users.js';
-import { partnerRoutes } from '../src/routes/partners.js';
-import { printOrderRoutes, batchRoutes, machineRoutes } from '../src/routes/production.js';
-import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../src/routes/quality.js';
-import { lotRoutes, stockItemRoutes, purchaseRoutes } from '../src/routes/stock.js';
-import { boxRoutes, consignmentRoutes } from '../src/routes/dispatch.js';
-import { invoiceRoutes, paymentRoutes, statementRoutes } from '../src/routes/money.js';
-import { ticketRoutes, documentRoutes } from '../src/routes/support.js';
-import { planRoutes } from '../src/routes/plans.js';
-import { priceListRoutes, leadRoutes, territoryRoutes } from '../src/routes/commercial.js';
-import { dentistRoutes, patientRoutes } from '../src/routes/people.js';
-import { fileRoutes } from '../src/routes/files.js';
 import { memoryFiles } from '../src/files.js';
 import { verifyAccess } from '../src/auth.js';
+import { mountRoutes } from '../src/routes/index.js';
 
 // A real secret, only ever used by the tests, and bcrypt turned down so the
 // suite finishes in seconds rather than minutes.
@@ -293,35 +280,7 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
     },
   });
 
-  app.use('/api/session', sessionRoutes({ rateLimited: false }));
-  app.use('/api/users', userRoutes());
-  app.use('/api/roles', roleRoutes());
-  app.use('/api/audit', auditRoutes());
-  app.use('/api/partners', partnerRoutes());
-  app.use('/api/dentists', dentistRoutes());
-  app.use('/api/files', fileRoutes());
-  app.use('/api/patients', patientRoutes());
-  app.use('/api/cases', caseRoutes());
-  app.use('/api/plans', planRoutes());
-  app.use('/api/price-lists', priceListRoutes());
-  app.use('/api/leads', leadRoutes());
-  app.use('/api/territories', territoryRoutes());
-  app.use('/api/print-orders', printOrderRoutes());
-  app.use('/api/batches', batchRoutes());
-  app.use('/api/machines', machineRoutes());
-  app.use('/api/quality', qualityRoutes());
-  app.use('/api/nonconformances', nonConformanceRoutes());
-  app.use('/api/trace', traceRoutes());
-  app.use('/api/lots', lotRoutes());
-  app.use('/api/stock', stockItemRoutes());
-  app.use('/api/purchase-orders', purchaseRoutes());
-  app.use('/api/boxes', boxRoutes());
-  app.use('/api/consignments', consignmentRoutes());
-  app.use('/api/invoices', invoiceRoutes());
-  app.use('/api/payments', paymentRoutes());
-  app.use('/api/statements', statementRoutes());
-  app.use('/api/tickets', ticketRoutes());
-  app.use('/api/documents', documentRoutes());
+  mountRoutes(app, { session: { rateLimited: false } });
 
 
   app.finish();

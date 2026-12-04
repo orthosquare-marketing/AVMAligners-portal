@@ -13,21 +13,8 @@ import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
 import { bootstrapFirstUser } from './bootstrap.js';
-import { sessionRoutes } from './routes/session.js';
-import { userRoutes, roleRoutes, auditRoutes } from './routes/users.js';
-import { caseRoutes } from './routes/cases.js';
-import { partnerRoutes } from './routes/partners.js';
-import { printOrderRoutes, batchRoutes, machineRoutes } from './routes/production.js';
-import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './routes/quality.js';
-import { lotRoutes, stockItemRoutes, purchaseRoutes } from './routes/stock.js';
-import { boxRoutes, consignmentRoutes } from './routes/dispatch.js';
-import { invoiceRoutes, paymentRoutes, statementRoutes } from './routes/money.js';
-import { ticketRoutes, documentRoutes } from './routes/support.js';
-import { planRoutes } from './routes/plans.js';
-import { priceListRoutes, leadRoutes, territoryRoutes } from './routes/commercial.js';
-import { dentistRoutes, patientRoutes } from './routes/people.js';
-import { fileRoutes } from './routes/files.js';
 import { gridFiles } from './files.js';
+import { mountRoutes } from './routes/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -175,36 +162,9 @@ export async function start() {
     webRoot: process.env.WEB_ROOT ?? path.join(here, '../../../apps/web/dist'),
   });
 
-  app.use('/api/session', sessionRoutes());
-  app.use('/api/users', userRoutes());
-  app.use('/api/roles', roleRoutes());
-  app.use('/api/audit', auditRoutes());
-  app.use('/api/partners', partnerRoutes());
-  app.use('/api/dentists', dentistRoutes());
-  app.use('/api/patients', patientRoutes());
-  app.use('/api/cases', caseRoutes());
-  app.use('/api/files', fileRoutes());
-  app.use('/api/plans', planRoutes());
-  app.use('/api/price-lists', priceListRoutes());
-  app.use('/api/leads', leadRoutes());
-  app.use('/api/territories', territoryRoutes());
-  app.use('/api/print-orders', printOrderRoutes());
-  app.use('/api/batches', batchRoutes());
-  app.use('/api/machines', machineRoutes());
-  app.use('/api/quality', qualityRoutes());
-  app.use('/api/nonconformances', nonConformanceRoutes());
-  app.use('/api/trace', traceRoutes());
-  app.use('/api/lots', lotRoutes());
-  app.use('/api/stock', stockItemRoutes());
-  app.use('/api/purchase-orders', purchaseRoutes());
-  app.use('/api/boxes', boxRoutes());
-  app.use('/api/consignments', consignmentRoutes());
-  app.use('/api/invoices', invoiceRoutes());
-  app.use('/api/payments', paymentRoutes());
-  app.use('/api/statements', statementRoutes());
-  app.use('/api/tickets', ticketRoutes());
-  app.use('/api/documents', documentRoutes());
 
+
+  mountRoutes(app);
 
   app.finish();
 

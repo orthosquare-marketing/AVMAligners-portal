@@ -14,20 +14,7 @@ import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { seqKey, REFS } from '../packages/core/src/index.js';
-import { sessionRoutes } from '../packages/api/src/routes/session.js';
-import { userRoutes, roleRoutes, auditRoutes } from '../packages/api/src/routes/users.js';
-import { caseRoutes } from '../packages/api/src/routes/cases.js';
-import { fileRoutes } from '../packages/api/src/routes/files.js';
-import { partnerRoutes } from '../packages/api/src/routes/partners.js';
-import { printOrderRoutes, batchRoutes, machineRoutes } from '../packages/api/src/routes/production.js';
-import { qualityRoutes, nonConformanceRoutes, traceRoutes } from '../packages/api/src/routes/quality.js';
-import { lotRoutes, stockItemRoutes, purchaseRoutes } from '../packages/api/src/routes/stock.js';
-import { boxRoutes, consignmentRoutes } from '../packages/api/src/routes/dispatch.js';
-import { invoiceRoutes, paymentRoutes, statementRoutes } from '../packages/api/src/routes/money.js';
-import { ticketRoutes, documentRoutes } from '../packages/api/src/routes/support.js';
-import { planRoutes } from '../packages/api/src/routes/plans.js';
-import { priceListRoutes, leadRoutes, territoryRoutes } from '../packages/api/src/routes/commercial.js';
-import { dentistRoutes, patientRoutes } from '../packages/api/src/routes/people.js';
+import { mountRoutes } from '../packages/api/src/routes/index.js';
 
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
 process.env.BCRYPT_COST ??= '8';
@@ -488,35 +475,7 @@ const app = createApi({
   webRoot: path.resolve('apps/web/dist'),
 });
 
-app.use('/api/session', sessionRoutes({ rateLimited: false }));
-app.use('/api/users', userRoutes());
-app.use('/api/roles', roleRoutes());
-app.use('/api/audit', auditRoutes());
-app.use('/api/partners', partnerRoutes());
-app.use('/api/dentists', dentistRoutes());
-app.use('/api/patients', patientRoutes());
-app.use('/api/cases', caseRoutes());
-app.use('/api/files', fileRoutes());
-app.use('/api/plans', planRoutes());
-app.use('/api/price-lists', priceListRoutes());
-app.use('/api/leads', leadRoutes());
-app.use('/api/territories', territoryRoutes());
-app.use('/api/print-orders', printOrderRoutes());
-app.use('/api/batches', batchRoutes());
-app.use('/api/machines', machineRoutes());
-app.use('/api/quality', qualityRoutes());
-app.use('/api/nonconformances', nonConformanceRoutes());
-app.use('/api/trace', traceRoutes());
-app.use('/api/lots', lotRoutes());
-app.use('/api/stock', stockItemRoutes());
-app.use('/api/purchase-orders', purchaseRoutes());
-app.use('/api/boxes', boxRoutes());
-app.use('/api/consignments', consignmentRoutes());
-app.use('/api/invoices', invoiceRoutes());
-app.use('/api/payments', paymentRoutes());
-app.use('/api/statements', statementRoutes());
-app.use('/api/tickets', ticketRoutes());
-app.use('/api/documents', documentRoutes());
+mountRoutes(app, { session: { rateLimited: false } });
 
 
 app.finish();

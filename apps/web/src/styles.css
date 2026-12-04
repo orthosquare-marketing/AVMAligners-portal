@@ -1034,3 +1034,84 @@ button.small { padding: 5px 10px; font-size: 13px; }
 .viewas { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 .viewas > span { font-size: 0.78rem; opacity: 0.75; }
 .viewas select { width: 100%; min-height: 44px; }
+
+/* --- home ----------------------------------------------------------------
+   What is waiting on you first, then the figures, then the lists. The order
+   is the decision of 03-12-2026 and the layout follows it rather than
+   putting the prettiest thing at the top. */
+
+.card.waiting { padding: 18px 20px; margin-bottom: 18px; }
+.card.waiting h2 { margin: 0 0 12px; font-size: 15px; }
+.card.waiting ul { list-style: none; margin: 0; padding: 0; }
+
+.card.waiting li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.card.waiting li:last-child { border-bottom: 0; }
+.card.waiting li .count {
+  font-size: 19px;
+  font-weight: 650;
+  min-width: 2.2ch;
+  font-variant-numeric: tabular-nums;
+  color: var(--indigo);
+}
+.card.waiting li.warn .count { color: var(--red); }
+.card.waiting li .what { flex: 1; min-width: 0; }
+.card.waiting li button { flex: none; min-height: 36px; }
+
+/* Nothing waiting is worth saying plainly rather than leaving a blank. */
+.card.clear { padding: 18px 20px; margin-bottom: 18px; color: var(--ink-faint); }
+.card.clear p { margin: 0; }
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.tile {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  padding: 16px 18px;
+  min-width: 0;
+}
+.tile.warn { border-color: var(--red); }
+.tilelabel { font-size: 12px; color: var(--ink-faint); margin-bottom: 6px; }
+.tilevalue {
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+}
+.tile.warn .tilevalue { color: var(--red); }
+.tilenote { font-size: 12px; color: var(--ink-faint); margin-top: 6px; line-height: 1.45; }
+
+.homeblocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.homeblocks .card { padding: 18px 20px; min-width: 0; }
+.homeblocks .card h2 { margin: 0 0 12px; font-size: 15px; }
+
+.trail, .plainlist { list-style: none; margin: 0; padding: 0; }
+.trail li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.trail li:last-child, .plainlist li:last-child { border-bottom: 0; }
+.trail .when { color: var(--ink-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.trail .who { grid-column: 2; color: var(--ink-faint); font-size: 12px; }
+.plainlist li { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.plainlist li.muted { color: var(--ink-faint); }
