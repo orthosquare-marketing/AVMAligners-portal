@@ -15,6 +15,8 @@
 #
 #   yes      write the sample data
 #   anyway   the same, past the refusal to write beside real records
+#   rebuild  remove, seed, issue the demo logins and attach — the whole demo
+#            from nothing, for a database whose sample data is half-written
 #   logins   a demo login per role nobody holds, then attach — needs
 #            DEMO_PASSWORD in the environment, which is never printed
 #   attach   hand the sample data already here to the logins that exist now
@@ -38,6 +40,23 @@ elif [ "$SEED_DEMO" = "anyway" ]; then
   # will hold real cases.
   echo "SEED_DEMO=anyway — loading the sample data even though this database is not empty."
   node scripts/demo-data.mjs --yes --anyway || echo "Sample data did not load. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "rebuild" ]; then
+  # The whole demo, from nothing, in one deploy.
+  #
+  # It exists because a seed that stopped partway cannot be repaired by any
+  # of the other words: --yes refuses to run beside sample data that is
+  # already here, and --attach can only hand out records that exist. The
+  # database this runs against holds demo records and nothing that matters,
+  # which is the only condition under which throwing them away is cheap.
+  #
+  # Four separate runs rather than one clever one, because each of these is
+  # already understood and tested on its own, and a new mode that did all
+  # four would be a fifth thing to be wrong.
+  echo "SEED_DEMO=rebuild — taking the sample data out and writing all of it again."
+  node scripts/demo-data.mjs --remove || echo "Remove did not finish. Carrying on."
+  node scripts/demo-data.mjs --yes --anyway || echo "Seed did not finish. Carrying on."
+  node scripts/demo-data.mjs --logins --attach || echo "Logins did not finish. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
 elif [ "$SEED_DEMO" = "logins" ]; then
   # A login for every role nobody holds, and then the sample data handed to
