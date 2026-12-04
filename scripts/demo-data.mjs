@@ -2,6 +2,7 @@
 //
 //   node scripts/demo-data.mjs --yes        put the sample data in
 //   node scripts/demo-data.mjs --remove     take it out again
+//   node scripts/demo-data.mjs --attach     hand it to the logins there now
 //   node scripts/demo-data.mjs --check      build every row, write nothing
 //
 // Everything here is invented. Not one of these patients, dentists, partners
@@ -30,12 +31,19 @@ import { makeRef } from '@avm/core';
 const MARK = 'demo';
 const args = process.argv.slice(2);
 const removing = args.includes('--remove');
+// --attach hands the sample data that is already here to the logins that
+// exist now. The seed names owners from the logins it finds at the moment it
+// runs, which makes it a snapshot: every login made afterwards owns none of
+// it and opens onto an empty portal — which is exactly what happened to the
+// dentist and the sales member. Rather than making the seed re-runnable
+// (which would double every record), this re-points what is there.
+const attaching = args.includes('--attach');
 // --check builds every row and validates it against its model without a
 // database. It exists because half a run is the worst outcome here: the
 // register rows written before the bad row cannot be deleted afterwards.
 // One wrong state used to mean exactly that, found only in CI.
 const checking = args.includes('--check');
-const confirmed = args.includes('--yes') || removing || checking;
+const confirmed = args.includes('--yes') || removing || checking || attaching;
 
 if (!confirmed) {
   console.error(`
@@ -92,7 +100,8 @@ if (checking) {
 }
 
 const dbName = checking ? 'nothing (--check)' : mongoose.connection.name;
-console.log(`\n  ${removing ? 'Removing from' : 'Writing to'} ${dbName}, registers in ${REGISTER_DB}\n`);
+const doing = removing ? 'Removing from' : attaching ? 'Re-attaching in' : 'Writing to';
+console.log(`\n  ${doing} ${dbName}, registers in ${REGISTER_DB}\n`);
 
 // ---------------------------------------------------------------------------
 
@@ -108,6 +117,126 @@ if (removing) {
   }
   console.log(`\n  ${gone} records removed.`);
   console.log('  Register rows stay: they are append-only and always were.\n');
+  await mongoose.disconnect();
+  process.exit(0);
+}
+
+// --- handing the sample data to the logins that exist now --------------------
+//
+// Why this exists. The seed attributes every sample record to whoever held
+// the matching role at the moment it ran. A login made the next day owns
+// none of it, and the roles whose whole screen is "mine" — a dentist's own
+// chair, a sales member's own leads — open onto nothing. That reads as a
+// broken portal, and on 04-12-2026 it was reported as one.
+//
+// This changes no counts and creates nothing. It re-points what is already
+// here, and only records stamped demo: a real case is never moved onto
+// somebody else's chair by a script run from an environment variable.
+
+if (attaching && !checking) {
+  const users = await ALL_RECORDS.User.find(
+    { state: { $ne: 'disabled' } },
+    { _id: 1, role: 1, name: 1, dentist_id: 1 },
+  ).lean();
+  const holding = (role) => users.filter((u) => u.role === role);
+  const mine = { created_by: MARK };
+  let moved = 0;
+  const say = (n, what) => { if (n) { console.log(`  ${String(n).padStart(4)}  ${what}`); moved += n; } };
+
+  // A dentist's chair. The cases have to move to the dentist, not the
+  // dentist to the cases: a login's dentist_id is issued by the access area
+  // against a real dentist record, and a script that rewrote it would be
+  // changing who somebody is in order to make a demo look better.
+  //
+  // A case carries its partner as well as its chair, and so does its
+  // patient, so all three move together — a case on one partner's book with
+  // a dentist from another's is not a thing the portal can produce, and the
+  // sample data must not be the one place it exists.
+  const chairs = holding('dentist').filter((u) => u.dentist_id);
+  if (chairs.length) {
+    const cases = await ALL_RECORDS.Case.find(mine, { _id: 1, patient_id: 1 }).lean();
+    const share = Math.max(1, Math.floor(cases.length / chairs.length));
+    for (const [i, who] of chairs.entries()) {
+      const chair = await ALL_RECORDS.Dentist.findOne({ _id: who.dentist_id }).lean();
+      if (!chair) continue;
+      const slice = cases.slice(i * share, i === chairs.length - 1 ? cases.length : (i + 1) * share);
+      if (!slice.length) continue;
+      const ids = slice.map((c) => c._id);
+      const onto = { dentist_id: String(chair._id), partner_id: chair.partner_id };
+
+      const c = await ALL_RECORDS.Case.updateMany({ _id: { $in: ids }, ...mine }, { $set: onto });
+      await ALL_RECORDS.Patient.updateMany(
+        { _id: { $in: slice.map((x) => x.patient_id) }, ...mine },
+        { $set: { partner_id: chair.partner_id } },
+      );
+      await ALL_RECORDS.Plan.updateMany(
+        { case_id: { $in: ids.map(String) }, ...mine },
+        { $set: onto },
+      );
+      say(c.modifiedCount, `cases onto ${who.name}'s chair`);
+    }
+  }
+
+  // Leads and the accounts that came out of them. A lead sits on one desk,
+  // so it goes to somebody on that desk and never across — handing a sales
+  // lead to the call centre would break the one rule the desks are for. A
+  // new lead keeps its empty owner: an unassigned queue for the head to hand
+  // out is part of what the sample data is there to show.
+  for (const [desk, role] of [['sales', 'sales_member'], ['bizdev', 'bizdev']]) {
+    const people = holding(role);
+    if (!people.length) continue;
+    const leads = await ALL_RECORDS.Lead.find(
+      { ...mine, desk, state: { $ne: 'new' } }, { _id: 1 },
+    ).lean();
+    for (const [i, lead] of leads.entries()) {
+      const who = people[i % people.length];
+      await ALL_RECORDS.Lead.updateOne({ _id: lead._id }, { $set: { owner_id: String(who._id) } });
+    }
+    say(leads.length, `${desk} leads spread across ${people.length} login(s)`);
+
+    const accounts = await ALL_RECORDS.Partner.find(
+      { ...mine, sourced_desk: desk }, { _id: 1 },
+    ).lean();
+    for (const [i, p] of accounts.entries()) {
+      const who = people[i % people.length];
+      await ALL_RECORDS.Partner.updateOne({ _id: p._id }, { $set: { owner_id: String(who._id) } });
+    }
+    say(accounts.length, `${desk} accounts spread across ${people.length} login(s)`);
+  }
+
+  // A territory belongs to the sales member who works it.
+  const field = holding('sales_member');
+  if (field.length) {
+    const areas = await ALL_RECORDS.Territory.find(mine, { _id: 1 }).lean();
+    for (const [i, area] of areas.entries()) {
+      await ALL_RECORDS.Territory.updateOne(
+        { _id: area._id }, { $set: { owner_id: String(field[i % field.length]._id) } },
+      );
+    }
+    say(areas.length, 'territories');
+  }
+
+  // The queues that belong to one person rather than to a desk.
+  for (const [role, M, where] of [
+    ['planner', ALL_RECORDS.Case, { ...mine, planner_id: { $ne: null } }],
+    ['support', ALL_RECORDS.Ticket, { ...mine, owner_id: { $ne: null } }],
+  ]) {
+    const people = holding(role);
+    if (!people.length) continue;
+    const field = role === 'planner' ? 'planner_id' : 'owner_id';
+    const rows = await M.find(where, { _id: 1 }).lean();
+    for (const [i, r] of rows.entries()) {
+      await M.updateOne({ _id: r._id }, { $set: { [field]: String(people[i % people.length]._id) } });
+    }
+    say(rows.length, `${role} queue`);
+  }
+
+  if (!moved) {
+    console.log('  Nothing to re-attach: no sample data, or no logins to hand it to.');
+  } else {
+    console.log(`\n  ${moved} sample records now belong to a login that exists.`);
+  }
+  console.log('  Register rows are untouched: they are evidence of what happened.\n');
   await mongoose.disconnect();
   process.exit(0);
 }

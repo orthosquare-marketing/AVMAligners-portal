@@ -44,9 +44,45 @@ test('a role view borrows the role and nothing personal', () => {
   assert.deepEqual(r.user.territories, []);
   assert.deepEqual(r.user.stations, []);
 
-  // And the screen is told why its tables will be empty.
+  // With nobody holding the role there is nothing to stand in for, and the
+  // screen is told so rather than shown an empty table with no explanation.
   assert.equal(r.personal, true);
+  assert.equal(r.standingIn, null);
   assert.equal(viewAs(sa, 'admin').personal, false);
+});
+
+test('a view of a personal role stands in a real holder\'s shoes, for reading', () => {
+  const sa = { id: 'u-1', name: 'Gaurav', role: 'super_admin', level: 100 };
+  const holder = {
+    id: 'u-9', name: 'Dr. Meera Rao', dentist_id: 'd-7',
+    partner_id: 'p-3', territories: ['South'], stations: [],
+  };
+
+  const r = viewAs(sa, 'dentist', holder);
+  assert.ok(r.ok);
+
+  // The scope is built from who you are, so a view that is nobody sees
+  // nothing. These four fields are the whole of "who you are" to scope.js,
+  // and the id is the one that makes "my leads" and "my chair" mean anything.
+  assert.equal(r.user.id, 'u-9');
+  assert.equal(r.user.dentist_id, 'd-7');
+  assert.equal(r.user.partner_id, 'p-3');
+  assert.deepEqual(r.user.territories, ['South']);
+
+  // The role is still the role's. Standing in somebody's shoes is not
+  // becoming them: what they may do comes from the login, and a grant given
+  // to that person personally is still not borrowed.
+  assert.equal(r.user.role, 'dentist');
+  assert.deepEqual(r.user.grants, []);
+
+  // And the banner can name whose book is on the screen.
+  assert.deepEqual(r.standingIn, { id: 'u-9', name: 'Dr. Meera Rao' });
+
+  // A role that reads the whole business has nobody to stand in for: it
+  // reads the same book whoever holds it.
+  const wide = viewAs(sa, 'admin', holder);
+  assert.equal(wide.standingIn, null);
+  assert.equal(wide.user.dentist_id, null);
 });
 
 test('there is no view of a role that does not exist, nor of your own', () => {
@@ -122,31 +158,106 @@ test('a role view cannot read past the role it is looking through', async () => 
   assert.ok(mine.status === 200 || mine.status === 503, `got ${mine.status}`);
 });
 
-test('a role tied to one person lends him none of that person\'s records', async () => {
+test('a role tied to one person shows that person\'s book, and says whose', async () => {
   const { app } = seed();
 
-  // A partner's records are scoped by which partner they are. He is not one,
-  // so the scope has nothing to key on and the screen is told so — the same
-  // 404 the portal gives for anything out of scope, which is deliberate:
-  // lending him somebody's book to make the tables look full would be the
-  // one thing a role view must never do.
-  //
-  // This is why the picker marks these roles, and why the banner says that
-  // what he is seeing is the shape of the role and not its contents.
-  const { status } = await call(app, 'GET', '/api/cases', {
+  // The point of the whole feature (04-12-2026): a partner's records are
+  // scoped by which partner they are, so a view that is nobody used to show
+  // empty tables — which answered nothing, since the question was always
+  // "what does this role actually see". It now stands in a real holder's
+  // shoes, and what comes back is exactly what that holder gets.
+  const viewed = await call(app, 'GET', '/api/cases', {
     as: 'super', headers: as('partner'),
   });
-  assert.equal(status, 404);
+  const theirs = await call(app, 'GET', '/api/cases', { as: 'partnerA' });
+  assert.equal(viewed.status, 200);
+  assert.ok(viewed.body.rows.length > 0, 'the view is empty');
+  assert.deepEqual(
+    viewed.body.rows.map((r) => r.ref).sort(),
+    theirs.body.rows.map((r) => r.ref).sort(),
+  );
 
-  // The role's own menu still arrives in full, which is the part he came for.
+  // Narrower than his own book, which is the half that proves the view is
+  // the role's and not a relabelled Super Admin.
+  const mine = await call(app, 'GET', '/api/cases', { as: 'super' });
+  assert.ok(viewed.body.rows.length < mine.body.rows.length);
+
+  // And the banner is given the name, because a screenshot of somebody's own
+  // patients must say whose they are.
   const me = await call(app, 'GET', '/api/me', { as: 'super', headers: as('partner') });
   assert.ok(me.body.menu.length > 0);
   assert.equal(me.body.viewing_as.personal, true);
+  assert.ok(me.body.viewing_as.standing_in?.name, 'the banner has no name to show');
 
   // A role that reads the whole business reads it here too.
   const wide = await call(app, 'GET', '/api/cases', { as: 'super', headers: as('management') });
   assert.equal(wide.status, 200);
   assert.ok(wide.body.rows.length > 0);
+});
+
+test('every personal role shows exactly what its holder sees', async () => {
+  const { app } = seed();
+
+  // The guard behind the whole feature. Each pair is a role view and the
+  // login it should be standing in for, and the rule is that the two return
+  // the same rows — not similar, the same. A scope that the view borrowed
+  // badly (the id but not the chair, say) shows up here as a difference
+  // rather than as a screen somebody opens in six months.
+  // Which holder it stands in for is the portal's choice, not this test's —
+  // two dentists hold the role here. So the test asks who it picked and
+  // compares against that person, which is the claim that actually matters
+  // and does not break the day somebody reorders the seed.
+  const pairs = [
+    ['partner', '/api/cases', { 'Coastal Dental Supplies': 'partnerA' }],
+    ['dentist', '/api/cases', { 'Dr. Meera S.': 'dentist', 'Dr. Other': 'dentistB' }],
+    ['sales_member', '/api/leads', { 'Sales Member': 'salesMember' }],
+    ['bizdev', '/api/leads', { 'Call Centre': 'bizdev' }],
+  ];
+
+  let proved = 0;
+  for (const [role, path, logins] of pairs) {
+    const me = await call(app, 'GET', '/api/me', { as: 'super', headers: as(role) });
+    const name = me.body.viewing_as?.standing_in?.name;
+    assert.ok(name, `${role} stood in for nobody`);
+    const login = logins[name];
+    assert.ok(login, `${role} stood in for ${name}, who is not in this seed`);
+
+    const viewed = await call(app, 'GET', path, { as: 'super', headers: as(role) });
+    const real = await call(app, 'GET', path, { as: login });
+    assert.equal(viewed.status, real.status, `${role}: ${viewed.status} vs ${real.status}`);
+    if (real.status !== 200) continue;
+    assert.deepEqual(
+      viewed.body.rows.map((r) => r.ref).sort(),
+      real.body.rows.map((r) => r.ref).sort(),
+      `${role} sees a different book from ${login}`,
+    );
+    if (real.body.rows.length) proved += 1;
+  }
+
+  // Two empty lists are also deepEqual, so a seed that stopped carrying
+  // leads or cases would let every line above pass while proving nothing.
+  assert.ok(proved >= 2, `only ${proved} of these roles had anything to compare`);
+});
+
+test('a role nobody holds is still empty, and the picker says so first', async () => {
+  const { app } = seed();
+
+  // Nothing is invented to fill the screen. Where no login holds the role,
+  // the view falls back to the role's bare floor and the tables are empty —
+  // the honest answer, and the picker gives it before he picks rather than
+  // after.
+  const list = await call(app, 'GET', '/api/view-as', { as: 'super' });
+  assert.equal(list.status, 200);
+
+  const held = Object.fromEntries(list.body.roles.map((r) => [r.key, r.held]));
+  assert.equal(held.partner, true, 'the seed has a partner login');
+
+  const nobody = list.body.roles.find((r) => r.personal && r.held === false);
+  if (nobody) {
+    const me = await call(app, 'GET', '/api/me', { as: 'super', headers: as(nobody.key) });
+    assert.equal(me.body.viewing_as.standing_in, null);
+    assert.equal(me.body.viewing_as.personal, true);
+  }
 });
 
 test('nobody but the Super Admin gets a view, however they ask', async () => {

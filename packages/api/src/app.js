@@ -21,6 +21,37 @@ import { userFromClaims } from './middleware.js';
 import { viewAs, viewableRoles } from '@avm/core';
 import { meta, metaForUser } from './meta.js';
 
+/**
+ * Somebody who holds this role, for a role view to stand in (04-12-2026).
+ *
+ * The first active holder, which is stable enough for the purpose: the point
+ * is to see a real book arranged the way the role sees it, not to see one
+ * particular person's. Returns nothing where no one holds the role, where the
+ * store cannot be asked, or for a role that sees the whole book anyway — in
+ * each of those the view falls back to the role's bare floor.
+ *
+ * Deliberately not cached. A login made a minute ago should make the view
+ * work, and this is one indexed read on a request that only the Super Admin
+ * can make.
+ */
+async function holderOf(store, roleKey) {
+  if (!roleKey) return null;
+  try {
+    const who = await store.findOne('users', { role: roleKey, state: 'active' });
+    if (!who) return null;
+    return {
+      id: String(who._id),
+      name: who.name,
+      partner_id: who.partner_id ?? null,
+      dentist_id: who.dentist_id ?? null,
+      territories: who.territories ?? [],
+      stations: who.stations ?? [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createApi({
   store,
   release = process.env.RELEASE ?? 'dev',
@@ -151,7 +182,11 @@ export function createApi({
     // is to make writing impossible rather than to make it careful.
     const wants = req.get('x-view-as');
     if (wants) {
-      const v = viewAs(req.user, wants);
+      // Whose book to show. A role scoped to one person has nothing to show
+      // until somebody is standing in it, so one holder is picked and the
+      // banner names them. Reading only: the refusal below is what keeps that
+      // true, and it is two lines further down rather than two files away.
+      const v = viewAs(req.user, wants, await holderOf(store, wants));
       if (!v.ok) return res.status(403).json({ error: v.reason, code: v.code });
 
       // Leaving or changing the view is itself a POST, and it is the one
@@ -169,6 +204,7 @@ export function createApi({
       req.real_user = req.user;
       req.user = v.user;
       req.viewing_as = v.login;
+      req.standing_in = v.standingIn;
     }
 
     next();
@@ -195,8 +231,12 @@ export function createApi({
         role: req.viewing_as.key,
         name: req.viewing_as.name,
         // True where this role's records are scoped to one person, so the
-        // screen can say why its tables are empty.
+        // screen can say whose book it is showing — or, where nobody holds
+        // the role, why there is no book to show.
         personal: req.viewing_as.scope !== 'all',
+        // Whose records are on the screen. Named rather than implied: a
+        // screenshot of somebody's own patients must say whose they are.
+        standing_in: req.standing_in ? { name: req.standing_in.name } : null,
         // Who is really looking. The banner says both, because a screenshot
         // of this taken out of context must not read as that person's own.
         really: { id: req.real_user.id, name: req.real_user.name, role: req.real_user.role },
@@ -213,7 +253,7 @@ export function createApi({
   // would still show him only what he can already read as Super Admin. What
   // it buys is the trail: the decision of 03-12-2026 says every use goes in
   // the audit, and this is where that is kept.
-  app.get('/api/view-as', (req, res) => {
+  app.get('/api/view-as', async (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
     const who = req.real_user ?? req.user;
     if (who.role !== 'super_admin') {
@@ -222,7 +262,21 @@ export function createApi({
         code: 'NO_ACCESS',
       });
     }
-    res.json({ roles: viewableRoles() });
+    // Which roles anybody actually holds. The picker says so against the ones
+    // nobody does, because "Treating Dentist" that opens onto empty screens
+    // is a worse answer than "Treating Dentist — nobody holds this yet".
+    let taken = new Set();
+    try {
+      // Every active login, not a page of them: one role missing from this
+      // set is a role wrongly labelled as held by nobody.
+      const live = await store.find('users', { state: 'active' }, { limit: 5000 });
+      taken = new Set(live.rows.map((u) => u.role));
+    } catch {
+      // Then nothing is marked, which understates rather than misleads.
+    }
+    res.json({
+      roles: viewableRoles().map((r) => ({ ...r, held: taken.has(r.key) })),
+    });
   });
 
   app.post('/api/view-as', async (req, res) => {
