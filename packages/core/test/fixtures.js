@@ -17,6 +17,7 @@ export const USERS = {
   bizdev:       { id: 'u-04', role: 'bizdev' },
   salesHead:    { id: 'u-05', role: 'sales_head', territories: ['west', 'south'] },
   salesMember:  { id: 'u-06', role: 'sales_member' },
+  programHead:  { id: 'u-23', role: 'sales_program_head' },
   partnerA:     { id: 'u-07', role: 'partner', partner_id: 'p-coastal' },
   partnerB:     { id: 'u-08', role: 'partner', partner_id: 'p-northline' },
   orthodontist: { id: 'u-09', role: 'orthodontist' },
@@ -42,13 +43,13 @@ export const USERS = {
 export const PARTNERS = {
   coastal: {
     _id: 'p-coastal', ref: 'Coastal Dental Supplies', territory: 'south',
-    state: 'in_onboarding', reviewed_by: 'u-05',
+    state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
     gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
   },
   // Reviewed, but the non-disclosure agreement is missing. Cannot go live.
   dentique: {
     _id: 'p-dentique', ref: 'Dentique', territory: 'west',
-    state: 'in_onboarding', reviewed_by: 'u-05',
+    state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
     gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
   },
   // Nobody has reviewed this one at all.

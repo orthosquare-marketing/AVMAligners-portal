@@ -52,7 +52,7 @@ export function partnerRoutes() {
 
   r.get('/',
     authorize('partners', 'read'),
-    list({ filterable: ['state', 'type', 'territory'], sort: { name: 1 } }));
+    list({ filterable: ['state', 'type', 'territory'], oneOf: ['state'], sort: { name: 1 } }));
 
   r.get('/:ref',
     authorize('partners', 'read'),

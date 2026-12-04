@@ -126,12 +126,36 @@ const partner = await call('POST', '/partners', {
 check('a partner account is created', partner.status === 201, partner.data);
 const partnerRef = partner.data.ref;
 
-const live = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
-check('an unreviewed onboarding does not go live', live.status === 409, live.data);
+const live = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'proposed' } });
+check('an unreviewed onboarding is not proposed', live.status === 409, live.data);
 
+// Empanelment in two signatures, 03-12-2026: the program head proposes and
+// Admin makes it live. Super Admin makes both moves here because it is the
+// only login this script holds; that the two are separate roles is what the
+// unit tests assert. What this walk proves is that the two steps exist
+// against a real database, in order, and that the first cannot be skipped.
 await call('POST', `/partners/${partnerRef}/review`, { token, body: { note: 'e2e' } });
+const unproposed = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
+check('a reviewed onboarding cannot go live unproposed', unproposed.status === 409, unproposed.data);
+
+const proposed = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'proposed' } });
+check('a reviewed and complete onboarding is proposed', proposed.status === 200, proposed.data);
+
+const frozen = await call('POST', `/partners/${partnerRef}`, { token, body: { city: 'Thane' } });
+check('a proposal is not edited while it sits with Admin', frozen.status === 409, frozen.data);
+
+const back = await call('POST', `/partners/${partnerRef}/state`, {
+  token, body: { to: 'in_onboarding', reason: 'the GSTIN does not match the agreement' },
+});
+check('Admin sends a proposal back with a reason', back.status === 200, back.data);
+check('and the reason is kept on the record',
+  /GSTIN does not match/.test(String(back.data.state_reason)), back.data.state_reason);
+
+const again = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'proposed' } });
+check('it is proposed again once it has come back', again.status === 200, again.data);
+
 const live2 = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
-check('a reviewed onboarding goes live', live2.status === 200, live2.data);
+check('a proposed onboarding goes live', live2.status === 200, live2.data);
 
 // The documents guard, against a real database. An onboarding with nothing
 // on file is the ordinary case — a sales member opens the account before the
@@ -149,8 +173,8 @@ check('an onboarding opens before the paperwork arrives', bare.status === 201, b
 const bareRef = bare.data.ref;
 
 await call('POST', `/partners/${bareRef}/review`, { token, body: { note: 'e2e' } });
-const bareLive = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'live' } });
-check('a reviewed onboarding with no papers does not go live',
+const bareLive = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'proposed' } });
+check('a reviewed onboarding with no papers is not proposed',
   bareLive.status === 409 && /gstin/i.test(JSON.stringify(bareLive.data)), bareLive.data);
 
 const filled = await call('POST', `/partners/${bareRef}`, {
@@ -159,8 +183,10 @@ const filled = await call('POST', `/partners/${bareRef}`, {
 });
 check('an onboarding is corrected in place', filled.status === 200, filled.data);
 
+const bareProposed = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'proposed' } });
+check('once the papers are on the record it is proposed', bareProposed.status === 200, bareProposed.data);
 const bareLive2 = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'live' } });
-check('once the papers are on the record it goes live', bareLive2.status === 200, bareLive2.data);
+check('and then it goes live', bareLive2.status === 200, bareLive2.data);
 
 // And the door it went through closes behind it: a live account's terms are
 // not edited here, whatever the access grid says about the area.
