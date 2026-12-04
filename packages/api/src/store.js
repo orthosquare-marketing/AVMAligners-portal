@@ -151,6 +151,17 @@ export function memoryStore(seed = {}) {
           ? value.some((v) => want.includes(v))
           : want.includes(value);
       }
+      // The mirror of $in. Its absence is the third time these two stores
+      // have disagreed about something the real one does and this one had
+      // simply never been asked for — after email case and the reference
+      // counters. Each time it surfaced as a screen that worked in
+      // production and threw in development, which is the wrong way round.
+      if ('$nin' in cond) {
+        const no = cond.$nin;
+        return Array.isArray(value)
+          ? !value.some((v) => no.includes(v))
+          : !no.includes(value);
+      }
       if ('$ne' in cond) return value !== cond.$ne;
       if ('$exists' in cond) return (value !== undefined) === cond.$exists;
       if ('$gte' in cond && !(new Date(value) >= new Date(cond.$gte))) return false;

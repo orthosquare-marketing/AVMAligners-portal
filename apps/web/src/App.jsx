@@ -30,6 +30,7 @@ import { Stock, Purchase } from './screens/stock.jsx';
 import { Boxes, Consignments } from './screens/dispatch.jsx';
 import { PriceLists, Invoices, Statements } from './screens/money.jsx';
 import { Leads, Territories, Tickets } from './screens/commercial.jsx';
+import { Home } from './screens/home.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
 
@@ -455,7 +456,10 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
     return out;
   }, [me.menu, query]);
 
-  const current = screen ?? me.menu.find((m) => m.built) ?? me.menu[0];
+  // No screen chosen means home, as of 03-12-2026. It used to mean "the
+  // first built module in your menu", which dropped everybody straight into
+  // a table of records with no idea what was waiting on them.
+  const current = screen;
 
   // Picking something is the end of using the menu, so it closes itself.
   const go = (m) => { onScreen(m); setMenuOpen(false); };
@@ -513,6 +517,20 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
         </div>
 
         <nav aria-label={t('ui.openMenu')}>
+          {/* Home sits above the areas and outside the search, because it is
+              not one of the twenty-five screens — it is where you start. */}
+          <div className="navgroup">
+            <div className="group">{t('ui.myDesk')}</div>
+            <button
+              type="button"
+              className={`item${current ? '' : ' on'}`}
+              aria-current={current ? undefined : 'page'}
+              onClick={() => go(null)}
+            >
+              <span className="itemname">{t('ui.home')}</span>
+            </button>
+          </div>
+
           {groups.map((g) => (
             <div className="navgroup" key={g.area}>
               <div className="group">{areaName(g.area)}</div>
@@ -537,7 +555,7 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
 
       <main>
         <div className="page">
-          {!current ? <Nothing />
+          {!current ? <Home me={me} onScreen={onScreen} />
             : !current.built ? <Gap module={current} />
               : BUILT[current.key] ? BUILT[current.key](me)
                 : SCREENS[current.key]
