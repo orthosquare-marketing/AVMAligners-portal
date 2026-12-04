@@ -414,6 +414,66 @@ export function partnerRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * The commercial terms on an account: what it may owe, and how long it has.
+   *
+   * These two have been on the partner record since the beginning and
+   * nothing could write them — the edit route never carried them, and the
+   * house defaults are spine constants that nobody had decided. So an
+   * invoice came out with no due date and a credit limit of zero, and there
+   * was no screen anywhere that could change either.
+   *
+   * Under money rather than partners, deliberately. A credit limit is a
+   * decision about risk and a payment term is a decision about cash; both
+   * belong to whoever answers for the money, not to whoever won the
+   * account. Sales can open an account and never set what it may owe.
+   *
+   * Rupees in, paise stored, converted once here at the edge like every
+   * other money field in the portal.
+   */
+  r.post('/:ref/terms',
+    authorize('money', 'update'),
+    validate(z.object({
+      credit_limit_rupees: z.number().int().min(0).optional(),
+      payment_terms_days: z.number().int().min(0).max(365).optional(),
+      reason: z.string().min(5),
+    }).refine(
+      (v) => v.credit_limit_rupees !== undefined || v.payment_terms_days !== undefined,
+      { message: 'Say which term is changing.' },
+    )),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const now = new Date();
+        const patch = { updated_at: now, updated_by: req.user.id };
+        if (req.body.credit_limit_rupees !== undefined) {
+          patch.credit_limit_paise = req.body.credit_limit_rupees * 100;
+        }
+        if (req.body.payment_terms_days !== undefined) {
+          patch.payment_terms_days = req.body.payment_terms_days;
+        }
+        await req.db.update('partners', { _id: found._id }, patch);
+
+        // Before and after both, with the reason. A credit limit that moved
+        // and nobody can say when or why is the thing an auditor asks about.
+        await req.audit('partner.terms', 'partner', found.ref, {
+          before: {
+            credit_limit_paise: found.credit_limit_paise ?? 0,
+            payment_terms_days: found.payment_terms_days ?? null,
+          },
+          after: {
+            credit_limit_paise: patch.credit_limit_paise ?? found.credit_limit_paise ?? 0,
+            payment_terms_days: patch.payment_terms_days ?? found.payment_terms_days ?? null,
+          },
+          reason: req.body.reason,
+        });
+
+        res.json(req.redact({ ...found, ...patch }));
+      } catch (e) { next(e); }
+    });
+
   r.post('/:ref/review',
     authorize('partners', 'approve'),
     validate(z.object({ note: z.string().optional() })),

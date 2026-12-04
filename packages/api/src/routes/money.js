@@ -313,7 +313,18 @@ export function invoiceRoutes() {
 
         for (const line of written) await req.db.insert('invoice_lines', line);
 
-        const days = SETTINGS.payment_terms_days ?? partner.payment_terms_days;
+        // This partner's own terms first, the house default second.
+        //
+        // It read the other way round until 05-12-2026, and the fault was
+        // invisible because the default has never been set: a global null
+        // fell through to the partner, so the partner appeared to win. The
+        // day somebody decides a house default, every individually
+        // negotiated term would have stopped working — silently, on every
+        // invoice raised afterwards, with nothing to say why.
+        //
+        // Terms are agreed with a partner one at a time. A default is what
+        // you use when nobody agreed anything.
+        const days = partner.payment_terms_days ?? SETTINGS.payment_terms_days;
         const invoice = await req.db.insert('invoices', {
           ref,
           partner_id: partner._id,
