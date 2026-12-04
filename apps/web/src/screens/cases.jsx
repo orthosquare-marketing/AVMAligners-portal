@@ -22,7 +22,7 @@ import React, { useEffect, useState } from 'react';
 import { get, post, uploadFile, downloadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state, MASK } from '../common.jsx';
+import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
 
@@ -150,13 +150,15 @@ export function Cases({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noCasesYet')}</div>}
 
       {open && (
-        <OneCase
-          theCase={rows.find((c) => c._id === open)}
-          patientName={nameOf(rows.find((c) => c._id === open) ?? {})}
-          role={role}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneCase
+            theCase={rows.find((c) => c._id === open)}
+            patientName={nameOf(rows.find((c) => c._id === open) ?? {})}
+            role={role}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );

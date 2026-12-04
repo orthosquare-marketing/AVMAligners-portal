@@ -28,7 +28,7 @@ import React, { useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** A plan cannot be sent for approval without these. */
 const needed = (p) => {
@@ -120,12 +120,14 @@ export function Plans({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noPlansYet')}</div>}
 
       {open && (
-        <OnePlan
-          plan={queue.find((p) => p._id === open)}
-          mayWork={mayWork}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OnePlan
+            plan={queue.find((p) => p._id === open)}
+            mayWork={mayWork}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );
@@ -391,12 +393,14 @@ export function Approval({ me }) {
       )}
 
       {open && (
-        <ApprovePlan
-          plan={rows.find((p) => p._id === open)}
-          mayApprove={mayApprove}
-          onChanged={(message) => { setNote(message); setOpen(null); reload(); approved.reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <ApprovePlan
+            plan={rows.find((p) => p._id === open)}
+            mayApprove={mayApprove}
+            onChanged={(message) => { setNote(message); setOpen(null); reload(); approved.reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
 
       {/* The approval log: what has been sealed, and whether the plan still

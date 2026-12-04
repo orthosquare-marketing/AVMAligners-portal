@@ -19,7 +19,7 @@ import React, { useState } from 'react';
 import { post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Moves the material-lot lifecycle allows, by role. */
 const LOT_MOVES = {
@@ -178,7 +178,8 @@ export function Stock({ me }) {
       {/* A move that changes what the floor may use needs its reason on the
           record. The server refuses without one; this is where it is given. */}
       {moving && (
-        <div className="panel mt">
+        <Opened what={moving.ref}>
+          <div className="panel mt">
           <h2>{t(moving.word)} — {moving.ref}</h2>
           <Field label={t('col.reason')} htmlFor="l-reason" hint={t('ui.lotReasonHint')}>
             <input
@@ -202,6 +203,7 @@ export function Stock({ me }) {
             </button>
           </div>
         </div>
+        </Opened>
       )}
     </>
   );

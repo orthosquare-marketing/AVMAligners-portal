@@ -16,7 +16,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Moves the box lifecycle allows, by role, with what each one needs. */
 const BOX_MOVES = {
@@ -125,14 +125,16 @@ export function Boxes({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noBoxesYet')}</div>}
 
       {open && (
-        <OneBox
-          box={rows.find((b) => b._id === open)}
-          role={role}
-          caseRef={caseRef}
-          waybill={waybillFor(rows.find((b) => b._id === open) ?? {})}
-          onChanged={(message) => { setNote(message); reload(); consignments.reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneBox
+            box={rows.find((b) => b._id === open)}
+            role={role}
+            caseRef={caseRef}
+            waybill={waybillFor(rows.find((b) => b._id === open) ?? {})}
+            onChanged={(message) => { setNote(message); reload(); consignments.reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );
@@ -486,13 +488,15 @@ export function Consignments({ me }) {
       )}
 
       {open && (
-        <OneConsignment
-          consignment={rows.find((c) => c.ref === open)}
-          role={role}
-          mayWrite={held >= 2}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneConsignment
+            consignment={rows.find((c) => c.ref === open)}
+            role={role}
+            mayWrite={held >= 2}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );

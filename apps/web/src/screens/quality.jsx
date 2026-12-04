@@ -18,7 +18,7 @@ import React, { useEffect, useState } from 'react';
 import { post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Only this role may judge a set. The server holds the same list. */
 const JUDGE = 'quality';
@@ -293,12 +293,14 @@ export function NonConformance({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noNcYet')}</div>}
 
       {open && (
-        <OneNc
-          nc={rows.find((n) => n._id === open)}
-          role={role}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneNc
+            nc={rows.find((n) => n._id === open)}
+            role={role}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );

@@ -4,7 +4,7 @@
 // their own file without either copying these or importing App.jsx, which
 // imports them back.
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { get } from './api.js';
 import { t, stateWord } from './i18n/active.js';
@@ -67,6 +67,45 @@ export function Field({ label, htmlFor, children, hint }) {
       {hint && <p className="hint">{hint}</p>}
     </div>
   );
+}
+
+/**
+ * The panel a row opens into.
+ *
+ * Every screen here is a table with the detail underneath it, which is the
+ * right shape — the row stays on screen, and nothing is hidden behind a
+ * modal. What it got wrong is where the page was left standing: opening the
+ * third row of a long list put the panel below the fold, so the thing you
+ * just asked for was somewhere off the bottom of the screen and you had to
+ * go and find it. Reported on 05-12-2026, in those words.
+ *
+ * So the panel brings the page to itself. `what` is whichever row is open,
+ * so moving from one row straight to another scrolls again rather than
+ * leaving you at the first one.
+ *
+ * It also takes focus. Scrolling moves the eye; without this the keyboard
+ * and the screen reader are still up in the table, and the next Tab goes to
+ * the row after the button that was just pressed. preventScroll because the
+ * scroll is already being done properly, with the sticky bar accounted for
+ * in the CSS, and letting focus do its own would undo that.
+ */
+export function Opened({ what, children }) {
+  const box = useRef(null);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    // Someone who has asked their system for less motion gets the jump.
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    try {
+      el.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+    } catch {
+      el.scrollIntoView(); // older browsers take no options
+    }
+    el.focus?.({ preventScroll: true });
+  }, [what]);
+
+  return <div className="opened" ref={box} tabIndex={-1}>{children}</div>;
 }
 
 /** What the rule said, in the rule's own words. */

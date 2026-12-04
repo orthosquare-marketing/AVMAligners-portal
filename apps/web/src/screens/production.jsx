@@ -21,7 +21,7 @@ import React, { useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const ARCH = { upper: 'ui.upperArch', lower: 'ui.lowerArch', both: 'ui.bothArches' };
 
@@ -363,14 +363,16 @@ export function Batches({ me }) {
       {mine && mine.length === 0 && !refusal && <div className="empty">{t('ui.noBatchesYet')}</div>}
 
       {open && (
-        <OneBatch
-          batch={mine.find((b) => b._id === open)}
-          role={role}
-          machineRef={machineRef}
-          caseRef={caseRef}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneBatch
+            batch={mine.find((b) => b._id === open)}
+            role={role}
+            machineRef={machineRef}
+            caseRef={caseRef}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );
