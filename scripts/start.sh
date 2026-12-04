@@ -1,0 +1,32 @@
+#!/bin/sh
+# How the portal starts in a container.
+#
+# It exists for one reason: the sample data has to be loadable into the
+# hosted database, and that database is only reachable from inside the
+# container. The alternatives were worse — a route in the portal that writes
+# demo records (which somebody presses later, when the data is real), or
+# carrying the connection string out of the host to run the script somewhere
+# else. A connection string that never leaves the machine it belongs to
+# cannot be leaked by anybody, including by accident.
+#
+# Set SEED_DEMO=yes in the host's environment, deploy, watch the log, then
+# take the variable away again. Nothing in the portal itself can trigger it,
+# so there is no button for anybody to press by mistake.
+#
+# The seeding never stops the portal from starting. A portal that will not
+# come up because its sample data failed is a worse outcome than a portal
+# with no sample data in it.
+
+set -e
+
+if [ "$SEED_DEMO" = "yes" ]; then
+  echo "SEED_DEMO=yes — loading the sample data before starting."
+  node scripts/demo-data.mjs --yes || echo "Sample data did not load. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "remove" ]; then
+  echo "SEED_DEMO=remove — taking the sample data out before starting."
+  node scripts/demo-data.mjs --remove || echo "Sample data did not come out. Starting anyway."
+  echo "Register rows stay: they are append-only and always were."
+fi
+
+exec node packages/api/src/server.js

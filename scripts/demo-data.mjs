@@ -112,6 +112,92 @@ if (removing) {
   process.exit(0);
 }
 
+// --- is this database safe to write sample data into? ------------------------
+//
+// Two ways this goes wrong, and both are permanent, because the register
+// rows this writes can never be deleted.
+//
+// Somebody sets the switch again months later, when the database holds real
+// patients, and invented cases land beside them. Or it is run twice and
+// every sample record appears in duplicate.
+//
+// So it asks first. A real operational record — one not stamped demo — and
+// it refuses outright. Sample records already here and it refuses as well,
+// naming --remove, which is the thing the person actually wanted.
+
+if (!checking) {
+  const realWork = await ALL_RECORDS.Case.countDocuments({ created_by: { $ne: MARK } })
+    + await ALL_RECORDS.Patient.countDocuments({ created_by: { $ne: MARK } })
+    + await ALL_RECORDS.Partner.countDocuments({ created_by: { $ne: MARK } });
+
+  if (realWork > 0 && !args.includes('--anyway')) {
+    console.error(`
+  This database already holds ${realWork} record(s) that are not sample data.
+
+  Sample data is not written beside real work: the register rows cannot be
+  removed afterwards, so a mistake here is permanent. Use a demo database,
+  or pass --anyway if you are certain this is not the one that will hold
+  real cases.
+`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+
+  const already = await ALL_RECORDS.Partner.countDocuments({ created_by: MARK });
+  if (already > 0) {
+    console.error(`
+  The sample data is already in this database (${already} sample partners).
+
+  Running again would write a second copy of all of it. Use --remove first
+  if you want it rebuilt.
+`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+}
+
+// --- whose records these are ------------------------------------------------
+//
+// Every sample record used to belong to an invented person — `demo-planner`,
+// `demo-sales-west` — and no such login exists. Scope keys on who you are,
+// so a real planner signing in matched none of it and saw an empty portal.
+// Four roles saw nothing at all, which looks like a broken portal rather
+// than a seed that never named them.
+//
+// So the cast is cast from the logins that are actually there. Where a role
+// has no login yet — and under --check, where there is no database to ask —
+// the old invented id is used, because a sample record owned by nobody is
+// still better than no sample record.
+
+const peopleByRole = new Map();
+if (!checking) {
+  const rows = await ALL_RECORDS.User.find(
+    { state: { $ne: 'disabled' } },
+    { _id: 1, role: 1, name: 1 },
+  ).lean();
+  for (const row of rows) {
+    if (!peopleByRole.has(row.role)) peopleByRole.set(row.role, []);
+    peopleByRole.get(row.role).push(String(row._id));
+  }
+}
+
+/** The id of somebody holding this role, or the named fallback. */
+const whoIs = (role, fallback) => {
+  const held = peopleByRole.get(role);
+  return held?.length ? held[0] : fallback;
+};
+
+/** Spread several records across the people holding a role. */
+const whoIsNth = (role, i, fallback) => {
+  const held = peopleByRole.get(role);
+  return held?.length ? held[i % held.length] : fallback;
+};
+
+if (!checking) {
+  const named = [...peopleByRole.keys()].length;
+  console.log(`  Attributing sample records to ${named} roles that have a login.\n`);
+}
+
 // --- the cast --------------------------------------------------------------
 
 const day = (back) => new Date(Date.now() - back * 24 * 60 * 60 * 1000);
@@ -141,9 +227,9 @@ const add = async (M, docs) => {
 // --- sales ----------------------------------------------------------------
 
 const territories = await add(ALL_RECORDS.Territory, [
-  { name: 'West', owner_id: 'demo-sales-west', target_paise: rupees(4000000), period: '2026-Q4', ...stamp() },
-  { name: 'South', owner_id: 'demo-sales-south', target_paise: rupees(3200000), period: '2026-Q4', ...stamp() },
-  { name: 'North', owner_id: 'demo-sales-north', target_paise: rupees(2500000), period: '2026-Q4', ...stamp() },
+  { name: 'West', owner_id: whoIsNth('sales_member', 0, 'demo-sales-west'), target_paise: rupees(4000000), period: '2026-Q4', ...stamp() },
+  { name: 'South', owner_id: whoIsNth('sales_member', 1, 'demo-sales-south'), target_paise: rupees(3200000), period: '2026-Q4', ...stamp() },
+  { name: 'North', owner_id: whoIsNth('sales_member', 2, 'demo-sales-north'), target_paise: rupees(2500000), period: '2026-Q4', ...stamp() },
 ]);
 
 const priceLists = await add(ALL_RECORDS.PriceList, [
@@ -179,6 +265,14 @@ const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, te
   gstin: `27DEMO${1000 + i}A1Z5`,
   reviewed_by: MARK,
   reviewed_at: day(100),
+  // Which desk brought this account in, and who gets the credit. Without
+  // these, Business Development's partners screen was empty: their scope
+  // reaches a partner through the desk that sourced it, and nothing here
+  // said any desk had. Alternating is deliberate — one desk owning every
+  // sample account would hide exactly the bug it is here to prevent.
+  sourced_desk: i % 2 === 0 ? 'bizdev' : 'sales',
+  credit_desks: i % 2 === 0 ? ['bizdev'] : ['sales', 'bizdev'],
+  owner_id: whoIsNth(i % 2 === 0 ? 'bizdev' : 'sales_member', i, `demo-${i % 2 === 0 ? 'bizdev' : 'sales'}`),
   ...lived('live', day(110)), ...stamp(day(110)),
 })));
 
@@ -264,7 +358,7 @@ const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
     supply_type: partner?.supply_type_default ?? 'full',
     product: 'aligner',
     prescription: `rx-${i + 1}`,
-    planner_id: ['created', 'records_complete'].includes(state) ? null : 'demo-planner',
+    planner_id: ['created', 'records_complete'].includes(state) ? null : whoIs('planner', 'demo-planner'),
     cost_paise: rupees(18500 + (i % 4) * 1200),
     needed_by: day(-(10 + (i % 20))),
     case_id: null,
@@ -316,12 +410,12 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
     version: 1,
     partner_id: c.partner_id,
     case_id: String(c._id),
-    planner_id: 'demo-planner',
+    planner_id: whoIs('planner', 'demo-planner'),
     setup_file: `setup-${c.ref}.zip`,
     upper_count: 14 + (i % 10),
     lower_count: 12 + (i % 8),
     approval_id: null,            // filled below, from the register row
-    approved_by: sealed ? 'demo-orthodontist' : null,
+    approved_by: sealed ? whoIs('dentist', 'demo-orthodontist') : null,
     approved_at: sealed ? at : null,
     ...lived(sealed ? 'approved' : 'second_review', at), ...stamp(at),
   };
@@ -404,7 +498,7 @@ const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) 
   return {
     ref: makeRef('batch', seq(123 + i)),
     machine_id: String(pick(machines, i)._id),
-    operator_id: 'demo-operator',
+    operator_id: whoIs('operator', 'demo-operator'),
     station: pick(['print-1', 'print-2', 'trim-1', 'form-1'], i),
     print_order_id: String(o._id),
     case_id: o.case_id,
@@ -676,6 +770,16 @@ await add(ALL_RECORDS.Lead, [
   desk,
   sourced_desk: sourcedDesk,
   nurtured_desks: state === 'new' ? [] : [...new Set([sourcedDesk, desk])],
+  // Whose lead it is. These carried no owner at all, so a sales member or a
+  // business development member signing in had an empty board — the two
+  // roles whose whole screen is "my leads". A new lead is deliberately left
+  // unassigned, because an empty queue for the desk head to hand out is
+  // itself part of what the sample data is meant to show.
+  owner_id: state === 'new'
+    ? null
+    : whoIsNth(desk === 'sales' ? 'sales_member' : 'bizdev', i, `demo-${desk}`),
+  assigned_at: state === 'new' ? null : day(24 - i * 2),
+  assigned_by: state === 'new' ? null : whoIs(desk === 'sales' ? 'sales_head' : 'bizdev_head', MARK),
   ...lived(state, day(25 - i * 2)), ...stamp(day(25 - i * 2)),
 })));
 
@@ -692,7 +796,7 @@ await add(ALL_RECORDS.Ticket, [
   raised_by: MARK,
   subject,
   body: 'Raised as part of the sample data, so that the queue is not empty.',
-  owner_id: state === 'open' ? null : 'demo-support',
+  owner_id: state === 'open' ? null : whoIs('support', 'demo-support'),
   respond_by: day(-(2 + i)),
   resolution: ['resolved', 'closed'].includes(state) ? 'Replaced and re-dispatched.' : null,
   closed_at: state === 'closed' ? day(5) : null,
@@ -708,7 +812,7 @@ await add(ALL_RECORDS.NonConformance, [
   containment: 'Batch quarantined and re-trimmed.',
   cause: state === 'cause_found' ? 'Supplier packing count not verified at receipt.' : null,
   action: state === 'cause_found' ? 'Count verified against the docket at goods receipt.' : null,
-  owner_id: 'demo-quality',
+  owner_id: whoIs('quality', 'demo-quality'),
   owner_name: 'Quality Check (sample)',
   due_date: day(-(10 + i * 5)),
   evidence: ['photo-1.jpg'],
@@ -725,7 +829,7 @@ const documents = await add(ALL_RECORDS.ControlledDocument, [
   number, title, version, station,
   approved_by: state === 'draft' ? null : MARK,
   review_date: day(-(120 + i * 30)),
-  training_records: state === 'live' ? [{ user_id: 'demo-operator', on: day(60), recorded_by: MARK }] : [],
+  training_records: state === 'live' ? [{ user_id: whoIs('operator', 'demo-operator'), on: day(60), recorded_by: MARK }] : [],
   ...lived(state, day(70 - i * 5)), ...stamp(day(70 - i * 5)),
 })));
 
