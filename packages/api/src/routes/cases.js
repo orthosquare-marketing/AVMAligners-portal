@@ -32,6 +32,16 @@ const newCase = z.object({
   product: z.string().min(1),
   prescription: z.string().nullish(),
   needed_by: z.coerce.date().nullish(),
+  // Where this patient was actually seen. A visiting consultant treats at
+  // several clinics, so "the dentist's clinic" does not answer it, and for a
+  // medicolegal record it is worth knowing. Defaulted from the dentist's own
+  // clinic below where they have one.
+  place_of_treatment: z.string().max(200).optional(),
+  // The dentist affirming that the details and records are theirs and
+  // correct, and that the patient consented. Decided 03-12-2026: without it
+  // the responsibility rests on the agreement alone; with it the record
+  // shows they said so, on a date, under their own login.
+  declaration: z.boolean().default(false),
 });
 
 const stateChange = z.object({
@@ -84,11 +94,26 @@ export function caseRoutes() {
           });
         }
 
+        if (!req.body.declaration) {
+          return res.status(400).json({
+            error: 'Confirm the patient details and records are correct and the patient has consented.',
+          });
+        }
+        // The affirmation is kept, not the tick: who said it and when. The
+        // time is the portal's own, like every other declaration in here.
+        const declared = {
+          declared_by: req.user.id,
+          declared_at: new Date(),
+          place_of_treatment: req.body.place_of_treatment?.trim() || chair.clinic || null,
+        };
+        delete req.body.declaration;
+        delete req.body.place_of_treatment;
+
         return create({
           entity: 'case',
           refKind: 'case',
           scopeField: null,
-          fixed: { dentist_id: String(chair._id), partner_id: chair.partner_id },
+          fixed: { dentist_id: String(chair._id), partner_id: chair.partner_id, ...declared },
         })(req, res, next);
       } catch (e) { next(e); }
     });

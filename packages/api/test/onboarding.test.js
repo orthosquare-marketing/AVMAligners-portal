@@ -49,10 +49,10 @@ const seed = () => portal({
     ],
     patients: [
       { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', patient_code: 'CO-001',
-        patient_name: 'Sample Patient A', patient_age: 31, guardian_name: null,
+        patient_name: 'Sample Patient A', date_of_birth: new Date('1995-04-12'), guardian_name: null,
         consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
       { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
-        patient_name: 'Sample Patient C', patient_age: 44,
+        patient_name: 'Sample Patient C', date_of_birth: new Date('1982-09-03'),
         consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
     ],
   },
@@ -439,23 +439,80 @@ test('a dentist goes inactive and comes back, and is never deleted', async () =>
 
 // --- patients: consent, guardians and erasure -----------------------------
 
-test('a patient under eighteen needs a guardian on the record', async () => {
+const yearsAgo = (n) => {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - n);
+  return d.toISOString().slice(0, 10);
+};
+
+test('a patient under eighteen needs a guardian, and a way to reach them', async () => {
   const { app } = seed();
   const no = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { patient_code: 'CO-010', patient_name: 'Sample Patient E', patient_age: 14, consent: true },
+    body: {
+      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      date_of_birth: yearsAgo(14), consent: true, consent_method: 'in_person',
+    },
   });
   assert.equal(no.status, 400);
   assert.match(no.body.error, /under eighteen needs a guardian/);
 
+  // A name with no way to reach them answers half the question.
+  const nameOnly = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      date_of_birth: yearsAgo(14), guardian_name: 'Sample Guardian',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(nameOnly.status, 400);
+  assert.match(nameOnly.body.error, /way to be reached/i);
+
   const yes = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E', patient_age: 14,
-      guardian_name: 'Sample Guardian', consent: true,
+      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      date_of_birth: yearsAgo(14),
+      guardian_name: 'Sample Guardian', guardian_relationship: 'Mother',
+      guardian_contact: '+91 90000 77777',
+      consent: true, consent_method: 'in_person',
     },
   });
-  assert.equal(yes.status, 201);
+  assert.equal(yes.status, 201, JSON.stringify(yes.body));
+});
+
+/**
+ * The reason the date of birth replaced a stored age. Treatment runs
+ * eighteen months: somebody who was seventeen when the case was raised is
+ * eighteen before it ends, and an age typed in once would still say
+ * seventeen on the last day.
+ */
+test('the age is worked out from the birthday, not kept', async () => {
+  const { app, store } = seed();
+  const made = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      patient_code: 'CO-012', patient_name: 'Sample Patient F',
+      date_of_birth: yearsAgo(30), consent: true, consent_method: 'phone',
+    },
+  });
+  assert.equal(made.status, 201);
+
+  const row = store._data.patients.find((p) => p.patient_code === 'CO-012');
+  assert.ok(row.date_of_birth, 'the birthday was not kept');
+  assert.ok(!('patient_age' in row) || row.patient_age === undefined,
+    'an age was stored beside the birthday, and the two will disagree');
+});
+
+test('a patient consent says how it was given', async () => {
+  const { app } = seed();
+  const tickOnly = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: { patient_code: 'CO-013', patient_name: 'Sample Patient G', consent: true },
+  });
+  assert.equal(tickOnly.status, 400);
+  assert.match(tickOnly.body.error, /how consent was given/i);
 });
 
 test('a patient record is not created without consent recorded', async () => {
@@ -481,7 +538,10 @@ test('an erasure removes who they are and keeps what was made', async () => {
   assert.equal(row.state, 'erased');
   assert.equal(row.patient_name, null);
   assert.equal(row.guardian_name, null);
-  assert.equal(row.patient_age, null);
+  assert.equal(row.guardian_relationship, null);
+  assert.equal(row.guardian_contact, null);
+  assert.equal(row.date_of_birth, null);
+  assert.equal(row.sex, null);
   assert.ok(row.erased_at);
 
   // The record itself stays, and so does the reference every case, box and

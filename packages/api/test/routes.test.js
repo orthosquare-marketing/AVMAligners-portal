@@ -166,7 +166,7 @@ test('a case is created with a reference the portal allocates', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner' },
+    body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
   });
   assert.equal(status, 201);
   assert.match(body.ref, /^AVM-\d{4}-\d{4}$/);
@@ -179,11 +179,60 @@ test('a partner_id in the body is ignored — it comes from the session', async 
     as: 'dentist',
     body: {
       patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      declaration: true,
       partner_id: 'p-northline',          // somebody filing against another partner
     },
   });
   const written = store._data.cases.find((c) => c.ref === body.ref);
   assert.equal(written.partner_id, 'p-coastal');
+});
+
+/**
+ * The declaration, added 03-12-2026.
+ *
+ * The treating dentist is responsible for what is on the case. That holds
+ * because the record shows they affirmed it — on a date, under their own
+ * login — rather than because an agreement says so somewhere else.
+ */
+test('a case is not raised without the dentist affirming it', async () => {
+  const { app, store } = portal();
+
+  const bare = await call(app, 'POST', '/api/cases', {
+    as: 'dentist',
+    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner' },
+  });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /correct and the patient has consented/i);
+
+  const made = await call(app, 'POST', '/api/cases', {
+    as: 'dentist',
+    body: {
+      patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true,
+    },
+  });
+  assert.equal(made.status, 201);
+
+  const row = store._data.cases.find((c) => c.ref === made.body.ref);
+  assert.equal(row.declared_by, 'u-22', 'the affirmation does not name who made it');
+  assert.ok(row.declared_at, 'the affirmation has no time on it');
+  // The tick itself is not kept: it was never the evidence.
+  assert.ok(!('declaration' in row));
+  // And where the patient was actually seen, defaulted from the chair.
+  assert.equal(row.place_of_treatment, 'ClearCoast Dental');
+});
+
+test('a visiting consultant says where the patient was seen', async () => {
+  const { app, store } = portal();
+  const made = await call(app, 'POST', '/api/cases', {
+    as: 'dentist',
+    body: {
+      patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true,
+      place_of_treatment: 'Sunrise Dental, Bengaluru',
+    },
+  });
+  assert.equal(made.status, 201);
+  const row = store._data.cases.find((c) => c.ref === made.body.ref);
+  assert.equal(row.place_of_treatment, 'Sunrise Dental, Bengaluru');
 });
 
 test('a state in the body is ignored — the lifecycle decides', async () => {
@@ -192,6 +241,7 @@ test('a state in the body is ignored — the lifecycle decides', async () => {
     as: 'dentist',
     body: {
       patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      declaration: true,
       state: 'approved',                  // skipping straight past planning
     },
   });
@@ -202,7 +252,7 @@ test('two cases created in the same second get different references', async () =
   const { app } = portal();
   const mk = () => call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-x', dentist_id: 'd-1', supply_type: 'full', product: 'aligner' },
+    body: { patient_id: 'pt-x', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
   });
   const [a, b] = await Promise.all([mk(), mk()]);
   assert.notEqual(a.body.ref, b.body.ref);
@@ -225,7 +275,7 @@ test('Management may read a case and may not create one', async () => {
   assert.equal((await call(app, 'GET', '/api/cases', { as: 'management' })).status, 200);
   const r = await call(app, 'POST', '/api/cases', {
     as: 'management',
-    body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner' },
+    body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
   });
   assert.equal(r.status, 403);
   assert.match(r.body.error, /may only read cases/);

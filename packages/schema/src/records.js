@@ -180,10 +180,23 @@ export const Patient = model('Patient', 'patients', {
     type: String,
     required: function () { return !this.erased_at; },
   },
-  patient_age: { type: Number },
+  // A date of birth, not a stored age. Treatment runs eighteen months: an
+  // age typed in on the first day is wrong for most of it, and a
+  // seventeen-year-old becomes eighteen partway through, which changes who
+  // consents. The age is worked out when it is needed and never kept.
+  date_of_birth: { type: Date, default: null },
+  sex: { type: String, enum: ['female', 'male', 'other', null], default: null },
   guardian_name: { type: String, default: null },   // required under 18
+  // Who they are to the patient, and how to reach them. A name on its own
+  // does not answer either question.
+  guardian_relationship: { type: String, default: null },
+  guardian_contact: { type: String, default: null },
   consent: { type: Boolean, default: false },
   consent_at: { type: Date, default: null },
+  consent_method: { type: String, enum: CONSENT_METHODS, default: null },
+  // Which wording they agreed to. Without it there is no showing what was
+  // consented to a year later, only that something was.
+  consent_version: { type: String, default: null },
   // Set when a DPDP erasure is carried out. The identifying fields go; the
   // treatment and billing record stays, as the law requires.
   erased_at: { type: Date, default: null },
@@ -280,6 +293,13 @@ export const Case = model('Case', 'cases', {
   supply_type: { type: String, enum: ['full', 'phased'], required: true },
   product: { type: String, required: true },
   prescription: { type: String, default: null },
+  // Where the patient was actually seen, and the dentist's affirmation that
+  // what is on this case is correct. Both added 03-12-2026. The declaration
+  // is the difference between a clause in an agreement and evidence: it
+  // names a person, a login and a time.
+  place_of_treatment: { type: String, default: null },
+  declared_by: { type: String, default: null },
+  declared_at: { type: Date, default: null },
   // The records themselves are in the files collection, counted when they
   // are needed. The case used to carry a list of their names, which nothing
   // checked against anything: a case could say it had records while the
