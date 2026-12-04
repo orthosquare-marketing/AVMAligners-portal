@@ -23,6 +23,15 @@ if [ "$SEED_DEMO" = "yes" ]; then
   echo "SEED_DEMO=yes — loading the sample data before starting."
   node scripts/demo-data.mjs --yes || echo "Sample data did not load. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "anyway" ]; then
+  # The same thing, past the refusal to write sample data beside records
+  # that are not sample data. It is a separate word rather than a flag on
+  # "yes" so that nobody reaches it by not reading: a person who types this
+  # has been told what is in the database and decided it is not the one that
+  # will hold real cases.
+  echo "SEED_DEMO=anyway — loading the sample data even though this database is not empty."
+  node scripts/demo-data.mjs --yes --anyway || echo "Sample data did not load. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
 elif [ "$SEED_DEMO" = "remove" ]; then
   echo "SEED_DEMO=remove — taking the sample data out before starting."
   node scripts/demo-data.mjs --remove || echo "Sample data did not come out. Starting anyway."
