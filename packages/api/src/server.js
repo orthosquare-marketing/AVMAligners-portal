@@ -14,6 +14,7 @@ import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
 import { bootstrapFirstUser } from './bootstrap.js';
 import { gridFiles } from './files.js';
+import { gatewayFromEnv } from './razorpay.js';
 import { mountRoutes } from './routes/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -159,6 +160,9 @@ export async function start() {
     files: gridFiles(),
     release,
     verifyToken: verifyAccess,
+    // Only where the keys are set. No keys, no gateway, and the two
+    // routes that take money say so plainly instead of half working.
+    razorpay: gatewayFromEnv(),
     webRoot: process.env.WEB_ROOT ?? path.join(here, '../../../apps/web/dist'),
   });
 

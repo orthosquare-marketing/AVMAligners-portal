@@ -10,6 +10,7 @@ import { AuditEvent, ALL_RECORDS, ALL_REGISTERS, REGISTER_COLLECTIONS } from '@a
 import { createApi } from '../src/app.js';
 import { memoryStore } from '../src/store.js';
 import { memoryFiles } from '../src/files.js';
+import { memoryGateway } from '../src/razorpay.js';
 import { verifyAccess } from '../src/auth.js';
 import { mountRoutes } from '../src/routes/index.js';
 
@@ -231,6 +232,7 @@ function mustBeWritable(collection, doc) {
 
 export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
   const store = memoryStore(seed);
+  const razorpay = memoryGateway();
   // The same four methods the real one has, holding the bytes in memory, so
   // a test can upload a real file and read it back without a database.
   const files = memoryFiles({ slowMs: slowFiles });
@@ -264,6 +266,10 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
   const app = createApi({
     store,
     files,
+    // The gateway with no network behind it, so the money path — link,
+    // webhook, replayed webhook, forged signature — is exercised in full by
+    // the suite and not for the first time on a deployment.
+    razorpay,
     release: '0.1.0-test',
     // A suite for a module held back from phase 1 passes outOfPhase: [] so
     // it can still run the module end to end. The code and these tests are
@@ -285,13 +291,20 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
 
   app.finish();
 
-  return { app, store };
+  return { app, store, razorpay };
 }
 
 /** A request against the app with no server and no socket. */
 // `headers` is for the few things that ride on a header rather than in the
 // body — viewing the portal as a role is the only one so far.
-export async function call(app, method, url, { as, body, headers } = {}) {
+/**
+ * `raw: true` sends `body` as the string it already is, rather than
+ * re-serialising it. The webhook verifies a signature over the exact bytes
+ * received, so a test that let JSON.stringify rewrite them would be signing
+ * one body and sending another — and would "prove" the check works by
+ * failing for the wrong reason.
+ */
+export async function call(app, method, url, { as, body, headers, raw = false } = {}) {
   const { createServer } = await import('node:http');
   const server = createServer(app);
   await new Promise((r) => server.listen(0, r));
@@ -304,7 +317,7 @@ export async function call(app, method, url, { as, body, headers } = {}) {
         ...(as ? { authorization: `Bearer ${as}` } : {}),
         ...(headers ?? {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body === undefined ? undefined : (raw ? body : JSON.stringify(body)),
     });
     const text = await res.text();
     let json;

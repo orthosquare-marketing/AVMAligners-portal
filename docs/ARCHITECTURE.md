@@ -355,6 +355,57 @@ check is a single thing to forget. The approval itself is a register row with
 the approver's name, their registration number, and a fingerprint of exactly
 what they approved.
 
+## Taking money (Razorpay)
+
+Built, and switched off with the rest of M22. `packages/api/src/razorpay.js`
+is the seam — the same shape as `files.js` and `store.js`: four methods, two
+implementations, one talking to Razorpay and one answering from memory so
+the whole money path is exercised by the test suite without a network, an
+account or a key. A second gateway later is a third implementation, not a
+rewrite of the routes that take money.
+
+Two routes:
+
+- `POST /api/invoices/:ref/pay-link` — Accounts raises a page the partner
+  can pay on. The amount is read off the invoice here, so there is no step
+  at which a number the payer controls becomes the number we bill. The
+  invoice reference goes with it as Razorpay's `reference_id`, which
+  Razorpay requires to be unique, so a second link for the same invoice is
+  refused by Razorpay rather than by a check of ours.
+- `POST /api/payments/razorpay/webhook` — the only route in the portal with
+  no session behind it, because the caller is a machine with no login. What
+  stands in for one is an HMAC over the exact bytes received, keyed with a
+  secret only Razorpay and this portal hold, compared in constant time. The
+  raw body is kept for that one path in `app.js`, because a body that has
+  been parsed and re-serialised is a different sequence of bytes.
+
+What the webhook believes: the payment id, and nothing else. The amount, the
+status and the invoice all come from asking Razorpay about that id. A
+payment that is not `captured` is not money. A payment whose amount is not
+what the invoice is owed is recorded but not matched, because an invoice
+quietly called settled for the wrong amount is a statement nobody can
+reconcile later. A payment quoting an invoice that is not ours is not placed
+on anybody — a receipt belongs to a partner, and inventing one would put a
+stranger's money on somebody's statement; it goes in the audit trail instead.
+
+Arriving twice is normal — Razorpay retries until it gets a 2xx. The receipt
+register is append-only, so a second receipt for one payment could never be
+taken back, which makes the check for one already written the most important
+line in the route.
+
+Both routes and the manual "Accounts keyed in a bank transfer" path go
+through one `receiveMoney` function, because two copies of how money is
+applied is two sets of arithmetic to disagree.
+
+Nothing about a card is ever ours: the payer types it on Razorpay's page.
+There is no field in this portal that could hold a card number.
+
+Keys live in the environment (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
+`RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_MODE`) and nowhere else — see
+`.env.example`. With them unset there is no gateway and both routes answer
+503 saying so. `RAZORPAY_MODE` must say `live` out loud before a key
+beginning `rzp_live_` is accepted.
+
 ## Settings, and what is still undecided
 
 `SETTINGS` in the spine holds what has been decided: money in paise, dates

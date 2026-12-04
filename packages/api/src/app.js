@@ -56,6 +56,10 @@ export function createApi({
   store,
   release = process.env.RELEASE ?? 'dev',
   files = memoryFiles(),            // where the bytes go; see files.js
+  // How money comes in. Absent on a deployment with no keys, and the
+  // two routes that need it answer 503 saying so rather than failing
+  // halfway through taking a payment.
+  razorpay = null,
   verifyToken,                      // (token) => claims, or null
   webRoot = null,                   // the built front end, if there is one
   // Modules built but held back from this phase. Defaults to the spine's own
@@ -66,10 +70,22 @@ export function createApi({
 } = {}) {
   const app = express();
   app.locals.outOfPhase = outOfPhase;
+  app.locals.razorpay = razorpay;
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: false }));
-  app.use(express.json({ limit: '2mb' }));
+  // The bytes as received, kept only for the one route that has to verify a
+  // signature over them. A body that has been parsed and re-serialised is a
+  // different sequence of bytes — different key order, different spacing —
+  // so an HMAC over the parsed object would never match and the check would
+  // look broken to whoever came next. Kept for that path alone rather than
+  // every request, so nothing else holds a second reference to a body.
+  app.use(express.json({
+    limit: '2mb',
+    verify: (req, res, buf) => {
+      if (req.url.startsWith('/api/payments/razorpay/webhook')) req.rawBody = buf;
+    },
+  }));
 
   // --- what every request carries -----------------------------------------
 
@@ -94,6 +110,11 @@ export function createApi({
   app.use((req, res, next) => {
     req.audit = async (action, entity, id, details = {}) => {
       if (!store.audit) return;
+      // Almost always the person on the request. `details.actor` is for the
+      // one caller that has none — a payment gateway posting a webhook —
+      // where "anonymous" would be true but useless, and naming whichever
+      // colleague last touched the invoice would be a lie.
+      const who = details.actor ?? req.real_user ?? req.user;
       await store.audit({
         at: new Date(),
         action, entity,
@@ -105,10 +126,10 @@ export function createApi({
         // The real person, never the role being looked through. Nothing can
         // be written from inside a role view, so this should never differ —
         // and an audit trail is exactly the wrong place to rely on "should".
-        actor_id: (req.real_user ?? req.user)?.id ?? 'anonymous',
-        actor_role: (req.real_user ?? req.user)?.role ?? 'none',
-        actor_name: (req.real_user ?? req.user)?.name,
-        created_by: (req.real_user ?? req.user)?.id ?? 'anonymous',
+        actor_id: who?.id ?? 'anonymous',
+        actor_role: who?.role ?? 'none',
+        actor_name: who?.name,
+        created_by: who?.id ?? 'anonymous',
         ip: req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip,
         release,
       });
