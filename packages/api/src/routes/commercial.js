@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import {
   move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
+  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
@@ -124,15 +125,53 @@ export function priceListRoutes() {
 // that is scope, not a rule written here, and it is why the call centre's
 // list stays the length of a day's work rather than a year's.
 
+// A six-digit Indian pin code. Checked here rather than trusted, because a
+// pin code with five digits routes a visit to nowhere and nobody notices
+// until somebody drives there.
+const pinCode = z.string().regex(/^[1-9][0-9]{5}$/, 'A pin code is six digits.');
+
 const newLead = z.object({
   name: z.string().min(2),
   city: z.string().optional(),
   phone: z.string().optional(),
-  source: z.string().optional(),
+  // Trimmed before it is judged: an address pasted with a space on the end
+  // is a real address, and refusing it teaches people to retype it badly.
+  // Lowercased here rather than left to the model, because the model's
+  // casting only runs against MongoDB — leaving it there means the portal
+  // stores "Owner@Example.com" in one store and "owner@example.com" in the
+  // other, and a lookup by address then works in one and not the other.
+  email: z.string().trim().email().transform((v) => v.toLowerCase()).optional(),
+  pin_code: pinCode.optional(),
+  source: z.enum(LEAD_SOURCES).optional(),
+  source_note: z.string().max(200).optional(),
   campaign_tag: z.string().optional(),
+  utm: z.object({
+    source: z.string().max(200).optional(),
+    medium: z.string().max(200).optional(),
+    campaign: z.string().max(200).optional(),
+    term: z.string().max(200).optional(),
+    content: z.string().max(200).optional(),
+  }).optional(),
+  gclid: z.string().max(400).optional(),
+  fbclid: z.string().max(400).optional(),
+  firm_name: z.string().max(200).optional(),
+  state_name: z.string().max(100).optional(),
+  business_type: z.enum(BUSINESS_TYPES).optional(),
+  visit_needed: z.boolean().optional(),
   contact_consent: z.boolean().default(false),
+  consent_method: z.enum(CONSENT_METHODS).optional(),
+  consent_version: z.string().max(100).optional(),
   territory: z.string().optional(),
 });
+
+/**
+ * What a desk may change on a lead once it exists.
+ *
+ * Strict on purpose. Consent and its timestamp are not in here, and an
+ * unknown field is refused rather than quietly dropped: a caller who sends
+ * `contact_consent: false` and gets a 200 back believes they withdrew it.
+ */
+const editLead = newLead.partial().omit({ contact_consent: true }).strict();
 
 export function leadRoutes() {
   const r = Router();
@@ -174,6 +213,52 @@ export function leadRoutes() {
     } catch (e) { next(e); }
   });
 
+  /**
+   * Filling in what the call turned up — stage two.
+   *
+   * The firm's real name, the state, what kind of business it is and whether
+   * they want a visit. None of it is on the ad form, because a form that asks
+   * for it is a form nobody completes; it is heard on the call and written
+   * down afterwards.
+   *
+   * Consent is not editable here. It is recorded once, when the lead is
+   * created, with the time the portal took itself — a consent record somebody
+   * can go back and adjust is not a consent record.
+   */
+  r.post('/:ref', authorize('leads', 'update'), validate(editLead),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const mine = mayWork(req.user, found);
+        if (!mine.ok) return res.status(409).json({ error: mine.reason, code: mine.code });
+
+        if (['won', 'lost'].includes(found.state)) {
+          return res.status(409).json({
+            error: 'A lead that is won or lost is not edited.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const source = req.body.source ?? found.source;
+        if (source === 'other' && !(req.body.source_note ?? found.source_note)?.trim()) {
+          return res.status(400).json({
+            error: 'Say where this one came from. "Other" with nothing beside it tells nobody anything later.',
+          });
+        }
+        if (source !== 'other') req.body.source_note = null;
+
+        const updated = await req.db.update('leads', { _id: found._id }, {
+          ...req.body,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('lead.update', 'lead', found._id, {});
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
   r.post('/', authorize('leads', 'create'), validate(newLead), async (req, res, next) => {
     // Consent to be contacted is recorded on the lead, because a call centre
     // working a list is exactly where the DPDP Act bites and "the marketing
@@ -183,6 +268,26 @@ export function leadRoutes() {
         error: 'A lead needs consent to be contacted recorded before it is created.',
       });
     }
+
+    // When and how it was given. The time is taken here rather than accepted
+    // from the caller: a consent timestamp somebody else can set is not a
+    // consent timestamp. How it was given has to be said, because "yes" on
+    // its own does not tell anybody what they agreed to.
+    if (!req.body.consent_method) {
+      return res.status(400).json({
+        error: 'Say how consent was given — a tick on its own is not a record of consent.',
+      });
+    }
+    req.body.consent_at = new Date();
+
+    // "Other" that does not say what it was turns the whole source list back
+    // into a free-text box within a month.
+    if (req.body.source === 'other' && !req.body.source_note?.trim()) {
+      return res.status(400).json({
+        error: 'Say where this one came from. "Other" with nothing beside it tells nobody anything later.',
+      });
+    }
+    if (req.body.source !== 'other') delete req.body.source_note;
     // A territory is named, not tagged, and the sales scope matches that name
     // exactly. So "west" typed here and "West" on the territory record are two
     // different territories, and the lead would be invisible to the person who

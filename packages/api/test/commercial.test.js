@@ -138,10 +138,139 @@ test('a lead needs consent to be contacted before it exists', async () => {
 
   const yes = await call(app, 'POST', '/api/leads', {
     as: 'bizdev',
-    body: { name: 'Warm Lead', city: 'Pune', contact_consent: true },
+    body: { name: 'Warm Lead', city: 'Pune', contact_consent: true, consent_method: 'phone' },
   });
   assert.equal(yes.status, 201);
   assert.equal(yes.body.state, 'new');
+});
+
+// --- what a lead records -------------------------------------------------
+// Decided 03-12-2026. The ad form knows more than a name and a city, and all
+// of it is worth keeping: the click ids are what let a partner who signed be
+// reported back to the platform that found them.
+
+test('a lead keeps what the campaign knew about it', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: {
+      name: 'Pin Dental', city: 'Surat', pin_code: '395003',
+      email: 'OWNER@Example.COM ',
+      source: 'meta_paid', campaign_tag: 'b2b-dec',
+      utm: { source: 'facebook', medium: 'paid_social', campaign: 'distributor-dec' },
+      gclid: 'Cj0KCQiA', fbclid: 'IwAR2x',
+      contact_consent: true, consent_method: 'web_form', consent_version: 'v2',
+    },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  const row = store._data.leads.find((l) => l._id === r.body._id);
+  assert.equal(row.pin_code, '395003');
+  assert.equal(row.email, 'owner@example.com', 'the email was not tidied to one form');
+  assert.equal(row.utm.campaign, 'distributor-dec');
+  assert.equal(row.gclid, 'Cj0KCQiA');
+  assert.equal(row.fbclid, 'IwAR2x');
+  assert.equal(row.consent_method, 'web_form');
+  assert.equal(row.consent_version, 'v2');
+  assert.ok(row.consent_at, 'consent was recorded with no time on it');
+});
+
+test('consent needs to say how it was given, and the time is not the caller\'s to set', async () => {
+  const { app, store } = seed();
+
+  const tickOnly = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: { name: 'Tick Only', contact_consent: true },
+  });
+  assert.equal(tickOnly.status, 400);
+  assert.match(tickOnly.body.error, /how consent was given/i);
+
+  // A consent timestamp somebody else can set is not a consent timestamp.
+  const before = Date.now();
+  const r = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: {
+      name: 'Backdated', contact_consent: true, consent_method: 'phone',
+      consent_at: new Date('2020-01-01'),
+    },
+  });
+  assert.equal(r.status, 201);
+  const row = store._data.leads.find((l) => l._id === r.body._id);
+  assert.ok(new Date(row.consent_at).getTime() >= before,
+    'the lead kept a consent time the caller supplied');
+});
+
+test('a pin code that is not a pin code is refused', async () => {
+  const { app } = seed();
+  for (const bad of ['1234', '0123456', 'abcdef', '012345']) {
+    const r = await call(app, 'POST', '/api/leads', {
+      as: 'bizdev',
+      body: { name: `Bad Pin ${bad}`, pin_code: bad, contact_consent: true, consent_method: 'phone' },
+    });
+    assert.equal(r.status, 400, `${bad} was accepted as a pin code`);
+  }
+});
+
+test('the source is one of the list, and "other" has to say what it was', async () => {
+  const { app } = seed();
+
+  const invented = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: { name: 'Freehand', source: 'facebook ad', contact_consent: true, consent_method: 'phone' },
+  });
+  assert.equal(invented.status, 400, 'a free-text source was accepted');
+
+  const bare = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: { name: 'Bare Other', source: 'other', contact_consent: true, consent_method: 'phone' },
+  });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /where this one came from/i);
+
+  const said = await call(app, 'POST', '/api/leads', {
+    as: 'bizdev',
+    body: {
+      name: 'Said Other', source: 'other', source_note: 'IDA conference stall',
+      contact_consent: true, consent_method: 'phone',
+    },
+  });
+  assert.equal(said.status, 201);
+  assert.equal(said.body.source_note, 'IDA conference stall');
+});
+
+test('the call fills in what the form could not ask for', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/leads/l-2', {
+    as: 'bizdev',
+    body: {
+      firm_name: 'Bright Dental Supplies LLP', state_name: 'Gujarat',
+      business_type: 'distributor', visit_needed: true, email: 'office@example.com',
+    },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const row = store._data.leads.find((l) => l._id === 'l-2');
+  assert.equal(row.firm_name, 'Bright Dental Supplies LLP');
+  assert.equal(row.business_type, 'distributor');
+  assert.equal(row.visit_needed, true);
+
+  // Consent is recorded once and is not edited afterwards.
+  const consent = await call(app, 'POST', '/api/leads/l-2', {
+    as: 'bizdev', body: { contact_consent: false },
+  });
+  assert.equal(consent.status, 400, 'consent was editable after the fact');
+});
+
+test('the other desk cannot edit a lead it can only see', async () => {
+  const { app } = seed();
+  // l-3 went to sales, and the Business Development head still sees it
+  // because the desk nurtured it and shares the credit. Seeing is not
+  // working: the edit is refused by the desk rule, not by scope.
+  const r = await call(app, 'POST', '/api/leads/l-3', {
+    as: 'bizdevHead', body: { firm_name: 'Not Mine To Touch' },
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'OTHER_DESK');
 });
 
 test('a lead is not qualified before anybody has spoken to it', async () => {
@@ -316,7 +445,7 @@ test('a lead takes the desk of whoever entered it', async () => {
 
   const inbound = await call(app, 'POST', '/api/leads', {
     as: 'bizdev',
-    body: { name: 'Meta Enquiry', city: 'Nagpur', contact_consent: true },
+    body: { name: 'Meta Enquiry', city: 'Nagpur', contact_consent: true, consent_method: 'web_form' },
   });
   assert.equal(inbound.status, 201);
   assert.equal(inbound.body.desk, 'bizdev');
@@ -324,7 +453,7 @@ test('a lead takes the desk of whoever entered it', async () => {
 
   const outbound = await call(app, 'POST', '/api/leads', {
     as: 'salesMember',
-    body: { name: 'Depot Found On The Road', city: 'Kolhapur', contact_consent: true },
+    body: { name: 'Depot Found On The Road', city: 'Kolhapur', contact_consent: true, consent_method: 'in_person' },
   });
   assert.equal(outbound.status, 201);
   assert.equal(outbound.body.desk, 'sales');

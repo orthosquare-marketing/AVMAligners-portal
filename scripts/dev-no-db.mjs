@@ -170,12 +170,18 @@ const store = memoryStore({
   // the desk scope matches nothing, and the call centre's own board came up
   // empty on a portal that was working perfectly well.
   leads: [
-    { _id: 'l-1', name: 'Smile Studio', city: 'Nashik', source: 'meta',
-      campaign_tag: 'b2b-nov', state: 'new', territory: 'West', contact_consent: true,
+    { _id: 'l-1', name: 'Smile Studio', city: 'Nashik', source: 'meta_paid',
+      campaign_tag: 'b2b-nov',
+      utm: { source: 'facebook', medium: 'paid_social', campaign: 'b2b-nov' },
+      gclid: null, fbclid: 'IwAR0SampleClickId',
+      email: 'smile.studio@example.com', pin_code: '422001',
+      consent_at: new Date('2026-11-27'), consent_method: 'web_form', consent_version: 'v1', state: 'new', territory: 'West', contact_consent: true,
       call_outcomes: [], owner_id: 'u-04', next_follow_up: new Date('2026-12-01'),
       desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
       created_at: new Date('2026-11-27'), created_by: 'u-04' },
-    { _id: 'l-2', name: 'Bright Dental', city: 'Surat', source: 'webinar',
+    { _id: 'l-2', name: 'Bright Dental', city: 'Surat', source: 'email_campaign',
+      email: 'bright@example.com', pin_code: '395003',
+      consent_at: new Date('2026-11-26'), consent_method: 'web_form',
       state: 'contacted', territory: 'West', contact_consent: true, owner_id: 'u-04',
       call_outcomes: [{ at: new Date('2026-11-28'), by: 'u-04', outcome: 'interested' }],
       next_follow_up: new Date('2026-12-02'),
@@ -184,7 +190,11 @@ const store = memoryStore({
       created_at: new Date('2026-11-26'), created_by: 'u-04' },
     // Qualified and nobody has been given it yet: what the head opens the
     // screen to deal with.
-    { _id: 'l-5', name: 'Orchid Dental', city: 'Thane', source: 'referral',
+    { _id: 'l-5', name: 'Orchid Dental', city: 'Thane', source: 'referral_dentist',
+      email: 'orchid@example.com', pin_code: '400601',
+      firm_name: 'Orchid Dental Supplies LLP', state_name: 'Maharashtra',
+      business_type: 'distributor', visit_needed: false,
+      consent_at: new Date('2026-11-25'), consent_method: 'phone',
       state: 'qualified', territory: 'West', contact_consent: true, owner_id: 'u-21',
       call_outcomes: [{ at: new Date('2026-11-29'), by: 'u-04', outcome: 'interested' }],
       desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
@@ -192,7 +202,8 @@ const store = memoryStore({
       created_at: new Date('2026-11-25'), created_by: 'u-04' },
     // The field's own, on the sales desk, so both boards have something on
     // them and the "not your desk" line can be seen.
-    { _id: 'l-6', name: 'Deccan Dental Depot', city: 'Pune', source: 'field visit',
+    { _id: 'l-6', name: 'Deccan Dental Depot', city: 'Pune', source: 'sales_own_lead',
+      pin_code: '411001', consent_at: new Date('2026-11-24'), consent_method: 'in_person',
       state: 'contacted', territory: 'West', contact_consent: true, owner_id: 'u-06',
       call_outcomes: [{ at: new Date('2026-11-30'), by: 'u-06', outcome: 'call_back' }],
       desk: 'sales', sourced_by: 'u-06', sourced_desk: 'sales',

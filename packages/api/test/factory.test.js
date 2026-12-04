@@ -594,7 +594,7 @@ test('a lead names an existing territory however it is typed', async () => {
 
   const r = await call(app, 'POST', '/api/leads', {
     as: 'bizdev',
-    body: { name: 'Lowercase Dental', territory: 'west', contact_consent: true },
+    body: { name: 'Lowercase Dental', territory: 'west', contact_consent: true, consent_method: 'phone' },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   // The sales scope matches the territory by name, so the lead takes the
@@ -606,7 +606,7 @@ test('and keeps what was typed when no territory of that name exists', async () 
   const { app } = portal({ outOfPhase: [], seed: { ...SEED, territories: [] } });
   const r = await call(app, 'POST', '/api/leads', {
     as: 'bizdev',
-    body: { name: 'Nowhere Dental', territory: 'narnia', contact_consent: true },
+    body: { name: 'Nowhere Dental', territory: 'narnia', contact_consent: true, consent_method: 'phone' },
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.territory, 'narnia');

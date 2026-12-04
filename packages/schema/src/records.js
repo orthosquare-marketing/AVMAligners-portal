@@ -12,6 +12,7 @@
 // is not here.
 
 import mongoose from 'mongoose';
+import { LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
   softState, paise,
@@ -169,10 +170,46 @@ export const Lead = model('Lead', 'leads', {
   name: { type: String, required: true },
   city: { type: String },
   phone: { type: String },
-  source: { type: String, index: true },
+  // Stage one, added 03-12-2026: what the ad or the website form knows
+  // before anybody has spoken to them.
+  email: { type: String, lowercase: true, trim: true, default: null },
+  // Six digits. Held as a string: a pin code is an identifier, not a number,
+  // and 110001 must never become 110001.0 or lose a leading zero.
+  pin_code: { type: String, default: null, index: true },
+  source: { type: String, enum: LEAD_SOURCES, index: true },
+  // Only when source is 'other'. The whole point of 'other' is that it says
+  // what it was instead of swallowing it.
+  source_note: { type: String, default: null },
   campaign_tag: { type: String, index: true },
+  // The campaign's own words for itself. Stored as given: a UTM is evidence
+  // of where somebody came from, and a tidied-up UTM is no longer evidence.
+  utm: {
+    source: { type: String, default: null },
+    medium: { type: String, default: null },
+    campaign: { type: String, default: null, index: true },
+    term: { type: String, default: null },
+    content: { type: String, default: null },
+  },
+  // Google's and Meta's click identifiers. Without them a partner who signed
+  // cannot be reported back to the platform that found them, so the
+  // platforms keep optimising for form fills instead of for partners.
+  gclid: { type: String, default: null },
+  fbclid: { type: String, default: null },
+  // Stage two, filled in on the qualifying call rather than by a form.
+  firm_name: { type: String, default: null },
+  state_name: { type: String, default: null },
+  business_type: { type: String, enum: BUSINESS_TYPES, default: null },
+  // Whether this distributor wants a visit. The decision to act on it is the
+  // Business Development head's — see rules/desk.js — but the caller is the
+  // one who hears it said, so the caller records it.
+  visit_needed: { type: Boolean, default: null },
   score: { type: Number, default: 0 },
   contact_consent: { type: Boolean, default: false },
+  // A tick is not a record of consent. These three say when it was given,
+  // how, and — for a web form — which wording they actually saw.
+  consent_at: { type: Date, default: null },
+  consent_method: { type: String, enum: CONSENT_METHODS, default: null },
+  consent_version: { type: String, default: null },
   call_outcomes: { type: [Schema.Types.Mixed], default: [] },
   next_follow_up: { type: Date, default: null, index: true },
   accepted_by: { type: String, default: null },
