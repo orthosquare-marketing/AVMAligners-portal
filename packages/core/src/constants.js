@@ -852,15 +852,25 @@ export const PHASE = 1;
 
 export const OUT_OF_PHASE = {
   modules: [
-    'M06',  // Price lists          — money
+    // The money area came into phase 1 on 05-12-2026. Cases are booked in
+    // phase 1 and a booked case is money owed, so invoicing could not wait
+    // for phase 4 without the portal being unable to charge for the work it
+    // was already doing.
+    //
+    // All three together, because they do not work apart. An invoice is
+    // raised against a live price list — no list, and the route refuses
+    // every invoice, so M22 without M06 is a module that cannot be used. A
+    // statement is worked out from the invoice lines and receipts, so it
+    // costs no new storage and answers the first question a partner asks
+    // after an invoice arrives.
     'M18',  // Stock and material lots
     'M19',  // Purchase
-    'M22',  // Invoices and payments
-    'M23',  // Statements
     'M24',  // Tickets              — support / facility
   ],
   logins: [
-    'accounts',
+    // Accounts came in with the money area: somebody has to set the rates
+    // and receipt the money, and leaving it to Admin means the one role
+    // that can do everything is the role doing the books.
     'inventory',
     'purchase',
     'operator',   // the Production Head covers the floor in phase 1

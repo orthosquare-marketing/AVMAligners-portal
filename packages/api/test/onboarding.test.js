@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { OUT_OF_PHASE } from '@avm/core';
 import { portal, call, SEED } from './harness.js';
 
 const seed = () => portal({
@@ -798,7 +799,10 @@ test('a login is not issued twice for the same dentist', async () => {
 
 test('a login for a role that is out of this phase is refused, and says why', async () => {
   const { app } = seed();
-  for (const role of ['accounts', 'inventory', 'purchase', 'operator', 'support']) {
+  // Read from the phase list, not written out here: Accounts came into
+  // phase 1 with the money area, and a list kept in two places is a list
+  // that disagrees with itself the first time the phase moves.
+  for (const role of OUT_OF_PHASE.logins) {
     const r = await call(app, 'POST', '/api/users', {
       as: 'super',
       body: { name: `A ${role}`, email: `${role}@example.test`, role, stations: ['trim-1'] },
@@ -810,7 +814,7 @@ test('a login for a role that is out of this phase is refused, and says why', as
 
 test('the roles phase 1 does use are issued as normal', async () => {
   const { app } = seed();
-  for (const role of ['planner', 'quality', 'dispatch', 'production_head']) {
+  for (const role of ['planner', 'quality', 'dispatch', 'production_head', 'accounts']) {
     const r = await call(app, 'POST', '/api/users', {
       as: 'super',
       body: { name: `A ${role}`, email: `${role}@example.test`, role },

@@ -279,14 +279,16 @@ test('the money path is one path, whoever walked it', async () => {
   assert.equal(inv.state, 'paid');
 });
 
-test('M22 is still held back, so none of this is reachable in phase 1', async () => {
+test('the money area is in phase 1, so this is reachable without the switch', async () => {
+  // It was not, until 05-12-2026. Cases are booked in phase 1 and a booked
+  // case is money owed, so invoicing came in with them — and all three
+  // money modules together, because an invoice is raised against a live
+  // price list and refuses without one.
   const { app } = portal({ seed: { ...SEED, invoices: [{ ...INVOICE }], payments: [] } });
 
   const link = await call(app, 'POST', '/api/invoices/INV-2026-0001/pay-link', { as: 'accounts' });
-  assert.equal(link.status, 503);
-  assert.equal(link.body.code, 'OUT_OF_PHASE');
+  assert.equal(link.status, 201, JSON.stringify(link.body));
 
   const hook = await webhook(app, '{}', 'whatever');
-  assert.equal(hook.status, 503);
-  assert.equal(hook.body.code, 'OUT_OF_PHASE');
+  assert.equal(hook.status, 400, 'an unsigned webhook should be refused, not held back');
 });
