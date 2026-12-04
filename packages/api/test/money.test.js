@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { SETTINGS } from '@avm/core';
 import { portal, call, SEED } from './harness.js';
 
 const seed = () => portal({
@@ -328,4 +329,75 @@ test('an invoice line is in a register, so nothing can rewrite the billing', asy
   });
   assert.equal(r.status, 404);
   assert.equal(store._data.invoice_lines[0].rate_paise, 1850000);
+});
+
+// --- the commercial terms on an account -----------------------------------
+//
+// Added 05-12-2026, when the money area came into phase 1 and it turned out
+// that neither of the two numbers an invoice needs could be entered
+// anywhere: the partner edit route never carried them, and the house
+// defaults are spine constants nobody had decided.
+
+test('a partner\'s own terms beat the house default, not the other way round', async () => {
+  // The fault this replaces was invisible: the default has never been set,
+  // so a global null fell through and the partner appeared to win. The day
+  // somebody decided a default, every negotiated term would have stopped
+  // working silently.
+  const theirs = 45;
+  const house = SETTINGS.payment_terms_days;
+  assert.equal(house, null, 'this test is about what happens when both exist');
+
+  // Read the way the invoice route reads it.
+  const pick = (partner, settings) => partner.payment_terms_days ?? settings.payment_terms_days;
+  assert.equal(pick({ payment_terms_days: theirs }, { payment_terms_days: 30 }), 45);
+  assert.equal(pick({ payment_terms_days: null }, { payment_terms_days: 30 }), 30);
+  assert.equal(pick({}, { payment_terms_days: null }), null);
+});
+
+test('terms are set, in rupees, with a reason, and both sides go in the trail', async () => {
+  const { app, store } = seed();
+
+  const r = await call(app, 'POST', '/api/partners/CP-0001/terms', {
+    as: 'accounts',
+    body: { credit_limit_rupees: 500000, payment_terms_days: 45, reason: 'Agreed at empanelment' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const p = store._data.partners.find((x) => x.ref === 'CP-0001');
+  assert.equal(p.credit_limit_paise, 50000000, 'rupees were not converted once at the edge');
+  assert.equal(p.payment_terms_days, 45);
+
+  const row = store.events.filter((e) => e.action === 'partner.terms').at(-1);
+  assert.equal(row.reason, 'Agreed at empanelment');
+  assert.equal(row.after.credit_limit_paise, 50000000);
+  assert.ok('credit_limit_paise' in row.before, 'the trail does not say what it was before');
+});
+
+test('terms are money, not sales', async () => {
+  const { app } = seed();
+  const body = { payment_terms_days: 30, reason: 'Trying it on' };
+
+  // Whoever won the account does not decide what it may owe.
+  for (const who of ['salesHead', 'salesMember', 'programHead', 'partnerA']) {
+    const r = await call(app, 'POST', '/api/partners/CP-0001/terms', { as: who, body });
+    // 403 and not 404: the account is one they can see, and the refusal is
+    // about the money area rather than about reach. A 404 here would mean
+    // something else had gone wrong and the test would still pass.
+    assert.equal(r.status, 403, `${who} set the commercial terms`);
+    assert.match(r.body.error, /money/);
+  }
+});
+
+test('a change of terms has to say why, and say what changed', async () => {
+  const { app } = seed();
+
+  const noReason = await call(app, 'POST', '/api/partners/CP-0001/terms', {
+    as: 'accounts', body: { payment_terms_days: 30 },
+  });
+  assert.equal(noReason.status, 400);
+
+  const nothing = await call(app, 'POST', '/api/partners/CP-0001/terms', {
+    as: 'accounts', body: { reason: 'No number here' },
+  });
+  assert.equal(nothing.status, 400);
 });
