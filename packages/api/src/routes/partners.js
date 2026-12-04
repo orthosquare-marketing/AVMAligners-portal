@@ -16,6 +16,15 @@ import { z } from 'zod';
 import { creditOf } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
+import { MOST_WE_SEND } from '../leegality.js';
+
+/**
+ * Who the trail says acted when Leegality did.
+ *
+ * Not a person. A paper signed at midnight by somebody outside this company
+ * did not involve whoever last opened the account.
+ */
+const GATEWAY_ACTOR = { id: 'leegality', role: 'gateway', name: 'Leegality (webhook)' };
 
 const validate = (schema) => (req, res, next) => {
   const r = schema.safeParse(req.body);
@@ -45,8 +54,133 @@ const newPartner = z.object({
 // never be changed here is the state: that is the /state route alone.
 const editPartner = newPartner.partial().omit({ type: true });
 
+/**
+ * A signed paper, collected and filed.
+ *
+ * Reached two ways — a webhook from Leegality, and a person pressing "check
+ * now" when no webhook arrived — so it is written once. The second exists
+ * because a webhook that never comes leaves an account stuck in onboarding
+ * with no way forward from inside the portal, and "ring the vendor" is not
+ * a way forward.
+ *
+ * Idempotent on purpose. A webhook can arrive twice, and a person can press
+ * check after one already did. The second pass finds the row already signed
+ * and changes nothing, rather than filing the same PDF again.
+ */
+async function collectSigned(req, { documentId, signerName }) {
+  const gateway = req.app.locals.leegality;
+  const partner = await req.db.findOne('partners', { 'esigns.document_id': documentId });
+  if (!partner) return { missing: true };
+
+  const row = (partner.esigns ?? []).find((e) => e.document_id === documentId);
+  if (!row) return { missing: true };
+  if (row.state === 'signed') return { already: true, partner, row };
+
+  const pdf = await gateway.signedPdf(documentId);
+  if (!pdf) return { notReady: true, partner, row };
+
+  // The signed copy goes into the same file store as every other partner
+  // paper, so there is one place a paper lives and one set of rules about
+  // how long it is kept.
+  const fileId = `esign-${documentId}`;
+  const { Readable } = await import('node:stream');
+  const written = await req.files.put(fileId, Readable.from(pdf), {
+    filename: `${partner.ref}-${row.paper}-signed.pdf`,
+    contentType: 'application/pdf',
+    metadata: { kind: 'partner_doc', partner_id: String(partner._id) },
+  });
+
+  const now = new Date();
+  await req.db.insert('files', {
+    _id: fileId,
+    kind: 'partner_doc',
+    filename: `${partner.ref}-${row.paper}-signed.pdf`,
+    content_type: 'application/pdf',
+    size_bytes: written.size,
+    sha256: written.sha256,
+    note: `Signed through Leegality (${documentId})`,
+    partner_id: String(partner._id),
+    case_id: null,
+    dentist_id: null,
+    state: 'uploaded',
+    state_changed_at: now,
+    state_changed_by: 'leegality',
+    created_at: now,
+    created_by: 'leegality',
+    updated_at: now,
+    updated_by: 'leegality',
+  });
+
+  const esigns = (partner.esigns ?? []).map((e) => (e.document_id === documentId
+    ? { ...e, state: 'signed', signed_at: now, signed_by_name: signerName ?? null, file_id: fileId }
+    : e));
+
+  // The paper itself. `documents_complete` has always read these two fields;
+  // what changes is what is in them — the id of a signed PDF with an audit
+  // trail behind it, rather than whatever somebody typed.
+  await req.db.update('partners', { _id: partner._id }, {
+    esigns,
+    [row.paper]: fileId,
+    updated_at: now,
+    updated_by: 'leegality',
+  });
+
+  return { partner, row, fileId, signed: true };
+}
+
 export function partnerRoutes() {
   const r = Router();
+
+  /**
+   * Leegality telling us a paper was signed.
+   *
+   * No session: the caller is Leegality. What stands in for one is `mac` in
+   * the body — a hex HMAC-SHA1 of the document id, keyed with this
+   * account's Private Salt. It is a field and not a header, which is their
+   * design, not ours; what matters is that an unsigned callback is refused
+   * before anything in the body is believed.
+   *
+   * Mounted before withScope deliberately: there is no user to build a
+   * scope from. It reads nothing it was given except the document id, and
+   * the signed file comes from asking Leegality for it.
+   */
+  r.post('/esign/webhook', needsModule('M05'), async (req, res, next) => {
+    try {
+      const gateway = req.app.locals.leegality;
+      if (!gateway?.configured()) {
+        return res.status(503).json({ error: 'Leegality is not set up on this deployment.' });
+      }
+
+      const documentId = req.body?.document?.documentId;
+      const mac = req.body?.mac;
+      if (!documentId || !gateway.signed(documentId, mac)) {
+        return res.status(400).json({ error: 'Refused.' });
+      }
+      if (req.body?.eventType !== 'SIGNED') {
+        return res.json({ ok: true, ignored: `event is ${req.body?.eventType ?? 'unknown'}` });
+      }
+
+      const out = await collectSigned(req, {
+        documentId, signerName: req.body?.invitee?.inviteeName,
+      });
+      if (out.missing) {
+        // A document this portal never sent. Said in the trail and nowhere
+        // else: it is not ours to file against anybody.
+        await req.audit('partner.esign_unknown', 'partner', documentId, {
+          actor: GATEWAY_ACTOR,
+        });
+        return res.json({ ok: true, ignored: 'no paper of ours has that id' });
+      }
+      if (out.already) return res.json({ ok: true, already: true });
+      if (out.notReady) return res.json({ ok: true, ignored: 'not signed yet' });
+
+      await req.audit('partner.esign_signed', 'partner', out.partner.ref, {
+        actor: GATEWAY_ACTOR,
+        after: { paper: out.row.paper, document_id: documentId, file_id: out.fileId },
+      });
+      res.json({ ok: true, paper: out.row.paper, file_id: out.fileId });
+    } catch (e) { next(e); }
+  });
 
   r.use(needsModule('M05'), withScope('partners'));
 
@@ -124,6 +258,162 @@ export function partnerRoutes() {
    * same as approving it, and it deliberately does not make the account live.
    * Recording who reviewed it is what makes the next step attributable.
    */
+  /**
+   * Send a paper out to be signed.
+   *
+   * The draft is a PDF already uploaded against this partner — the same
+   * partner_doc upload path as every other paper — named here by its file
+   * id. It is read out of the file store, base64-encoded and handed to
+   * Leegality, which is the one place in this portal a whole file sits in
+   * memory: their API takes the document inside a JSON body and there is no
+   * streaming alternative. Hence the cap, which is well under their 15 MB,
+   * because base64 adds a third again and two of these at once on a 512 MB
+   * instance is the instance.
+   *
+   * One paper may be out for signature at a time. Sending the agreement
+   * twice would leave two documents live and two signed copies arriving,
+   * and nothing to say which one the account went live on.
+   */
+  r.post('/:ref/esign',
+    authorize('partners', 'update'),
+    validate(z.object({
+      paper: z.enum(['agreement', 'nda']),
+      file_id: z.string().min(1),
+      signer_name: z.string().min(2).max(255),
+      signer_email: z.string().email().optional(),
+      signer_phone: z.string().min(8).max(20).optional(),
+    }).refine((v) => v.signer_email || v.signer_phone, {
+      message: 'A signer needs an email address or a phone number.',
+    })),
+    async (req, res, next) => {
+      try {
+        const gateway = req.app.locals.leegality;
+        if (!gateway?.configured()) {
+          return res.status(503).json({ error: 'Leegality is not set up on this deployment.' });
+        }
+
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+
+        const out = (partner.esigns ?? []).find(
+          (e) => e.paper === req.body.paper && e.state === 'sent',
+        );
+        if (out) {
+          return res.status(409).json({
+            error: `The ${req.body.paper} is already out for signature.`,
+            code: 'ALREADY_SENT',
+            document_id: out.document_id,
+          });
+        }
+
+        // The draft has to be this partner's own paper, not any file whose
+        // id somebody happens to know.
+        const draft = await req.db.findOne('files', {
+          _id: req.body.file_id, partner_id: String(partner._id), kind: 'partner_doc',
+        });
+        if (!draft) return notYours(res);
+        if (draft.content_type !== 'application/pdf') {
+          return res.status(415).json({ error: 'Only a PDF can be sent for signature.' });
+        }
+        if ((draft.size_bytes ?? 0) > MOST_WE_SEND) {
+          return res.status(413).json({
+            error: `A paper sent for signature must be under ${Math.floor(MOST_WE_SEND / (1024 * 1024))} MB.`,
+          });
+        }
+
+        const held = await req.files.get(req.body.file_id);
+        if (!held) return res.status(404).json({ error: 'The draft is no longer in the file store.' });
+        const chunks = [];
+        for await (const chunk of held.stream) chunks.push(chunk);
+        const pdf = Buffer.concat(chunks);
+
+        const sent = await gateway.send({
+          name: `${partner.ref} ${req.body.paper}`,
+          pdfBase64: pdf.toString('base64'),
+          irn: `${partner.ref}:${req.body.paper}`,
+          invitees: [{
+            name: req.body.signer_name,
+            email: req.body.signer_email,
+            phone: req.body.signer_phone,
+          }],
+        });
+
+        const now = new Date();
+        await req.db.update('partners', { _id: partner._id }, {
+          esigns: [...(partner.esigns ?? []), {
+            paper: req.body.paper,
+            document_id: sent.documentId,
+            state: 'sent',
+            sent_at: now,
+            sent_by: req.user.id,
+            sandbox: Boolean(gateway.sandbox),
+          }],
+          updated_at: now,
+          updated_by: req.user.id,
+        });
+
+        // The trail says what was sent to whom. Not the signing URL: it is
+        // a bearer link to a document, and an audit trail is read by more
+        // people than the ones who may open it.
+        await req.audit('partner.esign_sent', 'partner', partner.ref, {
+          after: {
+            paper: req.body.paper,
+            document_id: sent.documentId,
+            signer: req.body.signer_name,
+            sandbox: Boolean(gateway.sandbox),
+          },
+        });
+
+        res.status(201).json({
+          document_id: sent.documentId,
+          sandbox: Boolean(gateway.sandbox),
+          invitees: sent.invitees,
+        });
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * Ask Leegality now, rather than waiting to be told.
+   *
+   * A webhook that never arrives — not configured, blocked, or not on this
+   * plan — would otherwise leave an account stuck in onboarding with no way
+   * forward from inside the portal. This is that way forward, and it runs
+   * the same collection the webhook does.
+   */
+  r.post('/:ref/esign/check',
+    authorize('partners', 'update'),
+    async (req, res, next) => {
+      try {
+        const gateway = req.app.locals.leegality;
+        if (!gateway?.configured()) {
+          return res.status(503).json({ error: 'Leegality is not set up on this deployment.' });
+        }
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+
+        const waiting = (partner.esigns ?? []).filter((e) => e.state === 'sent');
+        if (!waiting.length) return res.json({ checked: 0, signed: [] });
+
+        const signed = [];
+        for (const row of waiting) {
+          let out;
+          try {
+            out = await collectSigned(req, { documentId: row.document_id });
+          } catch {
+            // Not signed yet is an error from Leegality, not a fault here.
+            continue;
+          }
+          if (out?.signed) {
+            signed.push({ paper: out.row.paper, file_id: out.fileId });
+            await req.audit('partner.esign_signed', 'partner', partner.ref, {
+              after: { paper: out.row.paper, document_id: row.document_id, file_id: out.fileId },
+            });
+          }
+        }
+        res.json({ checked: waiting.length, signed });
+      } catch (e) { next(e); }
+    });
+
   r.post('/:ref/review',
     authorize('partners', 'approve'),
     validate(z.object({ note: z.string().optional() })),

@@ -109,9 +109,32 @@ export const Partner = model('Partner', 'partners', {
   sourced_desk: { type: String, default: null },
   nurtured_by: { type: [String], default: [] },
   credit_desks: { type: [String], default: [] },
+  // Papers sent out for signature, one row per paper per attempt.
+  //
+  // A row rather than a pair of fields per paper, because a paper can be
+  // sent, left unsigned, and sent again — and the history of that is the
+  // part somebody asks about later. `document_id` is Leegality's handle and
+  // is how a webhook finds its way back here; `file_id` is the signed PDF
+  // once it is ours, in the same file store as every other partner paper.
+  esigns: {
+    type: [{
+      _id: false,
+      paper: { type: String, enum: ['agreement', 'nda'], required: true },
+      document_id: { type: String, required: true },
+      state: { type: String, enum: ['sent', 'signed', 'abandoned'], default: 'sent' },
+      sent_at: { type: Date, required: true },
+      sent_by: { type: String, required: true },
+      signed_at: { type: Date, default: null },
+      signed_by_name: { type: String, default: null },
+      file_id: { type: String, default: null },
+      sandbox: { type: Boolean, default: true },
+    }],
+    default: [],
+  },
 }, [
   [{ territory: 1, state: 1 }],                // the sales head's partner list
   [{ name: 'text', city: 'text' }],            // the search box
+  [{ 'esigns.document_id': 1 }],               // a webhook finding its partner
 ]);
 
 export const Dentist = model('Dentist', 'dentists', {

@@ -172,11 +172,32 @@ export function memoryStore(seed = {}) {
     return Array.isArray(value) ? value.includes(cond) : value === cond;
   };
 
+  /**
+   * A field, by name or by dotted path.
+   *
+   * `esigns.document_id` in MongoDB reaches into every element of the array
+   * and matches if any one of them has that value. Without this the fourth
+   * divergence between the two stores would have been a webhook that found
+   * its partner in production and found nobody in development — the wrong
+   * way round again, and the hardest way round to notice.
+   */
+  const reach = (doc, path) => {
+    if (!path.includes('.')) return doc?.[path];
+    const [head, ...rest] = path.split('.');
+    const next = doc?.[head];
+    const tail = rest.join('.');
+    if (Array.isArray(next)) {
+      const found = next.map((el) => reach(el, tail)).filter((v) => v !== undefined);
+      return found.length ? found : undefined;
+    }
+    return reach(next, tail);
+  };
+
   const matches = (doc, query) =>
     Object.entries(query).every(([key, cond]) => {
       if (key === '$or') return cond.some((q) => matches(doc, q));
       if (key === '_scope_denied') return false;
-      return matchValue(doc[key], cond);
+      return matchValue(reach(doc, key), cond);
     });
 
   return {
