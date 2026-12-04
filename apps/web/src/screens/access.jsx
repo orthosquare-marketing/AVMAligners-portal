@@ -12,7 +12,7 @@ import React, { useEffect, useState } from 'react';
 
 import { get, post } from '../api.js';
 import { t, roleName, moduleName, areaName } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const LEVEL_WORD = { 0: 'ui.levelNone', 1: 'ui.levelView', 2: 'ui.levelEdit', 3: 'ui.levelFull' };
 const levelWord = (n) => t(LEVEL_WORD[n] ?? 'ui.levelNone');
@@ -94,12 +94,14 @@ export function Users({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.nothingYet')}</div>}
 
       {managing && (
-        <ManageUser
-          user={rows.find((u) => u._id === managing)}
-          me={me}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setManaging(null)}
-        />
+        <Opened what={managing}>
+          <ManageUser
+            user={rows.find((u) => u._id === managing)}
+            me={me}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setManaging(null)}
+          />
+        </Opened>
       )}
     </>
   );

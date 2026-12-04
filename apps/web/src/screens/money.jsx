@@ -21,7 +21,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Moves the invoice lifecycle allows, by role. */
 const INVOICE_MOVES = {
@@ -316,13 +316,15 @@ export function Invoices({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noInvoicesYet')}</div>}
 
       {open && (
-        <OneInvoice
-          invoice={rows.find((i) => i.ref === open)}
-          role={role}
-          caseRef={caseRef}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneInvoice
+            invoice={rows.find((i) => i.ref === open)}
+            role={role}
+            caseRef={caseRef}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );

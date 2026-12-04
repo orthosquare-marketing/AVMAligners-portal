@@ -18,7 +18,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const OUTCOMES = [
   { key: 'no_answer', word: 'ui.outcome_no_answer' },
@@ -209,13 +209,15 @@ export function Leads({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noLeadsYet')}</div>}
 
       {open && (
-        <OneLead
-          lead={rows.find((l) => l._id === open)}
-          role={role}
-          lists={me?.lists}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneLead
+            lead={rows.find((l) => l._id === open)}
+            role={role}
+            lists={me?.lists}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );
@@ -1031,12 +1033,14 @@ export function Tickets({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noTicketsYet')}</div>}
 
       {open && (
-        <OneTicket
-          ticket={rows.find((k) => k.ref === open)}
-          role={role}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneTicket
+            ticket={rows.find((k) => k.ref === open)}
+            role={role}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );

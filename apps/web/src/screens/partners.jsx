@@ -19,7 +19,7 @@ import React, { useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
-import { useRows, Table, Field, Refusal, Done, state, MASK } from '../common.jsx';
+import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const TYPE_KEY = {
   distributor: 'ui.distributor',
@@ -297,12 +297,14 @@ export function Onboarding({ me }) {
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noOnboardings')}</div>}
 
       {open && (
-        <OneOnboarding
-          partner={rows.find((p) => p.ref === open)}
-          me={me}
-          onChanged={(message) => { setNote(message); reload(); }}
-          onClose={() => setOpen(null)}
-        />
+        <Opened what={open}>
+          <OneOnboarding
+            partner={rows.find((p) => p.ref === open)}
+            me={me}
+            onChanged={(message) => { setNote(message); reload(); }}
+            onClose={() => setOpen(null)}
+          />
+        </Opened>
       )}
     </>
   );

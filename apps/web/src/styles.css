@@ -1273,3 +1273,32 @@ button.small { padding: 5px 10px; font-size: 13px; }
   .filters label, .filters select, .filters input { width: 100%; }
   .bars li { grid-template-columns: minmax(70px, 40%) 1fr auto; }
 }
+
+/* The panel a row opens into.
+ *
+ * It scrolls itself into view, and this is what stops it arriving underneath
+ * the sticky bar at the top — scroll-margin is the browser's own way to say
+ * "leave this much room above me", and it costs nothing when nothing is
+ * scrolling. A role view adds a banner between the bar and the work, so that
+ * row's height comes off the same reckoning.
+ *
+ * The outline is removed because focus is moved here to carry the keyboard
+ * and the screen reader down with the eye, not to draw a box: the panel is
+ * already the only thing on screen. Everything inside it keeps its own
+ * focus ring, which is the one that matters.
+ */
+.opened {
+  scroll-margin-top: calc(var(--topbar) + 12px);
+}
+
+.shell.viewing .opened {
+  scroll-margin-top: calc(var(--topbar) + 96px);
+}
+
+.opened:focus { outline: none; }
+
+/* Somebody who has asked their system for less motion gets no smooth scroll
+ * anywhere, whatever any script asks for. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
