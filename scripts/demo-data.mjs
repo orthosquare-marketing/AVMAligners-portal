@@ -195,8 +195,24 @@ const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
     partner_id: String(partner._id),
     name,
     registration_number: `DEMO-DC-${4000 + i}`,
-    clinic: `${partner.name} — ${['Andheri', 'Bandra', 'Koramangala', 'Adyar', 'Rohini'][i % 5]}`,
+    state_council: ['Maharashtra', 'Karnataka', 'Tamil Nadu', 'Delhi', 'Gujarat'][i % 5],
+    // The ninth is a visiting consultant with no clinic of their own, so the
+    // sample data has one of each shape rather than nine of the same.
+    practice_type: i === 8 ? 'visiting_consultant' : 'own_clinic',
+    mobile: `+91 90000 ${String(20000 + i).slice(-5)}`,
+    email: `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@example.com`,
+    clinic: i === 8
+      ? null
+      : `${partner.name} — ${['Andheri', 'Bandra', 'Koramangala', 'Adyar', 'Rohini'][i % 5]}`,
     city: partner.city,
+    pin_code: ['400053', '400050', '560034', '600020', '110085'][i % 5],
+    consent: true,
+    consent_at: day(101),
+    // Approved, which means somebody checked the council number. The sample
+    // data says who and when, because an approval with neither is the thing
+    // this portal exists to stop.
+    registration_verified_at: day(100),
+    registration_verified_by: 'demo',
     ...lived('active', day(100)), ...stamp(day(100)),
   };
 }));

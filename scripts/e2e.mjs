@@ -173,13 +173,78 @@ check('a live account is not edited through the onboarding door',
 const partnerId = partner.data._id;
 
 const dentist = await call('POST', '/dentists', {
-  token, body: { name: `Dr. E2E ${tag}`, clinic: 'E2E Clinic', city: 'Mumbai' },
+  token,
+  body: {
+    name: `Dr. E2E ${tag}`, registration_number: `E2E-${tag}`, state_council: 'Maharashtra',
+    mobile: '+91 90000 90000', email: `dr.e2e.${tag.toLowerCase()}@example.com`,
+    clinic: 'E2E Clinic', city: 'Mumbai', pin_code: '400001', consent: true,
+  },
 });
 // Super Admin has no partner of its own, so this is refused by scope — which
 // is itself the right answer and worth checking.
 check('a dentist cannot be filed without a partner to file it against',
   dentist.status === 201 || dentist.status === 400 || dentist.status === 404,
   dentist.data);
+
+// A dentist without a registration number is refused before scope is even
+// consulted: it is the one field that is never optional, because this is the
+// person who seals the medicolegal approval.
+const noRegistration = await call('POST', '/dentists', {
+  token,
+  body: {
+    name: `Dr. No Reg ${tag}`, mobile: '+91 90000 90001',
+    email: `noreg.${tag.toLowerCase()}@example.com`, clinic: 'Nowhere', consent: true,
+  },
+});
+check('a dentist with no council registration is refused',
+  noRegistration.status === 400, noRegistration.status);
+
+// Where the sample partner logins exist, the whole road is walked: proposed
+// by the partner, checked and approved by Admin, and never by the partner.
+const partnerToken = await signIn('coastal@example.com', PASSWORD);
+if (!partnerToken) {
+  skip('the dentist approval road', 'this portal has no sample partner login to sign in as');
+} else {
+  const proposed = await call('POST', '/dentists', {
+    token: partnerToken,
+    body: {
+      name: `Dr. Proposed ${tag}`, registration_number: `E2E-P-${tag}`,
+      state_council: 'Tamil Nadu', mobile: '+91 90000 90002',
+      email: `proposed.${tag.toLowerCase()}@example.com`,
+      clinic: 'Coastal Chair', city: 'Chennai', pin_code: '600001', consent: true,
+    },
+  });
+  check('a partner proposes a dentist, who starts proposed and not active',
+    proposed.status === 201 && proposed.data?.state === 'proposed', proposed.data);
+
+  const ref = proposed.data?.ref;
+  if (ref) {
+    const selfApprove = await call('POST', `/dentists/${ref}/state`, {
+      token: partnerToken, body: { to: 'active' },
+    });
+    check('and cannot approve their own dentist',
+      [403, 409].includes(selfApprove.status), selfApprove.status);
+
+    const early = await call('POST', `/dentists/${ref}/state`, {
+      token, body: { to: 'active' },
+    });
+    check('nor can anybody else before the registration is checked',
+      early.status === 409, early.data);
+
+    const checked = await call('POST', `/dentists/${ref}/registration-checked`, {
+      token, body: { note: 'Checked against the state council register' },
+    });
+    check('the registration check is recorded against a person and a time',
+      checked.status === 200 && Boolean(checked.data?.registration_verified_at),
+      checked.data);
+
+    const approved = await call('POST', `/dentists/${ref}/state`, {
+      token, body: { to: 'active' },
+    });
+    check('and then the dentist is approved',
+      approved.status === 200 && approved.data?.state === 'active', approved.data);
+  }
+}
 
 // --- files ----------------------------------------------------------------
 // Six places in the portal said "file" and stored a string until 03-12-2026.

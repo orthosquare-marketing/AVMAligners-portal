@@ -128,7 +128,18 @@ export function mongoStore(models) {
 export function memoryStore(seed = {}) {
   const data = {};
   for (const [k, v] of Object.entries(seed)) data[k] = v.map((d) => ({ ...d }));
-  const seqs = {};
+
+  // The reference counters, taken from the seed like everything else.
+  //
+  // These used to start empty whatever the seed said, because this store
+  // kept them in a map of its own while the real one keeps them in a
+  // collection. So a seed could hold DR-00001 and the first reference handed
+  // out here was DR-00001 as well — two records with one reference, in the
+  // store used by every test. The two stores now read the counters from the
+  // same place.
+  const seqs = Object.fromEntries(
+    (seed.sequences ?? []).map((row) => [row.key, row.next ?? 0]),
+  );
 
   const rows = (c) => (data[c] ??= []);
 

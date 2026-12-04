@@ -270,19 +270,148 @@ test('a partner does not see its credit limit as a number it can act on', async 
 
 // --- dentists: records, not logins ----------------------------------------
 
-test('a dentist is a record the partner keeps, with no login anywhere', async () => {
+test('the partner proposes a dentist and cannot make them active', async () => {
   const { app } = seed();
   const made = await call(app, 'POST', '/api/dentists', {
     as: 'partnerA',
-    body: { name: 'Dr. C. Iyer', registration_number: 'TN-9988', clinic: 'Dentique', city: 'Chennai' },
+    body: {
+      name: 'Dr. C. Iyer', registration_number: 'TN-9988', state_council: 'Tamil Nadu',
+      mobile: '+91 90000 11111', email: 'Iyer@Example.com',
+      clinic: 'Dentique', city: 'Chennai', pin_code: '600001', consent: true,
+    },
   });
-  assert.equal(made.status, 201);
+  assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.match(made.body.ref, /^DR-\d{5}$/);
-  assert.equal(made.body.state, 'active');
-  // Nothing about a password, an email or an invitation.
-  assert.ok(!('email' in made.body));
+  // Proposed, not active: approving one means somebody checked the council
+  // number, and a partner checking its own paperwork is not a check.
+  assert.equal(made.body.state, 'proposed');
+  assert.equal(made.body.email, 'iyer@example.com');
+  assert.ok(made.body.consent_at, 'consent was recorded with no time on it');
+
+  // Still never a password.
   assert.ok(!('password_hash' in made.body));
   assert.ok(!('temporary_password' in made.body));
+
+  const self = await call(app, 'POST', `/api/dentists/${made.body.ref}/state`, {
+    as: 'partnerA', body: { to: 'active' },
+  });
+  assert.ok([403, 409].includes(self.status), `a partner activated its own dentist (${self.status})`);
+});
+
+test('a dentist needs a registration number, a council and a way to be reached', async () => {
+  const { app } = seed();
+  const thin = await call(app, 'POST', '/api/dentists', {
+    as: 'partnerA',
+    body: { name: 'Dr. Nobody', clinic: 'Somewhere', consent: true },
+  });
+  assert.equal(thin.status, 400);
+});
+
+test('a visiting consultant needs no clinic, and still needs a registration', async () => {
+  const { app } = seed();
+
+  const noClinic = await call(app, 'POST', '/api/dentists', {
+    as: 'partnerA',
+    body: {
+      name: 'Dr. V. Rao', registration_number: 'KA-4455', state_council: 'Karnataka',
+      mobile: '+91 90000 22222', email: 'rao@example.com', consent: true,
+    },
+  });
+  assert.equal(noClinic.status, 400, 'a dentist with a clinic was let through without naming it');
+
+  const visiting = await call(app, 'POST', '/api/dentists', {
+    as: 'partnerA',
+    body: {
+      name: 'Dr. V. Rao', registration_number: 'KA-4455', state_council: 'Karnataka',
+      practice_type: 'visiting_consultant',
+      mobile: '+91 90000 22222', email: 'rao@example.com',
+      clinic_address: '12 MG Road, Bengaluru', pin_code: '560001', consent: true,
+    },
+  });
+  assert.equal(visiting.status, 201, JSON.stringify(visiting.body));
+});
+
+test('Admin approves a dentist, and only after the registration is checked', async () => {
+  const { app, store } = seed();
+  const made = await call(app, 'POST', '/api/dentists', {
+    as: 'partnerA',
+    body: {
+      name: 'Dr. A. Shah', registration_number: 'GJ-1122', state_council: 'Gujarat',
+      mobile: '+91 90000 33333', email: 'shah@example.com',
+      clinic: 'Shah Dental', city: 'Surat', pin_code: '395003', consent: true,
+    },
+  });
+  const ref = made.body.ref;
+
+  const early = await call(app, 'POST', `/api/dentists/${ref}/state`, {
+    as: 'admin', body: { to: 'active' },
+  });
+  assert.equal(early.status, 409, 'approved without anybody checking the number');
+  assert.match(early.body.error, /confirmed this registration number/i);
+
+  // The partner cannot sign off their own dentist's credentials either.
+  const partnerCheck = await call(app, 'POST', `/api/dentists/${ref}/registration-checked`, {
+    as: 'partnerA', body: {},
+  });
+  assert.equal(partnerCheck.status, 403);
+
+  const checked = await call(app, 'POST', `/api/dentists/${ref}/registration-checked`, {
+    as: 'admin', body: { note: 'Verified on the Gujarat council site' },
+  });
+  assert.equal(checked.status, 200);
+
+  const approved = await call(app, 'POST', `/api/dentists/${ref}/state`, {
+    as: 'admin', body: { to: 'active' },
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.state, 'active');
+
+  // Changing the number afterwards undoes the check and the approval: a
+  // dentist approved on one registration must not practise on another.
+  const swapped = await call(app, 'POST', `/api/dentists/${ref}`, {
+    as: 'partnerA', body: { registration_number: 'GJ-9999' },
+  });
+  assert.equal(swapped.status, 200);
+  const row = store._data.dentists.find((d) => d.ref === ref);
+  assert.equal(row.state, 'proposed', 'a swapped registration number kept the approval');
+  assert.equal(row.registration_verified_at, null);
+});
+
+test('the program head escalates an approval, and still cannot give it', async () => {
+  const { app, store } = seed();
+  const made = await call(app, 'POST', '/api/dentists', {
+    as: 'partnerA',
+    body: {
+      name: 'Dr. W. Aiting', registration_number: 'MH-7788', state_council: 'Maharashtra',
+      mobile: '+91 90000 44444', email: 'waiting@example.com',
+      clinic: 'Aiting Dental', city: 'Pune', pin_code: '411001', consent: true,
+    },
+  });
+  const ref = made.body.ref;
+
+  const pushed = await call(app, 'POST', `/api/dentists/${ref}/escalate`, {
+    as: 'programHead', body: { reason: 'Partner has four patients waiting on this chair' },
+  });
+  assert.equal(pushed.status, 200, JSON.stringify(pushed.body));
+  const row = store._data.dentists.find((d) => d.ref === ref);
+  assert.ok(row.escalated_at);
+  assert.equal(row.escalated_by, 'u-20');
+
+  // She raised it. She still cannot approve it.
+  const herself = await call(app, 'POST', `/api/dentists/${ref}/state`, {
+    as: 'programHead', body: { to: 'active' },
+  });
+  assert.ok([403, 409].includes(herself.status), `the program head approved a dentist (${herself.status})`);
+
+  // And Management, who press nothing, can see that it is waiting.
+  const seen = await call(app, 'GET', `/api/dentists/${ref}`, { as: 'management' });
+  assert.equal(seen.status, 200);
+  assert.ok(seen.body.escalated_at, 'Management could not see the escalation');
+
+  const partnerPush = await call(app, 'POST', `/api/dentists/${ref}/escalate`, {
+    as: 'partnerA', body: { reason: 'We would like this sooner please' },
+  });
+  assert.equal(partnerPush.status, 403);
 });
 
 test('one partner cannot see another partner dentists', async () => {

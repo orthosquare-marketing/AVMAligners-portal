@@ -34,6 +34,21 @@ export const GUARDS = {
       ? allow()
       : g('The sales owner has not accepted this lead yet, so it cannot be handed over.'),
 
+  // --- dentists ------------------------------------------------------------
+
+  // Approving a dentist is saying their Dental Council registration is real.
+  // There is no national register to call, so a person checks it and records
+  // that they did; this guard is what makes that step unskippable rather
+  // than merely expected.
+  registration_checked: (rec) => {
+    if (!rec?.registration_number) {
+      return g('This dentist has no registration number on file, so there is nothing to check.');
+    }
+    return rec?.registration_verified_at
+      ? allow()
+      : g('Nobody has confirmed this registration number yet. Check it against the state council first.');
+  },
+
   // --- partners ------------------------------------------------------------
 
   onboarding_reviewed: (rec) =>

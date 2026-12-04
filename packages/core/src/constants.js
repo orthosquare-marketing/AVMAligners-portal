@@ -353,6 +353,16 @@ export const LEAD_SOURCES = [
   'other',
 ];
 
+/**
+ * How a dentist practises.
+ *
+ * Decided 03-12-2026. A visiting consultant has no clinic of their own, and
+ * a form that insists on one turns them away at the door. The registration
+ * number is compulsory for all three, because it belongs to the person and
+ * not to the premises.
+ */
+export const PRACTICE_TYPES = ['own_clinic', 'visiting_consultant', 'other_clinic'];
+
 /** What kind of business the enquiry is. Asked on the qualifying call. */
 export const BUSINESS_TYPES = [
   'distributor', 'dental_clinic', 'dental_chain', 'lab', 'other',
@@ -416,10 +426,17 @@ export const LIFECYCLES = {
 
   // A dentist is a record, not a user. It exists so a case has a treating
   // dentist on it. It never has a login.
+  // A dentist is proposed by the partner who found them and approved by
+  // Admin — decided 03-12-2026. Approving means somebody at our end has
+  // checked the Dental Council registration number is real, because this is
+  // the person who seals the medicolegal approval. There is no national
+  // lookup for it, so a human does it and says so.
   dentist: {
-    start: 'active',
-    states: ['active', 'inactive'],
+    start: 'proposed',
+    states: ['proposed', 'active', 'inactive', 'declined'],
     moves: [
+      { from: ['proposed'], to: 'active', by: ['admin'], needs: ['registration_checked'] },
+      { from: ['proposed'], to: 'declined', by: ['admin'], needs: ['reason_given'] },
       { from: ['active'], to: 'inactive', by: ['partner', 'admin'] },
       { from: ['inactive'], to: 'active', by: ['partner', 'admin'] },
     ],
