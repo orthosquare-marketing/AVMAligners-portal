@@ -4,6 +4,7 @@
 //   node scripts/demo-data.mjs --remove     take it out again
 //   node scripts/demo-data.mjs --logins     a demo login per role nobody holds
 //   node scripts/demo-data.mjs --attach     hand it to the logins there now
+//   node scripts/demo-data.mjs --verify     does it all tally? changes nothing
 //   node scripts/demo-data.mjs --check      build every row, write nothing
 //
 // Everything here is invented. Not one of these patients, dentists, partners
@@ -48,12 +49,15 @@ const attaching = args.includes('--attach');
 // repository: it is read from DEMO_PASSWORD in the environment, the same way
 // the first Super Admin's is, and the log says only which emails were made.
 const issuing = args.includes('--logins');
+// --verify answers "does it tally?" and changes nothing. It is the last step
+// of every pass that moves records, and can be run on its own afterwards.
+const verifying = args.includes('--verify');
 // --check builds every row and validates it against its model without a
 // database. It exists because half a run is the worst outcome here: the
 // register rows written before the bad row cannot be deleted afterwards.
 // One wrong state used to mean exactly that, found only in CI.
 const checking = args.includes('--check');
-const confirmed = args.includes('--yes') || removing || checking || attaching || issuing;
+const confirmed = args.includes('--yes') || removing || checking || attaching || issuing || verifying;
 
 if (!confirmed) {
   console.error(`
@@ -123,7 +127,8 @@ if (checking) {
 
 const dbName = checking ? 'nothing (--check)' : mongoose.connection.name;
 const doing = removing ? 'Removing from'
-  : issuing ? 'Issuing demo logins in'
+  : verifying && !attaching ? 'Checking the tally in'
+    : issuing ? 'Issuing demo logins in'
     : attaching ? 'Re-attaching in' : 'Writing to';
 console.log(`\n  ${doing} ${dbName}, registers in ${REGISTER_DB}\n`);
 
@@ -148,6 +153,111 @@ if (removing) {
   console.log('  Register rows stay: they are append-only and always were.\n');
   await mongoose.disconnect();
   process.exit(0);
+}
+
+// --- does the sample data add up? --------------------------------------------
+//
+// Asked for on 05-12-2026: it is demo data, but it still has to tally
+// everywhere. Two different things are meant by that and both are checked
+// here.
+//
+// The first is that no record contradicts another. A case names a patient, a
+// dentist and a partner; the patient names a partner and the dentist names a
+// partner, and all three have to be the same partner or the case belongs to
+// two businesses at once. A plan hangs off a case and has to agree with it.
+// Nothing in the portal can produce these disagreements — only a script that
+// moves records around can, which is exactly why the script that moves them
+// is the one that has to check.
+//
+// The second is that the business looks like a business: the records are
+// spread across the partners and the chairs rather than piled on one. That
+// is not something to fail on, so it is reported rather than judged.
+
+async function tallies(built = null) {
+  const mine = { created_by: MARK };
+  const by = (rows) => new Map(rows.map((r) => [String(r._id), r]));
+
+  // Either the records in the database, or the ones just built in memory.
+  // The second is what --check uses: it proves the seed itself tallies
+  // before a single row reaches a database, which is the cheapest place to
+  // find out that it does not.
+  const [partners, dentists, patients, cases, plans] = built
+    ? [built.partners, built.dentists, built.patients, built.cases, built.plans]
+    : await Promise.all([
+      ALL_RECORDS.Partner.find(mine, { _id: 1, name: 1 }).lean(),
+      ALL_RECORDS.Dentist.find(mine, { _id: 1, name: 1, partner_id: 1 }).lean(),
+      ALL_RECORDS.Patient.find(mine, { _id: 1, partner_id: 1 }).lean(),
+      ALL_RECORDS.Case.find(mine, { _id: 1, ref: 1, partner_id: 1, patient_id: 1, dentist_id: 1 }).lean(),
+      ALL_RECORDS.Plan.find(mine, { _id: 1, case_id: 1, partner_id: 1, dentist_id: 1 }).lean(),
+    ]);
+
+  const P = by(partners); const D = by(dentists); const PT = by(patients); const C = by(cases);
+  const wrong = [];
+  const name = (c) => c.ref ?? String(c._id);
+
+  for (const c of cases) {
+    const pt = PT.get(String(c.patient_id));
+    const d = D.get(String(c.dentist_id));
+    if (!P.has(String(c.partner_id))) wrong.push(`${name(c)}: its partner does not exist`);
+    if (!pt) wrong.push(`${name(c)}: its patient does not exist`);
+    else if (String(pt.partner_id) !== String(c.partner_id)) {
+      wrong.push(`${name(c)}: the case and its patient are on different partners`);
+    }
+    if (!d) wrong.push(`${name(c)}: its dentist does not exist`);
+    else if (String(d.partner_id) !== String(c.partner_id)) {
+      wrong.push(`${name(c)}: the case and its dentist are on different partners`);
+    }
+  }
+  for (const pl of plans) {
+    const c = C.get(String(pl.case_id));
+    if (!c) { wrong.push(`a plan hangs off a case that does not exist`); continue; }
+    if (String(pl.partner_id) !== String(c.partner_id)) {
+      wrong.push(`${name(c)}: a plan on it names a different partner`);
+    }
+    if (pl.dentist_id && String(pl.dentist_id) !== String(c.dentist_id)) {
+      wrong.push(`${name(c)}: a plan on it names a different dentist`);
+    }
+  }
+  for (const d of dentists) {
+    if (!P.has(String(d.partner_id))) wrong.push(`dentist ${d.name}: its partner does not exist`);
+  }
+  for (const pt of patients) {
+    if (!P.has(String(pt.partner_id))) wrong.push(`a patient's partner does not exist`);
+  }
+
+  // How the work sits across the business.
+  console.log('\n  How the sample data sits:\n');
+  console.log(`  ${'Partner'.padEnd(32)}${'Dentists'.padStart(10)}${'Patients'.padStart(10)}${'Cases'.padStart(8)}`);
+  for (const p of partners) {
+    const id = String(p._id);
+    console.log(
+      `  ${String(p.name).padEnd(32)}`
+      + `${String(dentists.filter((d) => String(d.partner_id) === id).length).padStart(10)}`
+      + `${String(patients.filter((x) => String(x.partner_id) === id).length).padStart(10)}`
+      + `${String(cases.filter((c) => String(c.partner_id) === id).length).padStart(8)}`,
+    );
+  }
+  const empty = partners.filter((p) => !cases.some((c) => String(c.partner_id) === String(p._id)));
+  if (empty.length) {
+    console.log(`\n  ${empty.length} partner(s) hold no cases at all. Not wrong, but a demo`);
+    console.log('  where the work sits on one account does not look like the business.');
+  }
+
+  if (wrong.length) {
+    console.log(`\n  ${wrong.length} thing(s) do not tally:\n`);
+    for (const w of wrong.slice(0, 20)) console.log(`    ${w}`);
+    if (wrong.length > 20) console.log(`    ... and ${wrong.length - 20} more`);
+  } else {
+    console.log('\n  Every case agrees with its patient, its dentist and its partner.');
+  }
+  console.log('');
+  return wrong.length;
+}
+
+if (verifying && !checking) {
+  const bad = await tallies();
+  await mongoose.disconnect();
+  process.exit(bad ? 1 : 0);
 }
 
 // --- a login for every role nobody holds -------------------------------------
@@ -322,38 +432,54 @@ if (attaching) {
   }
   console.log('');
 
-  // A dentist's chair. The cases have to move to the dentist, not the
-  // dentist to the cases: a login's dentist_id is issued by the access area
-  // against a real dentist record, and a script that rewrote it would be
-  // changing who somebody is in order to make a demo look better.
+  // A dentist's chair.
   //
-  // A case carries its partner as well as its chair, and so does its
-  // patient, so all three move together — a case on one partner's book with
-  // a dentist from another's is not a thing the portal can produce, and the
-  // sample data must not be the one place it exists.
+  // The first version of this moved a share of every case onto each dentist
+  // login. With one login that share was all of them, so twenty cases landed
+  // on one chair and one partner, and the other three partners and eight
+  // dentists were left holding nothing. Each record was still consistent
+  // with itself; the portal as a whole no longer added up. A demo whose
+  // numbers do not tally teaches the wrong thing about the business, which
+  // is worse than a demo with less in it.
+  //
+  // So: a chair that already has cases is left exactly as the seed built it.
+  // A demo dentist login is issued against a sample dentist, and that
+  // dentist already has their own patients and cases — there is nothing to
+  // move. Only a login pointing at a chair with nothing on it gets any, and
+  // then a few rather than the lot, so the spread across partners survives.
+  //
+  // When cases do move, the patient and the plans move with them and take
+  // the new partner: a case on one partner's book with a dentist from
+  // another's is not a thing the portal can produce, and the sample data
+  // must not be the one place it exists.
   const chairs = holding('dentist').filter((u) => u.dentist_id);
-  if (chairs.length) {
-    const cases = await ALL_RECORDS.Case.find(mine, { _id: 1, patient_id: 1 }).lean();
-    const share = Math.max(1, Math.floor(cases.length / chairs.length));
-    for (const [i, who] of chairs.entries()) {
-      const chair = await ALL_RECORDS.Dentist.findOne({ _id: who.dentist_id }).lean();
-      if (!chair) continue;
-      const slice = cases.slice(i * share, i === chairs.length - 1 ? cases.length : (i + 1) * share);
-      if (!slice.length) continue;
-      const ids = slice.map((c) => c._id);
-      const onto = { dentist_id: String(chair._id), partner_id: chair.partner_id };
+  for (const who of chairs) {
+    const chair = await ALL_RECORDS.Dentist.findOne({ _id: who.dentist_id }).lean();
+    if (!chair) { say(0, `${who.name} — no dentist record to sit on`); continue; }
 
-      const c = await ALL_RECORDS.Case.updateMany({ _id: { $in: ids }, ...mine }, { $set: onto });
-      await ALL_RECORDS.Patient.updateMany(
-        { _id: { $in: slice.map((x) => x.patient_id) }, ...mine },
-        { $set: { partner_id: chair.partner_id } },
-      );
-      await ALL_RECORDS.Plan.updateMany(
-        { case_id: { $in: ids.map(String) }, ...mine },
-        { $set: onto },
-      );
-      say(c.modifiedCount, `cases onto ${who.name}'s chair`);
-    }
+    const sits = String(chair._id);
+    const already = await ALL_RECORDS.Case.countDocuments({ ...mine, dentist_id: sits });
+    if (already) { say(0, `${who.name}'s chair — ${already} already there, left alone`); continue; }
+
+    // A handful, not a share of everything.
+    const total = await ALL_RECORDS.Case.countDocuments(mine);
+    const want = Math.max(1, Math.min(4, Math.floor(total / 4)));
+    const slice = await ALL_RECORDS.Case.find(
+      { ...mine, dentist_id: { $ne: sits } }, { _id: 1, patient_id: 1 },
+    ).limit(want).lean();
+    if (!slice.length) { say(0, `${who.name}'s chair — no case to move onto it`); continue; }
+
+    const ids = slice.map((c) => c._id);
+    const onto = { dentist_id: sits, partner_id: chair.partner_id };
+    const c = await ALL_RECORDS.Case.updateMany({ _id: { $in: ids }, ...mine }, { $set: onto });
+    await ALL_RECORDS.Patient.updateMany(
+      { _id: { $in: slice.map((x) => x.patient_id) }, ...mine },
+      { $set: { partner_id: chair.partner_id } },
+    );
+    await ALL_RECORDS.Plan.updateMany(
+      { case_id: { $in: ids.map(String) }, ...mine }, { $set: onto },
+    );
+    say(c.modifiedCount, `cases onto ${who.name}'s empty chair`);
   }
 
   // Leads and the accounts that came out of them. A lead sits on one desk,
@@ -416,9 +542,15 @@ if (attaching) {
   } else {
     console.log(`\n  ${moved} sample records now belong to a login that exists.`);
   }
-  console.log('  Register rows are untouched: they are evidence of what happened.\n');
+  console.log('  Register rows are untouched: they are evidence of what happened.');
+
+  // Always, and last. This pass is the only thing in the whole portal that
+  // moves a record from one partner or one chair to another, so it is the
+  // only thing that can break the tally — and a pass that reported success
+  // without checking is what put twenty cases on one account.
+  const bad = await tallies();
   await mongoose.disconnect();
-  process.exit(0);
+  process.exit(bad ? 1 : 0);
 }
 
 // --- is this database safe to write sample data into? ------------------------
@@ -1188,4 +1320,11 @@ console.log(`
   is the point of them.
 `);
 
+// Does what was just built add up? Under --check nothing was written, so
+// this is the seed judging itself on the rows it would have written — which
+// is the cheapest moment to find out that a case and its dentist sit on
+// different partners, and the reason it runs in CI on every change.
+const outOfStep = await tallies({ partners, dentists, patients, cases, plans });
+
 await mongoose.disconnect();
+if (outOfStep) process.exit(1);

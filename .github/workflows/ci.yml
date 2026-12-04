@@ -131,13 +131,45 @@ jobs:
             })();
           "
 
+          # The demo logins and the hand-out, against a real database. This
+          # is the only place either runs for real before it runs on the
+          # hosted portal, and the pass that moves records is the only thing
+          # in the portal that can put a case and its dentist on different
+          # partners — so --attach ends by checking that nothing did, and
+          # fails here rather than on somebody's screen.
+          DEMO_PASSWORD=CiDemoLogins12345 npm run demo -- --logins --attach | tee /tmp/attach.txt
+          grep -q 'Every case agrees' /tmp/attach.txt \
+            || { echo 'the sample data no longer tallies after the hand-out'; exit 1; }
+          grep -q 'demo.dentist@avmaligners.test' /tmp/attach.txt \
+            || { echo 'no demo dentist login was issued'; exit 1; }
+
+          # And the spread survives it: the work must not end up on one
+          # account, which is what the first version of --attach did.
+          node -e "
+            const m = require('mongoose');
+            (async () => {
+              await m.connect(process.env.MONGO_URL);
+              const rows = await m.connection.db.collection('cases')
+                .find({ created_by: 'demo' }, { projection: { partner_id: 1 } }).toArray();
+              const on = new Set(rows.map((r) => String(r.partner_id)));
+              if (on.size < 2) {
+                console.error('every sample case sits on', on.size, 'partner(s)');
+                process.exit(1);
+              }
+              console.log('sample cases are spread across', on.size, 'partners');
+              await m.disconnect();
+            })();
+          "
+
+          npm run demo -- --verify
+
           npm run demo -- --remove | tee /tmp/undemo.txt
 
           node -e "
             const m = require('mongoose');
             (async () => {
               await m.connect(process.env.MONGO_URL);
-              for (const c of ['cases','partners','patients','invoices','boxes','material_lots']) {
+              for (const c of ['cases','partners','patients','invoices','boxes','material_lots','users']) {
                 const left = await m.connection.db.collection(c).countDocuments({ created_by: 'demo' });
                 if (left) { console.error(c, 'still has', left, 'demo records'); process.exit(1); }
               }
