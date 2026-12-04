@@ -26,6 +26,21 @@
   --done-pale: #eef7f2;
   --shadow: rgba(26, 26, 46, 0.18);
 
+  /* The menu is a painted column, not a white one. It is the brand indigo
+     itself rather than a tint of it, so the one strong colour on the screen
+     is the colour of the business, and the work beside it stays quiet. Its
+     own text colours are tokens of their own: nothing on an indigo ground
+     can borrow --ink, which is near-black. */
+  --side-bg: #2f2486;
+  --side-fg: #e6e4fb;
+  --side-faint: #bdb9ec;
+  --side-head: #aeaae8;
+  --side-hover: rgba(255, 255, 255, 0.09);
+  --side-on-bg: rgba(255, 255, 255, 0.16);
+  --side-on-fg: #fff;
+  --side-line: rgba(255, 255, 255, 0.14);
+  --side-field: rgba(255, 255, 255, 0.1);
+
   /* 14 for a panel, 8 for a control. Matched to the International Desk, so
      the two portals read as one house. */
   --radius: 14px;
@@ -39,7 +54,7 @@
 
   /* Two weights of shadow: one that lifts a panel off the page, one that
      says a menu is floating over it. */
-  --shadow-soft: 0 1px 2px rgba(26, 26, 46, 0.05);
+  --shadow-soft: 0 1px 2px rgba(26, 26, 46, 0.04), 0 6px 16px rgba(26, 26, 46, 0.05);
   --shadow-pop: 0 12px 32px rgba(26, 26, 46, 0.14), 0 2px 6px rgba(26, 26, 46, 0.07);
 
   /* Inter for Latin, then the Noto family for each Indian script. The
@@ -92,6 +107,17 @@
     --shadow: rgba(0, 0, 0, 0.55);
     --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+    /* Darker than the light scheme's: on a dark page the menu is a recess
+       rather than a block of colour. */
+    --side-bg: #1b1b30;
+    --side-fg: #dcdcec;
+    --side-faint: #9a9cb4;
+    --side-head: #9c9eb8;
+    --side-hover: rgba(255, 255, 255, 0.06);
+    --side-on-bg: rgba(166, 160, 255, 0.18);
+    --side-on-fg: #cfcbff;
+    --side-line: rgba(255, 255, 255, 0.09);
+    --side-field: rgba(255, 255, 255, 0.07);
     color-scheme: dark;
   }
 }
@@ -116,6 +142,17 @@
   --shadow: rgba(0, 0, 0, 0.55);
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  /* Darker than the light scheme's: on a dark page the menu is a recess
+     rather than a block of colour. */
+  --side-bg: #1b1b30;
+  --side-fg: #dcdcec;
+  --side-faint: #9a9cb4;
+  --side-head: #9c9eb8;
+  --side-hover: rgba(255, 255, 255, 0.06);
+  --side-on-bg: rgba(166, 160, 255, 0.18);
+  --side-on-fg: #cfcbff;
+  --side-line: rgba(255, 255, 255, 0.09);
+  --side-field: rgba(255, 255, 255, 0.07);
   color-scheme: dark;
 }
 
@@ -450,8 +487,9 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
 
 .side {
   grid-area: side;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
+  background: var(--side-bg);
+  color: var(--side-fg);
+  border-right: 0;
   padding: 14px 0 10px;
   display: flex;
   flex-direction: column;
@@ -467,25 +505,31 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
 .find { padding: 0 14px 10px; flex: 0 0 auto; }
 
 .find input {
-  padding: 8px 11px;
+  padding: 9px 13px;
   font-size: 13px;
-  background: var(--surface-lift);
+  background: var(--side-field);
+  color: var(--side-on-fg);
+  border: 1px solid var(--side-line);
   border-radius: 999px;
 }
 
-.find input::-webkit-search-cancel-button { cursor: pointer; }
+.find input::placeholder { color: var(--side-faint); }
+.find input:focus-visible { border-color: rgba(255, 255, 255, 0.4); }
+/* The clear ✕ a search field draws for itself is a dark glyph, invisible on
+   a painted column until it is turned over. */
+.find input::-webkit-search-cancel-button { filter: invert(1); opacity: 0.6; }
 
 .side nav { flex: 1; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom, 0px); }
 
 .navgroup + .navgroup { margin-top: 2px; }
 
 .group {
-  padding: 14px 20px 6px;
-  font-size: 11px;
+  padding: 18px 20px 6px;
+  font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--ink-faint);
+  letter-spacing: 0.1em;
+  color: var(--side-head);
 }
 
 .item {
@@ -501,41 +545,58 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
   background: none;
   text-align: left;
   font: inherit;
-  color: var(--ink-soft);
+  color: var(--side-fg);
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
 
 .itemname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.item:hover { background: var(--surface-lift); color: var(--ink); }
+/* A dot in front of every screen, so the eye has a left edge to run down
+   instead of twenty-five ragged words. It brightens with the row rather
+   than carrying a colour of its own. */
+.itemname::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+  vertical-align: 1px;
+}
+
+.item:hover { background: var(--side-hover); color: var(--side-on-fg); }
 
 .item.on {
-  background: var(--indigo-pale);
+  background: var(--side-on-bg);
   font-weight: 600;
-  color: var(--indigo);
+  color: var(--side-on-fg);
 }
+
+.item.on .itemname::before { opacity: 1; }
 
 /* A module in the plan but not in the code. Shown, not hidden: a partner who
    can see what is coming does not have to ask. */
-.item.gap { color: var(--ink-faint); }
-.item.gap:hover { background: var(--surface-lift); color: var(--ink-faint); }
+.item.gap { color: var(--side-faint); }
+.item.gap:hover { background: var(--side-hover); color: var(--side-faint); }
 
 .phase {
   flex: none;
   font-size: 10px;
   font-weight: 600;
-  color: var(--ink-faint);
-  background: var(--surface-lift);
-  border: 1px solid var(--line);
+  color: var(--side-faint);
+  background: var(--side-field);
+  border: 1px solid var(--side-line);
   border-radius: 9px;
   padding: 1px 7px;
   white-space: nowrap;
 }
 
-.item.on .phase { background: var(--surface); }
+.item.on .phase { background: var(--side-hover); color: var(--side-on-fg); }
 
-.nomatch { padding: 18px 20px; font-size: 13px; color: var(--ink-faint); }
+.nomatch { padding: 18px 20px; font-size: 13px; color: var(--side-faint); }
 
 main { grid-area: main; padding: 26px 30px 40px; min-width: 0; }
 
@@ -543,10 +604,10 @@ main { grid-area: main; padding: 26px 30px 40px; min-width: 0; }
 .page { max-width: 1240px; }
 
 h1 {
-  margin: 0 0 5px;
-  font-size: 22px;
+  margin: 0 0 6px;
+  font-size: 26px;
   font-weight: 650;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.5px;
 }
 
 /* A line of explanation under a heading. Held to a readable measure: the
