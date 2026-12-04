@@ -23,6 +23,16 @@ export const hasSession = () => {
   try { return !!sessionStorage.getItem('rt'); } catch { return false; }
 };
 
+// Viewing the portal as a role (03-12-2026). It is one header, set once and
+// sent on everything, because the alternative — passing it down to every
+// screen that calls the API — is the kind of thread that gets dropped on the
+// one screen nobody remembers. It is deliberately not kept in sessionStorage:
+// a role view should not survive a reload and quietly become how he thinks
+// the portal looks.
+let viewingAs = null;
+export const setViewingAs = (role) => { viewingAs = role || null; };
+export const getViewingAs = () => viewingAs;
+
 let refreshing = null;
 
 export async function refresh() {
@@ -50,6 +60,9 @@ export async function api(method, path, body, retry = true) {
     headers: {
       'content-type': 'application/json',
       ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      // Not sent to the endpoint that starts or ends a view, so that leaving
+      // one never depends on the view being off already.
+      ...(viewingAs && path !== '/view-as' ? { 'x-view-as': viewingAs } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });

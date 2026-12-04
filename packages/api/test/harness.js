@@ -330,7 +330,9 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
 }
 
 /** A request against the app with no server and no socket. */
-export async function call(app, method, url, { as, body } = {}) {
+// `headers` is for the few things that ride on a header rather than in the
+// body — viewing the portal as a role is the only one so far.
+export async function call(app, method, url, { as, body, headers } = {}) {
   const { createServer } = await import('node:http');
   const server = createServer(app);
   await new Promise((r) => server.listen(0, r));
@@ -341,6 +343,7 @@ export async function call(app, method, url, { as, body } = {}) {
       headers: {
         'content-type': 'application/json',
         ...(as ? { authorization: `Bearer ${as}` } : {}),
+        ...(headers ?? {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });

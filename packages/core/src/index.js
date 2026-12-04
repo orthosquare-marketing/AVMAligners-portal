@@ -8,4 +8,5 @@ export * from './rules/uploads.js';
 export * from './rules/redaction.js';
 export * from './rules/guards.js';
 export * from './rules/lifecycle.js';
+export * from './rules/viewas.js';
 export * from './refs.js';

@@ -16,7 +16,7 @@
 // render, so switching between a screen that is in SCREENS and one that is
 // not changes the hook order and React blanks the page.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { get, post, setTokens, setSignOutHandler, hasSession, refresh } from './api.js';
+import { get, post, setTokens, setSignOutHandler, hasSession, refresh, setViewingAs } from './api.js';
 import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/index.js';
 import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
 import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
@@ -136,16 +136,37 @@ export default function App() {
     })();
   }, [signOut]);
 
+  // Viewing the portal as a role (03-12-2026). Starting or ending a view
+  // reloads /me, and everything downstream — the menu, the screens, the
+  // controls — follows from that one object, which is why none of them have
+  // to know this feature exists.
+  //
+  // The screen is reset on the way in and on the way out: the module he was
+  // on may be one the viewed role has never heard of.
+  const viewAsRole = useCallback(async (role) => {
+    if (role) await post('/view-as', { role });
+    setViewingAs(role);
+    setScreen(null);
+    try {
+      setMe(await get('/me'));
+    } catch {
+      // Leaving a view must not be able to strand him inside one.
+      setViewingAs(null);
+      setMe(await get('/me'));
+    }
+  }, []);
+
   if (booting) return null;
   if (!me) return <SignIn onSignedIn={setMe} settings={settings} />;
 
   return (
     <Shell
-      key={language}
+      key={`${language}:${me.viewing_as?.role ?? 'self'}`}
       me={me}
       screen={screen}
       onScreen={setScreen}
       onSignOut={signOut}
+      onViewAs={viewAsRole}
       settings={settings}
     />
   );
@@ -278,7 +299,7 @@ function initialsOf(name = '') {
  * Shut, it is a name and a role; open, it is the same panel on a phone as on
  * a desk, so there is one place to look either way.
  */
-function Account({ me, settings, onSignOut }) {
+function Account({ me, settings, onSignOut, onViewAs }) {
   const [open, setOpen] = useState(false);
   const box = React.useRef(null);
 
@@ -327,6 +348,13 @@ function Account({ me, settings, onSignOut }) {
 
           <Settings settings={settings} idPrefix="acct" />
 
+          {/* Only the Super Admin is offered this, and the endpoint behind
+              it refuses anybody else, so the menu and the rule agree even if
+              somebody reaches the component another way. */}
+          {me.me.role === 'super_admin' && !me.viewing_as && onViewAs && (
+            <ViewAsPicker onViewAs={(role) => { setOpen(false); onViewAs(role); }} />
+          )}
+
           <button
             className="plain wide"
             type="button"
@@ -342,7 +370,66 @@ function Account({ me, settings, onSignOut }) {
   );
 }
 
-function Shell({ me, screen, onScreen, onSignOut, settings }) {
+/**
+ * The banner over a role view.
+ *
+ * It is loud on purpose. A screenshot of this taken out of context must not
+ * read as that role's own screen, and he must never be a click away from
+ * wondering why nothing he presses works. So it says which role, that it is
+ * read-only, whose eyes are really behind it, and — for a role whose records
+ * belong to one person — why the lists are empty.
+ */
+function ViewingBanner({ viewing, onLeave }) {
+  return (
+    <div className="viewbanner" role="status">
+      <div className="viewbanner-say">
+        <strong>{t('ui.viewingAs')} {roleName(viewing.role)}</strong>
+        <span>{t('ui.viewingReadOnly')}</span>
+        {viewing.personal && <span>{t('ui.viewingPersonal')}</span>}
+      </div>
+      <button type="button" onClick={() => onLeave(null)}>{t('ui.leaveView')}</button>
+    </div>
+  );
+}
+
+/**
+ * The picker, in the account menu, for the Super Admin alone.
+ *
+ * A role and never a person, so that nothing in the audit trail can ever
+ * carry somebody else's name against an act they did not commit.
+ */
+function ViewAsPicker({ onViewAs }) {
+  const [roles, setRoles] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    get('/view-as')
+      .then((r) => { if (alive) setRoles(r.roles); })
+      .catch(() => { if (alive) setRoles([]); });
+    return () => { alive = false; };
+  }, []);
+
+  if (!roles?.length) return null;
+
+  return (
+    <label className="viewas">
+      <span>{t('ui.viewAsRole')}</span>
+      <select
+        value=""
+        onChange={(e) => { if (e.target.value) onViewAs(e.target.value); }}
+      >
+        <option value="">{t('ui.pickRole')}</option>
+        {roles.map((r) => (
+          <option key={r.key} value={r.key}>
+            {roleName(r.key)}{r.personal ? ` — ${t('ui.shapeOnly')}` : ''}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
   // On a phone the menu is a drawer. Twenty-five modules in a column is a
   // fine way to find things on a desk and a wall of text on a handset, where
   // the screen has to belong to the work and not to the list of work.
@@ -374,7 +461,7 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
   const go = (m) => { onScreen(m); setMenuOpen(false); };
 
   return (
-    <div className={`shell${menuOpen ? ' menu-open' : ''}`}>
+    <div className={`shell${menuOpen ? ' menu-open' : ''}${me.viewing_as ? ' viewing' : ''}`}>
       <header className="topbar">
         <button
           className="plain burger"
@@ -400,8 +487,10 @@ function Shell({ me, screen, onScreen, onSignOut, settings }) {
           </div>
         )}
 
-        <Account me={me} settings={settings} onSignOut={onSignOut} />
+        <Account me={me} settings={settings} onSignOut={onSignOut} onViewAs={onViewAs} />
       </header>
+
+      {me.viewing_as && <ViewingBanner viewing={me.viewing_as} onLeave={onViewAs} />}
 
       {/* Tapping away from an open drawer closes it, which is what every
           phone does and what a thumb reaches for first. */}
