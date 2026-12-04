@@ -64,9 +64,35 @@ test('a sales head sees their territories, a member sees only their own', () => 
 
 test('Business Development loses sight of a lead once it is with sales', () => {
   const q = scopeFor(USERS.bizdev, 'leads');
-  assert.deepEqual(q.state.$in, ['new', 'contacted', 'qualified']);
-  assert.ok(!q.state.$in.includes('with_sales'));
+  assert.equal(q.desk, 'bizdev');
+
+  // Two ways a lead is on this caller's screen: it is still being worked on
+  // their desk, or it is theirs. Nothing else, so a lead that has gone to
+  // sales is out of sight unless they are the one who was given it.
+  const states = q.$or.find((c) => c.state)?.state.$in;
+  assert.deepEqual(states, ['new', 'contacted', 'qualified']);
+  assert.ok(!states.includes('with_sales'));
+  assert.ok(q.$or.some((c) => c.owner_id === USERS.bizdev.id));
+
   assert.ok(isDenied(scopeFor(USERS.bizdev, 'cases')));
+});
+
+/**
+ * Added 03-12-2026 with the road that lets Business Development close a lead
+ * and raise the account itself. The letter in the grid and the scope have to
+ * agree, or the screen says "nothing here" to somebody the matrix says may
+ * see it — which is the fault this file exists to stop.
+ */
+test('Business Development sees the accounts it raised, and no others', () => {
+  assert.deepEqual(scopeFor(USERS.bizdev, 'partners'), { owner_id: USERS.bizdev.id });
+
+  // The head sees by credit rather than by name: what the desk sourced or
+  // nurtured, which is the book the head answers for.
+  const head = scopeFor({ ...USERS.bizdev, role: 'bizdev_head' }, 'partners');
+  assert.deepEqual(head.$or, [{ sourced_desk: 'bizdev' }, { credit_desks: 'bizdev' }]);
+
+  // Territories stay the sales desk's own division of the country.
+  assert.ok(isDenied(scopeFor(USERS.bizdev, 'territories')));
 });
 
 test('the orthodontist sees the approval queue, not the planner drafts', () => {

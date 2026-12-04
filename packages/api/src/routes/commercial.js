@@ -6,7 +6,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, can, deskOf, mayWork, mayTransfer, withNurturer, DESK_NAMES } from '@avm/core';
+import {
+  move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
+} from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
@@ -136,6 +138,31 @@ export function leadRoutes() {
   const r = Router();
   r.use(needsModule('M07'), withScope('leads'));
 
+  /**
+   * Who the lead may be handed to.
+   *
+   * The desk's own roster, names only. The head needs this to assign a lead
+   * and has no business in the access area, so it is served here rather than
+   * from /users: it answers "who is on my desk", not "who has a login".
+   */
+  r.get('/desk-members', authorize('leads', 'read'), async (req, res, next) => {
+    try {
+      const desk = DESK_NAMES.includes(req.query.desk) ? req.query.desk : 'bizdev';
+      // Asked against a lead that is not theirs to assign, this would be a
+      // staff list handed to somebody with no use for it.
+      const allowed = mayAssign(req.user, { desk });
+      if (!allowed.ok) return res.status(403).json({ error: allowed.reason, code: allowed.code });
+
+      const { rows } = await req.db.find('users', { state: 'active' }, { limit: 200 });
+      res.json({
+        desk,
+        members: rows
+          .filter((u) => onDesk(u.role, desk))
+          .map((u) => ({ id: String(u._id), name: u.name, role: u.role })),
+      });
+    } catch (e) { next(e); }
+  });
+
   r.get('/', authorize('leads', 'read'),
     list({ filterable: ['state', 'source', 'campaign_tag'], sort: { next_follow_up: 1 } }));
 
@@ -223,6 +250,67 @@ export function leadRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * Handing a lead to a member of the desk it is on.
+   *
+   * Decided 03-12-2026. A lead marketing sends in used to belong to whoever
+   * typed it in, and anybody on the desk could work it — so a lead nobody
+   * picked up was nobody's fault. The head now gives it to a caller by name,
+   * and that caller nurtures it from there.
+   *
+   * It is not a lifecycle move and not a desk transfer: the lead stays in
+   * its state, on its desk, and only the name on it changes.
+   */
+  r.post('/:ref/assign', authorize('leads', 'update'),
+    validate(z.object({ owner_id: z.string().min(1) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('leads', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const allowed = mayAssign(req.user, found);
+        if (!allowed.ok) return res.status(403).json({ error: allowed.reason, code: allowed.code });
+
+        if (['won', 'lost'].includes(found.state)) {
+          return res.status(409).json({
+            error: 'A lead that is won or lost is not handed to anybody.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const to = await req.db.findOne('users', { _id: req.body.owner_id });
+        if (!to) return res.status(400).json({ error: 'No such person.' });
+        if (to.state !== 'active') {
+          return res.status(409).json({
+            error: 'That login is not active, so nothing can be given to it.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const desk = found.desk ?? 'bizdev';
+        if (!onDesk(to.role, desk)) {
+          return res.status(409).json({
+            error: desk === 'bizdev'
+              ? 'That person is not on the Business Development desk, which is the desk this lead is on.'
+              : 'That person is not on the sales desk, which is the desk this lead is on.',
+            code: 'OTHER_DESK',
+          });
+        }
+
+        const updated = await req.db.update('leads', { _id: found._id }, {
+          owner_id: String(to._id),
+          assigned_at: new Date(),
+          assigned_by: req.user.id,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('lead.assign', 'lead', found._id, {
+          before: found.owner_id ?? null, after: String(to._id),
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
   /** Accepting a lead. The sales owner takes it, by name, before it moves —
    *  which is what stops a qualified lead being thrown over a wall. */
   r.post('/:ref/accept', authorize('sales', 'update'), async (req, res, next) => {
@@ -232,15 +320,21 @@ export function leadRoutes() {
       if (found.state !== 'qualified') {
         return res.status(409).json({ error: 'Only a qualified lead is accepted.', code: 'WRONG_STATE' });
       }
-      // Taking the lead moves it onto the sales desk, because that is what
-      // taking it means. This is the ordinary end of the inbound road and not
-      // the program head's transfer: she moves a lead that is still being
-      // worked, this hands over one that is ready. Whoever nurtured it keeps
-      // their share of the credit either way.
+      // Accepting used to pull the lead across from Business Development,
+      // which made the decision to send a distributor a visit the sales
+      // desk's own — anybody there could take an inbound lead by accepting
+      // it. On 03-12-2026 that decision became the program head's alone, so
+      // accepting now only picks up a lead already standing on this desk.
+      if ((found.desk ?? 'bizdev') !== 'sales') {
+        return res.status(409).json({
+          error: 'This lead is with Business Development. Only the Sales Program Head sends it to sales, when the distributor needs a visit.',
+          code: 'OTHER_DESK',
+        });
+      }
+      // Whoever nurtured it keeps their share of the credit.
       const updated = await req.db.update('leads', { _id: found._id }, {
         accepted_by: req.user.id,
         owner_id: req.user.id,
-        desk: 'sales',
         updated_at: new Date(),
         updated_by: req.user.id,
       });

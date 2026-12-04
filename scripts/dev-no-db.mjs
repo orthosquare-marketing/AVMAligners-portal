@@ -166,20 +166,37 @@ const store = memoryStore({
       password_reentered: true, actor_id: 'u-09', actor_role: 'orthodontist',
       created_by: 'u-09', release: '0.1.0-dev' },
   ],
+  // Every lead says which desk it is on and who sourced it. Without those
+  // the desk scope matches nothing, and the call centre's own board came up
+  // empty on a portal that was working perfectly well.
   leads: [
     { _id: 'l-1', name: 'Smile Studio', city: 'Nashik', source: 'meta',
       campaign_tag: 'b2b-nov', state: 'new', territory: 'West', contact_consent: true,
       call_outcomes: [], owner_id: 'u-04', next_follow_up: new Date('2026-12-01'),
+      desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
       created_at: new Date('2026-11-27'), created_by: 'u-04' },
     { _id: 'l-2', name: 'Bright Dental', city: 'Surat', source: 'webinar',
       state: 'contacted', territory: 'West', contact_consent: true, owner_id: 'u-04',
       call_outcomes: [{ at: new Date('2026-11-28'), by: 'u-04', outcome: 'interested' }],
       next_follow_up: new Date('2026-12-02'),
+      desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
+      nurtured_by: ['u-04'], nurtured_desks: ['bizdev'],
       created_at: new Date('2026-11-26'), created_by: 'u-04' },
+    // Qualified and nobody has been given it yet: what the head opens the
+    // screen to deal with.
     { _id: 'l-5', name: 'Orchid Dental', city: 'Thane', source: 'referral',
-      state: 'qualified', territory: 'West', contact_consent: true, owner_id: 'u-04',
-      call_outcomes: [{ outcome: 'interested' }],
+      state: 'qualified', territory: 'West', contact_consent: true, owner_id: 'u-21',
+      call_outcomes: [{ at: new Date('2026-11-29'), by: 'u-04', outcome: 'interested' }],
+      desk: 'bizdev', sourced_by: 'u-04', sourced_desk: 'bizdev',
+      nurtured_by: ['u-04'], nurtured_desks: ['bizdev'],
       created_at: new Date('2026-11-25'), created_by: 'u-04' },
+    // The field's own, on the sales desk, so both boards have something on
+    // them and the "not your desk" line can be seen.
+    { _id: 'l-6', name: 'Deccan Dental Depot', city: 'Pune', source: 'field visit',
+      state: 'contacted', territory: 'West', contact_consent: true, owner_id: 'u-06',
+      call_outcomes: [{ at: new Date('2026-11-30'), by: 'u-06', outcome: 'call_back' }],
+      desk: 'sales', sourced_by: 'u-06', sourced_desk: 'sales',
+      created_at: new Date('2026-11-24'), created_by: 'u-06' },
   ],
   price_lists: [
     { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',

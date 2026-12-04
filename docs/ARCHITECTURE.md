@@ -108,6 +108,24 @@ Moving a lead between the desks decides who is paid for it, so it belongs to
 one person: it is in `SOLE_AUTHORITY` beside judging a quality result and
 sealing an approval, and it is the Sales Program Head's.
 
+Two more rules were added on 03-12-2026, after the first week of use.
+
+- **A lead is given to somebody by name.** A lead used to belong to whoever
+  typed it in, and anybody on the desk could work it — so a lead nobody
+  picked up was nobody's fault. The head of the desk now hands it over
+  (`POST /leads/:ref/assign`, `rules/desk.js: mayAssign`), and the head is
+  the only person who can: a desk where work can be pushed sideways is a desk
+  where the hard leads end up with whoever is least able to refuse them.
+  Today the Sales Program Head covers the Business Development desk as well
+  as her own, which the rule allows without naming her.
+- **Two roads out of a qualified lead.** The distributor wants a visit, so
+  the lead crosses to sales and is worked there — and only the program head
+  makes that crossing, which is why accepting a lead no longer pulls it
+  across. Or no visit is needed, and Business Development closes the lead and
+  raises the account itself. That second road is the reason the desk now has
+  `W` on partners in the grid: enough to open an account and fill it in,
+  never enough to make it live. Both roads still end at the same door.
+
 ## The treating dentist, and who signs
 
 Until 03-12-2026 no dentist had a login: a dentist was a record the partner

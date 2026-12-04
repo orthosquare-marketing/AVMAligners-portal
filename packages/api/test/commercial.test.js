@@ -174,18 +174,28 @@ test('call outcomes are appended, never replaced', async () => {
   assert.equal(row.call_outcomes[1].outcome, 'call_back');
 });
 
-test('a contacted lead can be qualified and handed over once accepted', async () => {
+/**
+ * The road where the distributor needs a visit. Decided 03-12-2026: the
+ * decision to send one is the program head's, so sales can no longer reach
+ * across and take an inbound lead by accepting it.
+ */
+test('a qualified lead reaches sales only through the program head', async () => {
   const { app } = seed();
   const q = await call(app, 'POST', '/api/leads/l-2/state', { as: 'bizdev', body: { to: 'qualified' } });
   assert.equal(q.status, 200);
 
-  // Not until a sales owner has taken it by name.
-  const early = await call(app, 'POST', '/api/leads/l-2/state', {
-    as: 'bizdev', body: { to: 'with_sales' },
-  });
+  // Sales cannot pull it across itself.
+  const early = await call(app, 'POST', '/api/leads/l-2/accept', { as: 'salesHead' });
   assert.equal(early.status, 409);
-  assert.match(early.body.error, /has not accepted this lead/);
+  assert.equal(early.body.code, 'OTHER_DESK');
+  assert.match(early.body.error, /Sales Program Head/);
 
+  const moved = await call(app, 'POST', '/api/leads/l-2/transfer', {
+    as: 'programHead', body: { to_desk: 'sales', reason: 'wants a visit before signing' },
+  });
+  assert.equal(moved.status, 200);
+
+  // Now the ordinary sales road: taken by name, then moved.
   const accept = await call(app, 'POST', '/api/leads/l-2/accept', { as: 'salesHead' });
   assert.equal(accept.status, 200);
 
@@ -194,6 +204,52 @@ test('a contacted lead can be qualified and handed over once accepted', async ()
   });
   assert.equal(handed.status, 200);
   assert.equal(handed.body.state, 'with_sales');
+});
+
+/**
+ * The road where no visit is needed. The caller finishes it themselves and
+ * opens the account; nobody on the sales desk is involved at all.
+ */
+test('Business Development closes a lead itself and raises the account', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/leads/l-2/state', { as: 'bizdev', body: { to: 'qualified' } });
+
+  const won = await call(app, 'POST', '/api/leads/l-2/state', { as: 'bizdev', body: { to: 'won' } });
+  assert.equal(won.status, 200);
+  assert.equal(won.body.state, 'won');
+
+  // And it is still on their screen afterwards, which is the one moment
+  // they have a reason to look at it.
+  const mine = await call(app, 'GET', '/api/leads', { as: 'bizdev' });
+  assert.ok(mine.body.rows.map((l) => l._id).includes('l-2'));
+
+  const account = await call(app, 'POST', '/api/partners', {
+    as: 'bizdev',
+    body: {
+      name: 'Bright Dental', type: 'channel_partner', territory: 'west',
+      city: 'Surat', from_lead: 'l-2',
+    },
+  });
+  assert.equal(account.status, 201);
+  assert.equal(account.body.state, 'in_onboarding');
+  // The credit from the lead travels onto the account.
+  assert.equal(account.body.sourced_desk, 'bizdev');
+
+  // What they may not do is finish it.
+  const live = await call(app, 'POST', `/api/partners/${account.body.ref}/state`, {
+    as: 'bizdev', body: { to: 'live' },
+  });
+  assert.ok([403, 409].includes(live.status), `a caller made an account live (${live.status})`);
+  const row = store._data.partners.find((p) => p.ref === account.body.ref);
+  assert.equal(row.state, 'in_onboarding');
+});
+
+test('a lead a caller never rang cannot be won', async () => {
+  const { app } = seed();
+  // l-4 is contacted with no call outcomes on it at all.
+  await call(app, 'POST', '/api/leads/l-4/state', { as: 'bizdev', body: { to: 'qualified' } });
+  const won = await call(app, 'POST', '/api/leads/l-4/state', { as: 'bizdev', body: { to: 'won' } });
+  assert.equal(won.status, 409);
 });
 
 test('Business Development stops seeing a lead once it is with sales', async () => {
@@ -405,13 +461,73 @@ test('working a lead earns a share of the credit for it', async () => {
   assert.deepEqual(row.nurtured_desks, ['bizdev']);
 });
 
-test('taking a qualified lead moves it onto the sales desk', async () => {
+test('taking a lead already on the sales desk puts the taker\'s name on it', async () => {
   const { app, store } = seed();
   await call(app, 'POST', '/api/leads/l-2/state', { as: 'bizdev', body: { to: 'qualified' } });
-  await call(app, 'POST', '/api/leads/l-2/accept', { as: 'salesHead' });
+  await call(app, 'POST', '/api/leads/l-2/transfer', {
+    as: 'programHead', body: { to_desk: 'sales', reason: 'needs a visit' },
+  });
+  const accept = await call(app, 'POST', '/api/leads/l-2/accept', { as: 'salesHead' });
+  assert.equal(accept.status, 200);
 
   const row = store._data.leads.find((l) => l._id === 'l-2');
   assert.equal(row.desk, 'sales');
+  assert.equal(row.accepted_by, 'u-05');
+  assert.equal(row.owner_id, 'u-05');
   // The call centre keeps its share of the credit for having nurtured it.
   assert.deepEqual(row.nurtured_desks, ['bizdev']);
+});
+
+// --- handing a lead to somebody by name ------------------------------------
+
+test('the head hands a lead to a caller, and the caller cannot hand it on', async () => {
+  const { app, store } = seed();
+
+  const given = await call(app, 'POST', '/api/leads/l-1/assign', {
+    as: 'bizdevHead', body: { owner_id: 'u-04' },
+  });
+  assert.equal(given.status, 200);
+  const row = store._data.leads.find((l) => l._id === 'l-1');
+  assert.equal(row.owner_id, 'u-04');
+  assert.equal(row.assigned_by, 'u-21');
+  assert.ok(row.assigned_at, 'nothing recorded when it was given');
+
+  // A caller may not push their own lead sideways onto somebody else.
+  const sideways = await call(app, 'POST', '/api/leads/l-1/assign', {
+    as: 'bizdev', body: { owner_id: 'u-21' },
+  });
+  assert.equal(sideways.status, 403);
+  assert.equal(sideways.body.code, 'NOT_YOURS_TO_ASSIGN');
+});
+
+test('the program head hands leads on either desk', async () => {
+  const { app } = seed();
+  assert.equal((await call(app, 'POST', '/api/leads/l-1/assign', {
+    as: 'programHead', body: { owner_id: 'u-04' },
+  })).status, 200);
+  assert.equal((await call(app, 'POST', '/api/leads/l-3/assign', {
+    as: 'programHead', body: { owner_id: 'u-06' },
+  })).status, 200);
+});
+
+test('a lead is never handed to somebody on the other desk', async () => {
+  const { app } = seed();
+  // u-06 is on the sales desk; l-1 is on Business Development's.
+  const wrong = await call(app, 'POST', '/api/leads/l-1/assign', {
+    as: 'bizdevHead', body: { owner_id: 'u-06' },
+  });
+  assert.equal(wrong.status, 409);
+  assert.equal(wrong.body.code, 'OTHER_DESK');
+});
+
+test('the desk roster is for whoever may hand work out, and nobody else', async () => {
+  const { app } = seed();
+  const head = await call(app, 'GET', '/api/leads/desk-members?desk=bizdev', { as: 'bizdevHead' });
+  assert.equal(head.status, 200);
+  const roles = head.body.members.map((m) => m.role);
+  assert.ok(roles.every((r) => ['bizdev', 'bizdev_head'].includes(r)),
+    'somebody off the desk was offered as an owner');
+
+  const caller = await call(app, 'GET', '/api/leads/desk-members?desk=bizdev', { as: 'bizdev' });
+  assert.equal(caller.status, 403);
 });

@@ -176,6 +176,11 @@ export const Lead = model('Lead', 'leads', {
   call_outcomes: { type: [Schema.Types.Mixed], default: [] },
   next_follow_up: { type: Date, default: null, index: true },
   accepted_by: { type: String, default: null },
+  // Who the desk's head handed this lead to, and when. The name itself is
+  // owner_id, as it is on every record; these two say it was given rather
+  // than simply typed in by whoever is on it.
+  assigned_at: { type: Date, default: null },
+  assigned_by: { type: String, default: null },
   lost_reason: { type: String, default: null },
   // Which desk is working this lead now: 'bizdev' for a lead marketing sent
   // in, 'sales' for one the field went out and found. Only the program head

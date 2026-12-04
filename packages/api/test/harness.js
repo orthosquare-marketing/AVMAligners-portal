@@ -61,6 +61,25 @@ export const USERS = {
 };
 
 export const SEED = {
+  // A login row for every token above. The tokens alone were enough while
+  // nothing read the users collection; a route that hands work to somebody
+  // by name has to find that person, and check they are on the right desk
+  // and still active, so the two have to agree. Built from the token list
+  // above rather than written out, so they cannot drift apart.
+  users: Object.values(USERS).map((w) => ({
+    _id: w.sub,
+    name: w.name,
+    email: `${w.sub}@example.com`,
+    role: w.role,
+    state: 'active',
+    partner_id: w.partner_id ?? null,
+    dentist_id: w.dentist_id ?? null,
+    territories: w.territories ?? [],
+    stations: w.stations ?? [],
+    created_at: new Date('2026-11-01'),
+    created_by: 'u-01',
+  })),
+
   cases: [
     {
       _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal', state: 'created',

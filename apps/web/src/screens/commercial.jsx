@@ -15,7 +15,7 @@
 
 import React, { useState } from 'react';
 
-import { post } from '../api.js';
+import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
 import { useRows, Table, Field, Refusal, Done, state } from '../common.jsx';
@@ -83,10 +83,19 @@ const credit = (l) => {
 const LEAD_MOVES = {
   new: [{ to: 'contacted', word: 'ui.markContacted', roles: WORKERS }],
   contacted: [{ to: 'qualified', word: 'ui.markQualified', roles: WORKERS, needsCall: true }],
-  qualified: [{
-    to: 'with_sales', word: 'ui.sendToSales',
-    roles: [...BIZDEV_DESK, 'sales_head', PROGRAM_HEAD, 'super_admin'], needsOwner: true,
-  }],
+  // Two roads out of qualified, decided 03-12-2026. The distributor wants a
+  // visit, so the program head sends it across and sales works it; or no
+  // visit is needed and Business Development closes it themselves.
+  qualified: [
+    {
+      to: 'with_sales', word: 'ui.sendToSales',
+      roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'], needsOwner: true,
+    },
+    {
+      to: 'won', word: 'ui.markWon',
+      roles: [...BIZDEV_DESK, PROGRAM_HEAD, 'super_admin'], needsCall: true,
+    },
+  ],
   with_sales: [{ to: 'won', word: 'ui.markWon', roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'] }],
   won: [],
   lost: [],
@@ -251,6 +260,73 @@ function MoveDesk({ lead, busy, onMoved, onRefused }) {
   );
 }
 
+/**
+ * Handing a lead to somebody on the desk it is on.
+ *
+ * Only the head of that desk and the program head see this, and the server
+ * refuses it for everybody else in any case. The roster comes from the leads
+ * route rather than from the access area, because a desk head has no
+ * business in the list of logins and every business knowing who is on their
+ * own desk.
+ */
+function HandOver({ lead, busy, onGiven, onRefused }) {
+  const [members, setMembers] = useState(null);
+  const [chosen, setChosen] = useState('');
+
+  const desk = lead?.desk ?? 'bizdev';
+  React.useEffect(() => {
+    let live = true;
+    get(`/leads/desk-members?desk=${desk}`)
+      .then((out) => { if (live) setMembers(out.members ?? []); })
+      .catch(() => { if (live) setMembers([]); });
+    return () => { live = false; };
+  }, [desk]);
+
+  const holder = members?.find((m) => m.id === lead?.owner_id);
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.handLeadOver')}</h3>
+      <p className="sub">{t('ui.handLeadOverExplained')}</p>
+
+      <p className="hint">
+        {t('ui.withNow')} <b>{holder ? holder.name : t('ui.nobodyYet')}</b>
+      </p>
+
+      <div className="formrow">
+        <Field label={t('ui.person')} htmlFor="l-owner">
+          <select
+            id="l-owner" value={chosen}
+            onChange={(e) => setChosen(e.target.value)}
+          >
+            <option value="">{t('ui.choosePerson')}</option>
+            {(members ?? []).map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+        </Field>
+        <button
+          type="button"
+          disabled={busy || !chosen}
+          onClick={async () => {
+            try {
+              const out = await post(`/leads/${lead._id}/assign`, { owner_id: chosen });
+              setChosen('');
+              onGiven(out, t('ui.leadHandedOver'));
+            } catch (err) {
+              onRefused(err.message);
+            }
+          }}
+        >
+          {t('ui.giveItToThem')}
+        </button>
+      </div>
+
+      {members && members.length === 0 && <p className="hint">{t('ui.nobodyOnThisDesk')}</p>}
+    </div>
+  );
+}
+
 /** A new enquiry. Consent is asked here because it decides what may follow. */
 function AddLead({ onDone, onCancel }) {
   const [form, setForm] = useState({
@@ -354,9 +430,18 @@ function OneLead({ lead, role, onChanged, onClose }) {
   const moves = mine ? (LEAD_MOVES[l?.state] ?? []).filter((m) => m.roles.includes(role)) : [];
   const mayLose = mine && !['won', 'lost'].includes(l?.state) && LOSE.roles.includes(role);
   const mayCall = mine && WORKERS.includes(role) && !['won', 'lost'].includes(l?.state);
+  // Accepting picks up a lead already standing on the sales desk. It used to
+  // pull one across from Business Development, which made sending a
+  // distributor a visit the sales desk's own decision; since 03-12-2026 that
+  // crossing is the program head's.
   const mayAccept = l?.state === 'qualified'
+    && (l?.desk ?? 'bizdev') === 'sales'
     && [...SALES_DESK, PROGRAM_HEAD, 'super_admin'].includes(role);
   const mayTransfer = role === PROGRAM_HEAD && !['won', 'lost'].includes(l?.state);
+  // The head of the desk the lead is on hands it to somebody by name.
+  const mayHandOver = !['won', 'lost'].includes(l?.state)
+    && (role === PROGRAM_HEAD || role === 'super_admin'
+      || role === { bizdev: 'bizdev_head', sales: 'sales_head' }[l?.desk ?? 'bizdev']);
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -419,6 +504,15 @@ function OneLead({ lead, role, onChanged, onClose }) {
 
       {!mine && (
         <p className="sub">{t('ui.notYourDesk')} {otherDesk}</p>
+      )}
+
+      {mayHandOver && (
+        <HandOver
+          lead={l}
+          busy={busy}
+          onGiven={(out, message) => { setL(out); onChanged(message); }}
+          onRefused={setRefusal}
+        />
       )}
 
       {mayTransfer && (
@@ -494,7 +588,13 @@ function OneLead({ lead, role, onChanged, onClose }) {
 
       <div className="step mt">
         <h3>{t('ui.whatNext')}</h3>
-        {moves.length === 0 && !mayLose && !mayAccept && (
+        {/* A won lead is not waiting on anybody — it is waiting to become an
+            account, which is a different screen and worth saying. The old
+            line read "waiting on somebody else" over a lead the person
+            looking at it had just won themselves. */}
+        {l?.state === 'won' && <p className="hint">{t('ui.nowRaiseTheAccount')}</p>}
+
+        {l?.state !== 'won' && moves.length === 0 && !mayLose && !mayAccept && (
           <p className="hint">{t('ui.waitingOnSomebodyElse')}</p>
         )}
         <div className="row">
