@@ -36,7 +36,8 @@ const seed = () => portal({
     ],
   },
 });
-const tile = (body, key) => body.tiles.find((t) => t.key === key);
+const tile = (body, key) => [...body.period, ...body.now].find((t) => t.key === key);
+const chart = (body, key) => body.charts.find((c) => c.key === key);
 const waiting = (body, key) => body.waiting.find((w) => w.key === key);
 
 test('every figure is counted, never kept', async () => {
@@ -66,7 +67,8 @@ test('what is waiting on you comes before any count', async () => {
   // The decision of 03-12-2026, as a shape rather than a layout note: the
   // response puts the queue first, so no screen can quietly reorder it.
   assert.ok(Array.isArray(body.waiting));
-  assert.deepEqual(Object.keys(body), ['role', 'on', 'waiting', 'tiles', 'blocks']);
+  assert.deepEqual(Object.keys(body),
+    ['role', 'on', 'range', 'applied', 'filters', 'waiting', 'period', 'now', 'charts', 'blocks']);
 
   await call(app, 'POST', '/api/partners/CP-0001/state', {
     as: 'programHead', body: { to: 'proposed' },
@@ -90,9 +92,11 @@ test('a block a role may not read is absent, not zero', async () => {
   // refuses her the records. Absent is the only honest answer.
   const hers = await call(app, 'GET', '/api/home', { as: 'programHead' });
   assert.equal(tile(hers.body, 'logins'), undefined);
-  assert.equal(tile(hers.body, 'signedInToday'), undefined);
-  assert.equal(tile(hers.body, 'failedToday'), undefined);
+  assert.equal(tile(hers.body, 'signedIn'), undefined);
+  assert.equal(tile(hers.body, 'failedSignIns'), undefined);
   assert.ok(!hers.body.blocks.some((b) => b.key === 'recentAccess'));
+  // And no chart drawn from records she cannot read.
+  assert.equal(chart(hers.body, 'loginsByRole'), undefined);
 
   // What she does hold still arrives.
   assert.ok(tile(hers.body, 'partnersLive'));
@@ -107,8 +111,8 @@ test('scope narrows a count the way it narrows the records', async () => {
   // A partner's home counts a partner's own book. The numbers come from the
   // same query the records come from, so there is no second rule here to
   // get out of step with scope.js.
-  const mine = tile(theirs.body, 'casesThisMonth').value;
-  const every = tile(all.body, 'casesThisMonth').value;
+  const mine = tile(theirs.body, 'casesRaised').value;
+  const every = tile(all.body, 'casesRaised').value;
   assert.ok(mine > 0, 'the partner has cases');
   assert.ok(mine < every, `partner ${mine} should be fewer than all ${every}`);
 
@@ -143,4 +147,86 @@ test('the routes are mounted from one list', async () => {
   }
   assert.equal(mounted.length, MOUNTED.length,
     `${mounted.length} routers mounted, ${MOUNTED.length} in the list`);
+});
+
+
+test('a date range only applies to things that happened', async () => {
+  const { app } = seed();
+
+  const wide = await call(app, 'GET', '/api/home?range=365d', { as: 'super' });
+  const narrow = await call(app, 'GET', '/api/home?range=today', { as: 'super' });
+
+  // Cases were raised on a date, so a shorter window finds fewer of them.
+  assert.ok(tile(narrow.body, 'casesRaised').value <= tile(wide.body, 'casesRaised').value);
+
+  // A partner being live is true today and has no date to be counted over.
+  // If the range moved this, the filter would be quietly misreporting it —
+  // which is the whole reason the two travel apart.
+  assert.equal(
+    tile(narrow.body, 'partnersLive').value,
+    tile(wide.body, 'partnersLive').value,
+  );
+  assert.ok(wide.body.period.some((x) => x.key === 'casesRaised'));
+  assert.ok(wide.body.now.some((x) => x.key === 'partnersLive'));
+});
+
+test('a range that cannot be read falls back and says so', async () => {
+  const { app } = seed();
+
+  const nonsense = await call(app, 'GET', '/api/home?range=last_tuesday', { as: 'super' });
+  assert.equal(nonsense.status, 200);
+  assert.equal(nonsense.body.range.key, '30d');
+  assert.equal(nonsense.body.range.fellBack, true);
+
+  const backwards = await call(app, 'GET', '/api/home?range=custom&from=2026-12-01&to=2026-01-01', { as: 'super' });
+  assert.equal(backwards.body.range.fellBack, true);
+
+  // Choosing "custom" before typing any dates is not a mistake, so it is not
+  // reported as one — a red line that appears the moment you open the picker
+  // trains people to ignore red lines.
+  const notYet = await call(app, 'GET', '/api/home?range=custom', { as: 'super' });
+  assert.equal(notYet.body.range.fellBack, false);
+  assert.equal(notYet.body.range.asked, 'custom');
+});
+
+test('a filter narrows the figures and says which one it applied', async () => {
+  const { app } = seed();
+
+  const all = await call(app, 'GET', '/api/home?range=365d', { as: 'super' });
+  const west = await call(app, 'GET', '/api/home?range=365d&territory=west', { as: 'super' });
+
+  assert.equal(west.body.applied.territory, 'west');
+  assert.ok(
+    tile(west.body, 'partnersLive').value <= tile(all.body, 'partnersLive').value,
+    'a territory cannot hold more accounts than every territory',
+  );
+
+  // A filter that would narrow nothing this person can see is not offered:
+  // a select with one option is a control that does nothing.
+  for (const f of all.body.filters) assert.ok(f.values.length > 1, `${f.key} has one value`);
+});
+
+test('a folded tail sits last, not wherever its size would put it', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/home', { as: 'super' });
+
+  for (const c of body.charts.filter((x) => x.kind === 'bar')) {
+    const at = c.rows.findIndex((r) => r.label === 'rest');
+    if (at === -1) continue;
+    assert.equal(at, c.rows.length - 1, `${c.key} folds its tail into the middle`);
+  }
+});
+
+test('a line over time keeps its quiet days', async () => {
+  const { app } = seed();
+  const { body } = await call(app, 'GET', '/api/home?range=30d', { as: 'super' });
+  const line = chart(body, 'casesOverTime');
+
+  // Thirty days means thirty points, zeros included. A line that skips its
+  // quiet days lies about the shape of the work.
+  assert.equal(line.bucket, 'day');
+  assert.equal(line.rows.length, 30);
+
+  const long = await call(app, 'GET', '/api/home?range=365d', { as: 'super' });
+  assert.equal(chart(long.body, 'casesOverTime').bucket, 'week');
 });
