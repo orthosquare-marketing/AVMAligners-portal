@@ -1302,3 +1302,112 @@ button.small { padding: 5px 10px; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+/* ---------------------------------------------------------------------------
+ * The case timeline (06-12-2026)
+ *
+ * A dated list with the action on the line it belongs to. The rail and the
+ * dots are drawn rather than imaged, so they follow the text colour into the
+ * dark scheme without a second set of assets.
+ */
+
+.standing {
+  margin: 4px 0 18px;
+}
+
+.standingword {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.standing .bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-lift);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.standing .bar span {
+  display: block;
+  height: 100%;
+  background: var(--indigo);
+  border-radius: 999px;
+}
+
+.standing .hint { margin: 6px 0 0; }
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 18px;
+  /* The rail. One border rather than a pseudo-element per row, so the line
+     is continuous however tall a row grows when its plan is opened. */
+  border-left: 2px solid var(--line);
+}
+
+.timeline li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 0 0 20px 16px;
+}
+
+.timeline li:last-child { padding-bottom: 0; }
+
+/* The dot, sitting on the rail. */
+.timeline li::before {
+  content: '';
+  position: absolute;
+  left: -23px;
+  top: 5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--line);
+}
+
+/* The newest line is where the eye goes first, so it is the one filled in. */
+.timeline li:first-child::before {
+  background: var(--indigo);
+  border-color: var(--indigo);
+}
+
+.timeline .when {
+  flex: 0 0 auto;
+  min-width: 7.5rem;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline .what {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.timeline .said {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.timeline .what .hint { margin: 2px 0 0; }
+
+.timeline .what > button { margin-top: 6px; }
+
+.timeline .waybill {
+  margin: 6px 0 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone the date sits above its line rather than beside it: two
+   columns in 390px leaves the sentence four words wide. */
+@media (max-width: 560px) {
+  .timeline li { gap: 2px; }
+  .timeline .when { flex: 1 0 100%; font-size: 0.9rem; }
+}

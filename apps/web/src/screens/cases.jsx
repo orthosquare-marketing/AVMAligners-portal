@@ -27,6 +27,7 @@ import {
   VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES,
 } from '@avm/core';
 import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { PlanFilm } from './plans.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
 
@@ -855,10 +856,123 @@ function ReleaseSets({ theCase, role, onChanged }) {
   );
 }
 
+/**
+ * The history of the case, with the action on the line it belongs to.
+ *
+ * Built 06-12-2026, from the Doctor Site the dentist's interface was asked
+ * to work like. The thing worth copying is not the list — it is that the
+ * plan is opened from the line that says it was approved, and the
+ * consignment read off the line that says it shipped. Nobody goes hunting on
+ * another screen for the thing that belongs to the moment they are reading.
+ *
+ * The server assembles the lines and sends keys, not sentences, so this is
+ * the same screen in all ten languages. Nothing here decides what happened.
+ */
+function CaseTimeline({ caseRef, onShowRecords }) {
+  const [data, setData] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [open, setOpen] = useState(null);
+
+  useEffect(() => {
+    let gone = false;
+    setData(null);
+    if (!caseRef) return undefined;
+    get(`/cases/${encodeURIComponent(caseRef)}/timeline`)
+      .then((d) => !gone && setData(d))
+      .catch((e) => !gone && setRefusal(e.message));
+    return () => { gone = true; };
+  }, [caseRef]);
+
+  const standing = data?.standing;
+  const lines = data?.lines ?? [];
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.caseHistory')}</h3>
+      <Refusal>{refusal}</Refusal>
+
+      {standing && (
+        <div className="standing">
+          <p className="standingword">{t(standing.key, '—')}</p>
+          {/* The bar says how far along, and nothing about how long is left:
+              the portal does not know that and should not look as if it
+              does. */}
+          <div
+            className="bar"
+            role="progressbar"
+            aria-valuenow={standing.step}
+            aria-valuemin={0}
+            aria-valuemax={standing.of}
+            aria-label={t(standing.key, '')}
+          >
+            <span style={{ width: `${Math.round((standing.step / standing.of) * 100)}%` }} />
+          </div>
+          <p className="hint">{standing.step} {t('ui.stepOf')} {standing.of}</p>
+        </div>
+      )}
+
+      {data && lines.length === 0 && <p className="hint">{t('ui.nothingYetOnCase')}</p>}
+
+      <ol className="timeline">
+        {lines.map((line, i) => {
+          const id = `${line.key}-${line.at}-${i}`;
+          return (
+            <li key={id}>
+              <div className="when">{formatDate(line.at)}</div>
+              <div className="what">
+                <p className="said">{t(line.key, line.key)}</p>
+                {line.by_name && <p className="hint">{line.by_name}</p>}
+                {line.reason && <p className="hint">{line.reason}</p>}
+
+                {line.action === 'records' && (
+                  <button type="button" className="plain small" onClick={onShowRecords}>
+                    {line.count} {t('ui.recordsWord')}
+                  </button>
+                )}
+
+                {line.action === 'plan' && (
+                  <button
+                    type="button"
+                    className="plain small"
+                    onClick={() => setOpen(open === id ? null : id)}
+                  >
+                    {t('ui.openThePlan')}
+                  </button>
+                )}
+
+                {line.action === 'plan' && open === id && (
+                  // Opened here rather than on another screen. The dentist is
+                  // reading the case with the patient in the chair; sending
+                  // them elsewhere to watch the film loses both of them.
+                  <PlanFilm plan={{
+                    plan_file_id: line.plan_file_id,
+                    case_ref: data?.ref,
+                  }}
+                  />
+                )}
+
+                {line.action === 'tracking' && (
+                  // The courier and the waybill, as text. No tracking link:
+                  // the portal has no per-courier address to send anybody to,
+                  // and a button that goes nowhere is worse than none.
+                  <p className="waybill">{line.courier} · <b>{line.waybill}</b></p>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 function OneCase({ theCase, patientName, role, onChanged, onClose }) {
   const [c, setC] = useState(theCase);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  // The records are already on this page, so the timeline's records line
+  // brings them into view rather than opening a second copy of them.
+  const records = React.useRef(null);
 
   useEffect(() => { setC(theCase); }, [theCase?._id]);
 
@@ -901,7 +1015,6 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
         <div><dt>{t('col.chiefConcern')}</dt><dd>{c?.rx?.chief_concern ?? c?.prescription ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
 
         <div><dt>{t('col.needed_by')}</dt><dd>{c?.needed_by ? formatDate(c.needed_by) : '—'}</dd></div>
-        <div><dt>{t('col.plan')}</dt><dd>{c?.plan_id ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
       </dl>
 
       {c?.rx?.chief_concern && (
@@ -945,7 +1058,14 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
         </div>
       )}
 
-      <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
+      <CaseTimeline
+        caseRef={c?.ref}
+        onShowRecords={() => records.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+      />
+
+      <div ref={records}>
+        <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
+      </div>
 
       <ReleaseSets theCase={c} role={role} onChanged={onChanged} />
 

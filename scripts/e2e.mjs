@@ -385,6 +385,70 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- the case history a dentist reads -------------------------------------
+// Assembled from rows rather than stored, so the thing worth checking is
+// that the assembly agrees with the case it describes — and that a line
+// offering to open a plan or track a consignment has one behind it.
+
+{
+  const cases = await call('GET', '/cases?limit=50', { token });
+  const rows = cases.status === 200 ? (cases.data.rows ?? []) : [];
+  // The case that has come furthest, not simply the first that has moved:
+  // an early case has one line and no action on it, so the checks below
+  // that matter — the plan opens, the consignment is real — would all be
+  // skipped without anything saying so.
+  const ORDER = ['records_complete', 'in_planning', 'approved', 'released',
+    'in_production', 'dispatched', 'delivered', 'in_treatment', 'closed'];
+  const moved = rows
+    .filter((c) => ORDER.includes(c.state))
+    .sort((a, b) => ORDER.indexOf(b.state) - ORDER.indexOf(a.state))[0];
+
+  if (cases.status !== 200) {
+    skip('a case timeline agrees with its case', `the case list answered ${cases.status}`);
+  } else if (!moved) {
+    skip('a case timeline agrees with its case', 'no case here has moved yet');
+  } else {
+    const tl = await call('GET', `/cases/${moved.ref}/timeline`, { token });
+    check('a case has a timeline', tl.status === 200, tl.data);
+
+    const lines = tl.data?.lines ?? [];
+    check('the timeline names the case it describes', tl.data?.ref === moved.ref, tl.data?.ref);
+    check('it says where the case stands, as a key',
+      tl.data?.standing?.key?.startsWith('case.standing.'), tl.data?.standing);
+    check('the standing matches the case',
+      tl.data?.standing?.key === `case.standing.${moved.state}`,
+      `${tl.data?.standing?.key} vs ${moved.state}`);
+    check('every line is dated and reads newest first',
+      lines.length > 0
+      && lines.every((l) => l.at)
+      && lines.every((l, i) => i === 0 || new Date(lines[i - 1].at) >= new Date(l.at)),
+      lines.map((l) => l.key));
+    check('it carries keys, not English',
+      lines.every((l) => /^case\.[a-zA-Z.]+$/.test(l.key)),
+      lines.map((l) => l.key));
+
+    // A button is never drawn over nothing. The plan line's film is
+    // fetched; the tracking line's waybill must be a real one.
+    for (const line of lines.filter((l) => l.action === 'plan')) {
+      const res = await fetch(`${PORTAL}/api/files/${line.plan_file_id}/content`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (res.body) await res.arrayBuffer();
+      check(`the plan the timeline offers to open is there (${moved.ref})`, res.status === 200, res.status);
+    }
+    for (const line of lines.filter((l) => l.action === 'tracking')) {
+      check(`the consignment the timeline offers to track has a waybill (${moved.ref})`,
+        !!line.waybill && !!line.courier, line);
+    }
+    if (!lines.some((l) => l.action !== 'none')) {
+      note('no line on this case carried an action to check');
+    }
+  }
+
+  const notMine = await call('GET', '/cases/AVM-0000-0000/timeline', { token });
+  check('a case that is not there has no timeline', notMine.status === 404, notMine.status);
+}
+
 // --- a pointer is only worth what it points at ----------------------------
 // A plan carries the id of its 3D plan, and the screen offers the dentist a
 // player and a download from that id alone. Every sample plan pointed at a

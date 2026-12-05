@@ -154,7 +154,7 @@ export function Plans({ me }) {
  * revoked when the panel closes, or the blob would sit in memory for the
  * life of the tab.
  */
-function PlanFilm({ plan }) {
+export function PlanFilm({ plan }) {
   const [film, setFilm] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const [loading, setLoading] = useState(false);

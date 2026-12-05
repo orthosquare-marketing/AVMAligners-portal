@@ -18,7 +18,7 @@ import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { seqKey, REFS } from '../packages/core/src/index.js';
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 import { memoryFiles } from '../packages/api/src/files.js';
-import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF } from './sample-files.mjs';
+import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF, SAMPLE_RECORD_JPG } from './sample-files.mjs';
 
 /** Papers actually signed, which is what the go-live guard counts now. A
  *  partner with none of these cannot be made live however complete the rest
@@ -45,9 +45,13 @@ const signedPapers = (partnerId, papers, who = 'u-05') => papers.map((paper) => 
  *  on the plans and the partners are all built from these two lists, so there
  *  is no way to add one and forget the other. */
 const PLAN_FILMS = [
-  { id: 'f-plan-1', plan_id: 'pl-1', case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1' },
-  { id: 'f-plan-3', plan_id: 'pl-3', case_id: 'c-884', partner_id: 'p-coastal', dentist_id: 'd-1' },
-  { id: 'f-plan-9', plan_id: 'pl-9', case_id: 'c-877', partner_id: 'p-northline', dentist_id: 'd-9' },
+  // Uploaded the day its plan was drawn, so the film is never older than
+  // the plan it belongs to.
+  { id: 'f-plan-1', plan_id: 'pl-1', case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-24' },
+  { id: 'f-plan-3', plan_id: 'pl-3', case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-19' },
+  { id: 'f-plan-6', plan_id: 'pl-6', case_id: 'c-860', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-15' },
+  { id: 'f-plan-7', plan_id: 'pl-7', case_id: 'c-870', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-21' },
+  { id: 'f-plan-9', plan_id: 'pl-9', case_id: 'c-877', partner_id: 'p-northline', dentist_id: 'd-9', on: '2026-11-18' },
 ];
 
 const PARTNER_PAPERS = [
@@ -58,9 +62,67 @@ const PARTNER_PAPERS = [
   { partner_id: 'p-aligno', paper: 'agreement' }, { partner_id: 'p-aligno', paper: 'nda' },
 ].map((r) => ({ ...r, id: `f-${r.partner_id}-${r.paper}` }));
 
+/** How each sample case got where it is.
+ *
+ * A case keeps only its current state; every move it made is in the audit
+ * register, and the timeline is built from those. Without these rows the
+ * dev portal shows six cases that have apparently never moved, which is
+ * exactly the screen nobody can check.
+ *
+ * Written out per case rather than generated, because each one tells a
+ * different story and a reader should be able to see which.
+ */
+const CASE_HISTORY = {
+  // raised on · by · then every move, with its date and who made it.
+  'AVM-2026-0884': { raised: '2026-11-20', by: 'Dr. A. Rao', moves: [] },
+  'AVM-2026-0901': { raised: '2026-11-21', by: 'Dr. A. Rao', moves: [] },
+  'AVM-2026-0877': { raised: '2026-11-19', by: 'Dr. N. Iyer', moves: [
+    ['records_complete', '2026-11-20', 'Dr. N. Iyer'],
+    ['in_planning', '2026-11-21', 'Planning Desk'],
+  ] },
+  'AVM-2026-0869': { raised: '2026-11-18', by: 'Dr. A. Rao', moves: [
+    ['records_complete', '2026-11-19', 'Dr. A. Rao'],
+    ['in_planning', '2026-11-20', 'Planning Desk'],
+    ['approved', '2026-11-24', 'Dr. A. Rao'],
+  ] },
+  'AVM-2026-0870': { raised: '2026-11-17', by: 'Dr. A. Rao', moves: [
+    ['records_complete', '2026-11-18', 'Dr. A. Rao'],
+    ['in_planning', '2026-11-19', 'Planning Desk'],
+    ['approved', '2026-11-22', 'Dr. A. Rao'],
+    ['released', '2026-11-23', 'Coastal Dental Supplies'],
+  ] },
+  'AVM-2026-0860': { raised: '2026-11-10', by: 'Dr. A. Rao', moves: [
+    ['records_complete', '2026-11-11', 'Dr. A. Rao'],
+    ['in_planning', '2026-11-12', 'Planning Desk'],
+    ['approved', '2026-11-16', 'Dr. A. Rao'],
+    ['released', '2026-11-17', 'Coastal Dental Supplies'],
+    ['in_production', '2026-11-19', 'Manthan G.'],
+    ['dispatched', '2026-11-29', 'Dispatch Desk'],
+    ['delivered', '2026-12-01', 'Logistics'],
+  ] },
+};
+/** The patient records on each case that got past `created`.
+ *
+ * The timeline counts these rather than keeping a number, so a case marked
+ * records complete with nothing on file showed "0 records" — the counted
+ * figure contradicting the state beside it. Six views per case, which is
+ * what a dentist actually uploads.
+ */
+const VIEWS = ['frontal', 'upper-occlusal', 'lower-occlusal', 'right-buccal', 'left-buccal', 'opg'];
+
+const CASE_RECORDS = [
+  { case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-19' },
+  { case_id: 'c-870', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-18' },
+  { case_id: 'c-860', partner_id: 'p-coastal', dentist_id: 'd-1', on: '2026-11-11' },
+  { case_id: 'c-877', partner_id: 'p-northline', dentist_id: 'd-9', on: '2026-11-20' },
+].flatMap((c) => VIEWS.map((view) => ({
+  ...c, view, id: `f-${c.case_id}-${view}`,
+})));
+
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const FILM_SHA = sha(SAMPLE_FILM_MP4);
 const PAPER_SHA = sha(SAMPLE_PAPER_PDF);
+const RECORD_SHA = sha(SAMPLE_RECORD_JPG);
 
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
 process.env.BCRYPT_COST ??= '8';
@@ -113,7 +175,7 @@ const store = memoryStore({
       cost_paise: 1850000, created_at: new Date('2026-11-21'), created_by: 'u-07' },
     { _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal', state: 'approved',
       patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'phased', product: 'aligner',
-      prescription: 'rx-869', plan_id: 'pl-3',
+      prescription: 'rx-869',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient D', cost_paise: 2240000,
       created_at: new Date('2026-11-18'), created_by: 'u-07' },
@@ -122,19 +184,19 @@ const store = memoryStore({
     // reached the clinic but is not on a patient yet.
     { _id: 'c-870', ref: 'AVM-2026-0870', partner_id: 'p-coastal', state: 'released',
       patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: 'rx-870', plan_id: 'pl-3',
+      prescription: 'rx-870',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient E', cost_paise: 2100000,
       created_at: new Date('2026-11-17'), created_by: 'u-07' },
     { _id: 'c-860', ref: 'AVM-2026-0860', partner_id: 'p-coastal', state: 'delivered',
       patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
-      prescription: 'rx-860', plan_id: 'pl-3',
+      prescription: 'rx-860',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient F', cost_paise: 1960000,
       created_at: new Date('2026-11-10'), created_by: 'u-07' },
     { _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline', state: 'in_planning',
       patient_id: 'pt-3', dentist_id: 'd-9', supply_type: 'phased', product: 'aligner',
-      prescription: 'rx-877', plan_id: 'pl-9',
+      prescription: 'rx-877',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient C', cost_paise: 1980000,
       created_at: new Date('2026-11-19'), created_by: 'u-08' },
@@ -210,34 +272,57 @@ const store = memoryStore({
   // the later one — so the first, with the planner's working copy in it, was
   // thrown away silently by the language and the dev portal quietly had one
   // fewer plan than whoever wrote it believed.
+  // Each plan belongs to the case it was drawn for, and each case points at
+  // a plan of its own. Until 06-12-2026 three cases shared one plan — and
+  // that plan belonged to a fourth case, which was itself still waiting for
+  // its records. A case is checked against its plan now; see demo-data.
   plans: [
-    { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
-      state: 'waiting_approval', planner_id: 'u-10', plan_file_id: 'f-plan-1',
-      upper_count: 18, lower_count: 16, ipr_chart: { '13-12': 0.2 }, attachments: [],
-      created_at: new Date('2026-11-24'), created_by: 'u-10' },
-    { _id: 'pl-3', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
+    // c-869, approved: the sealed version, and a refinement waiting on the
+    // dentist behind it.
+    { _id: 'pl-3', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
       state: 'approved', planner_id: 'u-10', approval_id: 'ap-1', approved_by: 'u-09',
       plan_file_id: 'f-plan-3', upper_count: 22, lower_count: 20, attachments: [],
       created_at: new Date('2026-11-19'), created_by: 'u-10' },
+    { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
+      state: 'waiting_approval', planner_id: 'u-10', plan_file_id: 'f-plan-1',
+      upper_count: 18, lower_count: 16, ipr_chart: { '13-12': 0.2 }, attachments: [],
+      created_at: new Date('2026-11-24'), created_by: 'u-10' },
+    // c-870, ordered, and c-860, delivered. Both were approved on the way.
+    { _id: 'pl-7', case_id: 'c-870', case_ref: 'AVM-2026-0870', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
+      state: 'approved', planner_id: 'u-10', approval_id: 'ap-7', approved_by: 'u-09',
+      plan_file_id: 'f-plan-7', upper_count: 20, lower_count: 18, attachments: [],
+      created_at: new Date('2026-11-21'), created_by: 'u-10' },
+    { _id: 'pl-6', case_id: 'c-860', case_ref: 'AVM-2026-0860', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
+      state: 'approved', planner_id: 'u-10', approval_id: 'ap-6', approved_by: 'u-09',
+      plan_file_id: 'f-plan-6', upper_count: 16, lower_count: 16, attachments: [],
+      created_at: new Date('2026-11-15'), created_by: 'u-10' },
+    // c-877, being planned. Planted: marked approved with no sealed
+    // approval behind it, so nothing may be made from it.
     { _id: 'pl-9', case_id: 'c-877', case_ref: 'AVM-2026-0877', partner_id: 'p-northline', dentist_id: 'd-9', version: 1,
       state: 'approved', planner_id: 'u-10', approval_id: null, approved_by: 'u-09',
       plan_file_id: 'f-plan-9', upper_count: 16, lower_count: 14, attachments: [],
       created_at: new Date('2026-11-18'), created_by: 'u-10' },
-    { _id: 'pl-2', case_id: 'c-901', case_ref: 'AVM-2026-0901', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
-      state: 'draft', planner_id: 'u-10', plan_file_id: null,
-      upper_count: null, lower_count: null, attachments: [],
-      created_at: new Date('2026-11-25'), created_by: 'u-10' },
-    // A working copy, so the planner's screen has something to work on and
-    // the whole chain — build it, send it, seal it — can be walked here.
-    { _id: 'pl-10', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
+    // The planner's working copy, so the whole chain — build it, send it,
+    // seal it — can be walked here.
+    { _id: 'pl-10', case_id: 'c-877', case_ref: 'AVM-2026-0877', partner_id: 'p-northline', dentist_id: 'd-9', version: 2,
       planner_id: 'u-10', state: 'draft', plan_file_id: null,
       upper_count: null, lower_count: null, attachments: [],
       created_at: new Date('2026-11-26'), created_by: 'u-10' },
   ],
   approvals: [
-    { _id: 'ap-1', at: new Date('2026-11-20'), plan_id: 'pl-3', plan_version: 1,
-      case_ref: 'AVM-2026-0884', approver_name: 'Dr. A', approver_registration: 'MH-DC-44120',
+    { _id: 'ap-1', at: new Date('2026-11-24'), plan_id: 'pl-3', plan_version: 1,
+      case_ref: 'AVM-2026-0869', approver_name: 'Dr. A. Rao', approver_registration: 'MH-DC-44120',
       payload_fingerprint: 'seeded', upper_count: 22, lower_count: 20,
+      password_reentered: true, actor_id: 'u-22', actor_role: 'dentist',
+      created_by: 'u-09', release: '0.1.0-dev' },
+    { _id: 'ap-7', at: new Date('2026-11-22'), plan_id: 'pl-7', plan_version: 1,
+      case_ref: 'AVM-2026-0870', approver_name: 'Dr. A. Rao', approver_registration: 'MH-DC-44120',
+      payload_fingerprint: 'seeded', upper_count: 20, lower_count: 18,
+      password_reentered: true, actor_id: 'u-22', actor_role: 'dentist',
+      created_by: 'u-09', release: '0.1.0-dev' },
+    { _id: 'ap-6', at: new Date('2026-11-16'), plan_id: 'pl-6', plan_version: 1,
+      case_ref: 'AVM-2026-0860', approver_name: 'Dr. A. Rao', approver_registration: 'MH-DC-44120',
+      payload_fingerprint: 'seeded', upper_count: 16, lower_count: 16,
       password_reentered: true, actor_id: 'u-22', actor_role: 'dentist',
       created_by: 'u-09', release: '0.1.0-dev' },
   ],
@@ -366,13 +451,21 @@ const store = memoryStore({
   // here and bytes behind it, because a screen that offers a player and a
   // download for nothing is a screen nobody can check.
   files: [
-    ...PLAN_FILMS.map(({ id, plan_id, partner_id, dentist_id, case_id }) => ({
+    ...PLAN_FILMS.map(({ id, plan_id, partner_id, dentist_id, case_id, on }) => ({
       _id: id, kind: 'setup', state: 'present',
       filename: 'sample-3d-plan.mp4', content_type: 'video/mp4',
       size_bytes: SAMPLE_FILM_MP4.length, sha256: FILM_SHA,
       plan_id, case_id, partner_id, dentist_id, box_id: null, document_id: null,
       note: 'Sample clip. Not a treatment plan.',
-      created_at: new Date('2026-11-24'), created_by: 'u-10', release: '0.1.0-dev',
+      created_at: new Date(`${on}T06:00:00Z`), created_by: 'u-10', release: '0.1.0-dev',
+    })),
+    ...CASE_RECORDS.map(({ id, case_id, partner_id, dentist_id, view, on }) => ({
+      _id: id, kind: 'record', state: 'present',
+      filename: `${view}.jpg`, content_type: 'image/jpeg',
+      size_bytes: SAMPLE_RECORD_JPG.length, sha256: RECORD_SHA,
+      case_id, partner_id, dentist_id, plan_id: null, box_id: null, document_id: null,
+      note: 'Sample image. No patient is pictured.',
+      created_at: new Date(`${on}T05:00:00Z`), created_by: 'u-07', release: '0.1.0-dev',
     })),
     ...PARTNER_PAPERS.map(({ id, partner_id, paper }) => ({
       _id: id, kind: 'partner_doc', state: 'present',
@@ -461,14 +554,17 @@ const store = memoryStore({
     { _id: 'bx-449', ref: 'BX-0449', partner_id: 'p-coastal', case_id: 'c-869',
       set_from: 1, set_to: 18, packaging_type: 'standard', pack_photo: null,
       state: 'building', created_at: new Date(), created_by: 'u-16' },
-    { _id: 'bx-453', ref: 'BX-0453', partner_id: 'p-coastal', case_id: 'c-884',
+    // On c-860, the delivered case. It used to sit on c-884, which is still
+    // waiting for its records: a box handed to a courier for a case that has
+    // not been planned is not a thing that can happen.
+    { _id: 'bx-453', ref: 'BX-0453', partner_id: 'p-coastal', case_id: 'c-860',
       set_from: 1, set_to: 22, packaging_type: 'standard', pack_photo: 'ph-453',
       weight_grams: 260, waybill: 'BD44120', state: 'handed_over',
       created_at: new Date(), created_by: 'u-16' },
   ],
   consignments: [
     { _id: 'cn-1', ref: 'CN-000124', partner_id: 'p-coastal', box_id: 'bx-453',
-      case_id: 'c-884', courier: 'Bluedart', waybill: 'BD44120',
+      case_id: 'c-860', courier: 'Bluedart', waybill: 'BD44120',
       picked_up_at: new Date('2026-11-29'), delivered_at: null, proof_of_delivery: null,
       created_at: new Date(), created_by: 'u-16' },
   ],
@@ -530,7 +626,30 @@ const store = memoryStore({
       created_at: new Date('2026-11-29'), created_by: 'u-13' },
   ],
   hand_overs: [],
-  audit_events: [],
+  // The raising of each case and every move it made since. The timeline is
+  // built from these; see CASE_HISTORY.
+  audit_events: [
+    ...Object.entries(CASE_HISTORY).flatMap(([ref, h]) => {
+      const rows = [{
+        _id: `ae-${ref}-0`, at: new Date(`${h.raised}T04:00:00Z`),
+        action: 'create', entity: 'case', entity_ref: ref,
+        actor_id: 'u-07', actor_role: 'dentist', actor_name: h.by,
+        created_by: 'u-07', release: '0.1.0-dev',
+      }];
+      let from = 'created';
+      h.moves.forEach(([to, on, by], i) => {
+        rows.push({
+          _id: `ae-${ref}-${i + 1}`, at: new Date(`${on}T05:30:00Z`),
+          action: 'case.state', entity: 'case', entity_ref: ref,
+          before: from, after: to,
+          actor_id: 'u-07', actor_role: 'dentist', actor_name: by,
+          created_by: 'u-07', release: '0.1.0-dev',
+        });
+        from = to;
+      });
+      return rows;
+    }),
+  ],
   document_issues: [
     { _id: 'di-1', at: new Date('2026-06-01'), document_number: 'WI-014',
       title: 'Trimming', version: '2', action: 'issued', issued_to_station: 'trim-1',
@@ -588,6 +707,9 @@ const once = (bytes, filename, contentType) => async ({ id }) => {
 for (const f of PLAN_FILMS) await once(SAMPLE_FILM_MP4, 'sample-3d-plan.mp4', 'video/mp4')(f);
 for (const f of PARTNER_PAPERS) {
   await once(SAMPLE_PAPER_PDF, `sample-${f.paper}.pdf`, 'application/pdf')(f);
+}
+for (const f of CASE_RECORDS) {
+  await once(SAMPLE_RECORD_JPG, `${f.view}.jpg`, 'image/jpeg')(f);
 }
 
 const app = createApi({

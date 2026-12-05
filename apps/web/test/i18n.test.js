@@ -155,3 +155,37 @@ test('no dictionary key is written twice', async () => {
   }
   assert.deepEqual(twice, [], `${twice.join(', ')} — the later row silently wins`);
 });
+
+/**
+ * The case timeline's own sentences.
+ *
+ * The timeline is built on the server and carries keys rather than
+ * sentences, for exactly this reason: a sentence written in a route is a
+ * sentence that is only ever in English. That only holds if every key the
+ * rule can emit has a row here, so this asks the rule itself rather than a
+ * list copied beside it.
+ */
+test('every line the timeline can produce has a sentence in every language', async () => {
+  const { timelineOf, standingOf, LIFECYCLES: lc } = await import('@avm/core');
+
+  // Every move the case lifecycle has, put through the rule, so the keys
+  // come from the rule and not from a second list that could drift.
+  const moves = lc.case.states.map((to, i) => ({
+    to, at: new Date(2026, 10, i + 1), by_name: 'Sample Person',
+  }));
+  const lines = timelineOf({
+    caseRow: { _id: 'c-1', ref: 'AVM-2026-0001', state: 'closed', created_at: new Date(2026, 9, 1) },
+    moves,
+  });
+
+  const keys = new Set(lines.map((l) => l.key));
+  for (const state of lc.case.states) keys.add(standingOf({ state }).key);
+  assert.ok(keys.size >= 10, `only ${keys.size} keys came out of the timeline`);
+
+  for (const code of ORDER) {
+    for (const key of keys) {
+      assert.ok(STRINGS[code][key],
+        `${code} has no sentence for "${key}" — the timeline would show it in English`);
+    }
+  }
+});

@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import {
   hasSoleAuthority, mayRelease, balanceOf, makeRef, seqKey, move,
+  timelineOf, standingOf,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   CROSSBITE_SITES, IPR_INTENTS, ATTACHMENT_INTENTS,
 } from '@avm/core';
@@ -82,6 +83,20 @@ const release = z.object({
   set_to: z.number().int().min(1).max(200),
 });
 
+/**
+ * The plan that counts for this case.
+ *
+ * The sealed one where there is one, otherwise the newest version. A case
+ * goes through refinements, so "its plan" is not simply "a plan with this
+ * case id" — and an approved version 1 outranks a draft version 2, because
+ * what production may be released against is what a dentist sealed.
+ */
+async function latestPlan(req, caseId) {
+  const { rows } = await req.db.find('plans', { case_id: String(caseId) },
+    { sort: { version: -1 }, limit: 20 });
+  return rows.find((p) => p.state === 'approved') ?? rows[0] ?? null;
+}
+
 export function caseRoutes() {
   const r = Router();
 
@@ -94,6 +109,60 @@ export function caseRoutes() {
   r.get('/:ref',
     authorize('cases', 'read'),
     get());
+
+  /**
+   * The history of this case, as the treating dentist reads it.
+   *
+   * Scoped 06-12-2026. Assembled here and kept nowhere: the case holds only
+   * where it is now, and every move it made, every record uploaded, every
+   * plan approved and every consignment it travelled in is a row that
+   * already exists. `timelineOf` turns those into the lines; this route only
+   * fetches them.
+   *
+   * It reads the audit register, which is in the access area and which this
+   * user almost certainly cannot read. That is deliberate and it is not a
+   * hole: the case itself has already been through `req.scoped`, so a case
+   * that is not this user's answers 404 above before anything is fetched;
+   * the query is pinned to that one case; and `timelineOf` passes through
+   * only the moves it names. A dentist gets the dates of their own case, not
+   * the audit trail.
+   */
+  r.get('/:ref/timeline',
+    authorize('cases', 'read'),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne(req.collection, req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const [events, files, plans, approvals, consignments] = await Promise.all([
+          req.db.find('audit_events', { entity: 'case', entity_ref: found.ref },
+            { sort: { at: 1 }, limit: 500 }),
+          req.db.find('files', { case_id: found._id }, { limit: 500 }),
+          req.db.find('plans', { case_id: found._id }, { limit: 50 }),
+          req.db.find('approvals', { case_ref: found.ref }, { limit: 50 }),
+          req.db.find('consignments', { case_id: found._id }, { limit: 50 }),
+        ]);
+
+        const rows = events.rows ?? [];
+        const raised = rows.find((e) => e.action === 'create');
+        const moves = rows
+          .filter((e) => e.action === 'case.state')
+          .map((e) => ({ to: e.after, at: e.at, by_name: e.actor_name ?? null, reason: e.reason ?? null }));
+
+        res.json({
+          ref: found.ref,
+          standing: standingOf(found),
+          lines: timelineOf({
+            caseRow: { ...found, created_by_name: raised?.actor_name ?? null },
+            moves,
+            files: files.rows ?? [],
+            plans: plans.rows ?? [],
+            approvals: approvals.rows ?? [],
+            consignments: consignments.rows ?? [],
+          }),
+        });
+      } catch (e) { next(e); }
+    });
 
   /**
    * Raising a case.
@@ -315,9 +384,18 @@ export function caseRoutes() {
     changeState({
       entity: 'case',
       context: async (req, found) => ({
-        plan: found.plan_id
-          ? await req.db.findOne('plans', { _id: found.plan_id })
-          : null,
+        // The case's own plan, found through the plan's `case_id` rather
+        // than through a copy of the plan id on the case.
+        //
+        // That copy was the bug, and it was two bugs at once. The Case model
+        // never declared `plan_id`, so against a real database the field was
+        // dropped on save and `found.plan_id` was always undefined — which
+        // meant `plan_approved` could never be satisfied and no case could
+        // ever be released. In the dev portal, where nothing validates, the
+        // seeded value was there and three cases shared one plan that
+        // belonged to a fourth: the guard would have read another case's
+        // approval. Neither showed up, because both ends agreed.
+        plan: found._id ? await latestPlan(req, found._id) : null,
         quality_results: found._id
           ? (await req.db.find('quality_results', { case_id: found._id }, { limit: 500 })).rows
           : [],
