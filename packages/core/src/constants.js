@@ -64,7 +64,19 @@ export const LOGINS = [
   // who can read every other dentist's patients through a shared partner
   // account is a patient-data problem, not a convenience.
   { key: 'dentist',       no: '21', name: 'Treating Dentist',          level: 25,  scope: 'own_chair' },
-  { key: 'orthodontist',  no: '08', name: 'Planning Team — Orthodontist', level: 60, scope: 'approval_queue' },
+  // The planning lead. Decided 05-12-2026, closing §9 of the 03-12 call.
+  //
+  // There was a separate Orthodontist login until today, and it was a role
+  // nobody held: at AVMAligners the planners *are* orthodontists. It had
+  // already lost the one thing that made it distinct — the medicolegal seal
+  // went to the treating dentist on 03-12 — and what was left was a planner
+  // with a different name and a queue of its own.
+  //
+  // What the team actually needs is one of the planners carrying the work
+  // the others cannot: the difficult cases, the dentists' clinical
+  // questions, and sight of everyone's queue. That is this role. Its letters
+  // are the planner's exactly; what makes it the lead is scope.
+  { key: 'planning_lead', no: '08', name: 'Planning Team — Lead',      level: 55,  scope: 'planning_all' },
   { key: 'planner',       no: '09', name: 'Planning Team — Planner',   level: 45,  scope: 'planning_queue' },
   { key: 'purchase',      no: '10', name: 'Purchase',                  level: 45,  scope: 'stage' },
   { key: 'inventory',     no: '11', name: 'Inventory',                 level: 45,  scope: 'stage' },
@@ -200,12 +212,11 @@ const GRID = {
   // approval because the seal is theirs. Nothing else — a clinician, not a
   // user of the factory.
   dentist:         '----WF------',
-  // The orthodontist no longer approves. From 03-12-2026 the seal is the
-  // treating dentist's, and our orthodontist's job is clinical support to
-  // them and to the planners. Read on approval keeps the queue visible so
-  // they can advise on a plan that is waiting; Full would be an authority
-  // they no longer hold.
-  orthodontist:    '----RR------',
+  // The planning lead's letters are the planner's, to the letter. A lead who
+  // could do something their team cannot is a lead whose work nobody else
+  // can pick up; what the role adds is sight of every planner's queue, and
+  // that is scope, not access.
+  planning_lead:   '----WR------',
   planner:         '----WR------',
   purchase:        '------R-F---',
   inventory:       '------R-FR--',

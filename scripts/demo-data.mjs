@@ -915,7 +915,7 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
     upper_count: 14 + (i % 10),
     lower_count: 12 + (i % 8),
     approval_id: null,            // filled below, from the register row
-    approved_by: sealed ? whoIs('dentist', 'demo-orthodontist') : null,
+    approved_by: sealed ? whoIs('dentist', 'demo-dentist') : null,
     approved_at: sealed ? at : null,
     ...lived(sealed ? 'approved' : 'waiting_approval', at), ...stamp(at),
   };
@@ -947,7 +947,7 @@ for (const plan of sealedPlans) {
     lower_count: plan.lower_count ?? 12,
     password_reentered: true,
     actor_id: MARK,
-    actor_role: 'orthodontist',
+    actor_role: 'dentist',
     actor_name: 'Dr. A (demo)',
     created_by: MARK,
     release: 'demo',

@@ -95,11 +95,25 @@ test('Business Development sees the accounts it raised, and no others', () => {
   assert.ok(isDenied(scopeFor(USERS.bizdev, 'territories')));
 });
 
-test('the orthodontist sees the approval queue, not the planner drafts', () => {
-  const q = scopeFor(USERS.orthodontist, 'plans');
-  const states = q.$or.map((c) => c.state).filter(Boolean);
-  assert.ok(states.includes('waiting_approval'));
-  assert.ok(!states.includes('draft'));
+test('the planning lead sees every planner\'s work, and a planner sees their own', () => {
+  // The whole difference between the two roles. Their letters are
+  // identical — see the access grid — so if scope did not separate them
+  // the lead would have no way to answer for a case sitting on somebody
+  // else's desk, which is the job.
+  assert.deepEqual(scopeFor(USERS.planningLead, 'plans'), {});
+  assert.deepEqual(scopeFor(USERS.planningLead, 'cases'), {});
+
+  const mine = scopeFor(USERS.planner, 'cases');
+  assert.ok(mine.$or, 'a planner was given the whole queue');
+  assert.ok(JSON.stringify(mine).includes(USERS.planner.id));
+});
+
+test('the planning lead still cannot reach the factory or anybody\'s money', () => {
+  // 'planning_all' returns everything, so the list it is checked against is
+  // the only thing standing between the lead and the whole database.
+  for (const out of ['invoices', 'partners', 'leads', 'batches', 'material_lots']) {
+    assert.ok(isDenied(scopeFor(USERS.planningLead, out)), `the lead reached ${out}`);
+  }
 });
 
 test('an operator sees only their own station', () => {

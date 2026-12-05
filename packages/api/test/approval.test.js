@@ -275,17 +275,21 @@ test('a treating dentist sees their own chair and nobody else\'s', async () => {
   assert.equal(theirs.status, 404, 'a dentist reached another dentist\'s plan');
 });
 
-test('our own orthodontist advises and no longer signs', async () => {
+test('the planning team produces the plan and does not sign it', async () => {
   const { app } = seed();
 
-  // They can still see the queue, which is what clinical support needs.
-  const seen = await call(app, 'GET', '/api/plans/pl-1', { as: 'orthodontist' });
+  // The lead sees everything the team is working on — that is the job.
+  const seen = await call(app, 'GET', '/api/plans/pl-1', { as: 'planningLead' });
   assert.equal(seen.status, 200);
 
-  const sealed = await call(app, 'POST', '/api/plans/pl-1/approve', {
-    as: 'orthodontist', body: APPROVE,
-  });
-  assert.equal(sealed.status, 403);
+  // And still cannot seal it. The seal belongs to the clinician who
+  // examined the patient, whatever letters the planning team holds.
+  for (const who of ['planningLead', 'planner']) {
+    const sealed = await call(app, 'POST', '/api/plans/pl-1/approve', {
+      as: who, body: APPROVE,
+    });
+    assert.equal(sealed.status, 403, `${who} sealed an approval`);
+  }
 });
 
 test('a channel partner can watch a plan but cannot touch it', async () => {

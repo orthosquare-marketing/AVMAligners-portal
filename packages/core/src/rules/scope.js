@@ -131,15 +131,13 @@ export function scopeFor(user, collection) {
       if (collection === 'dentists') return { _id: user.dentist_id };
       return { dentist_id: user.dentist_id };
 
-    case 'approval_queue':
-      if (!user.id) return MATCH_NOTHING;
+    // The planning lead sees the whole team's work, which is the only thing
+    // that makes them the lead — the letters are the planner's exactly.
+    // Without this they would see their own queue like anybody else and
+    // could not answer for a case sitting on somebody's desk.
+    case 'planning_all':
       if (!PLANNING_VISIBLE.includes(collection)) return MATCH_NOTHING;
-      return {
-        $or: [
-          { state: 'waiting_approval' },
-          { approved_by: user.id },
-        ],
-      };
+      return {};
 
     // The factory stages see every record in their own stage, and no partner
     // money or commercials at all.

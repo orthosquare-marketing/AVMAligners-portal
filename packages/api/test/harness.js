@@ -34,7 +34,7 @@ export const USERS = {
   salesMember:  { sub: 'u-06', name: 'Sales Member', role: 'sales_member', level: 40 },
   partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },
   partnerB:     { sub: 'u-08', name: 'Northline Dental', role: 'partner', level: 20, partner_id: 'p-northline' },
-  orthodontist: { sub: 'u-09', name: 'Dr. A', role: 'orthodontist', level: 60 },
+  planningLead: { sub: 'u-09', name: 'Dr. A', role: 'planning_lead', level: 55 },
   dentist:      { sub: 'u-22', name: 'Dr. Meera S.', role: 'dentist', level: 25, dentist_id: 'd-1' },
   dentistB:     { sub: 'u-23', name: 'Dr. Other', role: 'dentist', level: 25, dentist_id: 'd-9' },
   planner:      { sub: 'u-10', name: 'Planner', role: 'planner', level: 45 },

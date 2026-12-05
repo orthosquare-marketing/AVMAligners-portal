@@ -202,8 +202,10 @@ test('Quality Check alone judges a set, at any level', async () => {
 test('the treating dentist alone seals an approval', async () => {
   const { hasSoleAuthority } = await import('../src/index.js');
   assert.ok(hasSoleAuthority({ role: 'dentist' }, 'approval:seal').ok);
-  // Not our own orthodontist any more: they advise, they do not sign.
-  assert.ok(!hasSoleAuthority(USERS.orthodontist, 'approval:seal').ok);
+  // Not the planning team's, in any of its roles. They produce the plan;
+  // the clinician who examined the patient is the one who seals it.
+  assert.ok(!hasSoleAuthority(USERS.planningLead, 'approval:seal').ok);
+  assert.ok(!hasSoleAuthority(USERS.planner, 'approval:seal').ok);
   assert.ok(!hasSoleAuthority(USERS.super, 'approval:seal').ok);
   assert.ok(!hasSoleAuthority(USERS.planner, 'approval:seal').ok);
 });
