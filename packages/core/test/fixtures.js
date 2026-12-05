@@ -20,7 +20,7 @@ export const USERS = {
   programHead:  { id: 'u-23', role: 'sales_program_head' },
   partnerA:     { id: 'u-07', role: 'partner', partner_id: 'p-coastal' },
   partnerB:     { id: 'u-08', role: 'partner', partner_id: 'p-northline' },
-  orthodontist: { id: 'u-09', role: 'orthodontist' },
+  planningLead: { id: 'u-09', role: 'planning_lead' },
   dentist:      { id: 'u-22', role: 'dentist', dentist_id: 'd-1' },
   planner:      { id: 'u-10', role: 'planner' },
   purchase:     { id: 'u-11', role: 'purchase' },
@@ -87,7 +87,7 @@ export const CASES = {
 };
 
 export const PLANS = {
-  // Ready for the orthodontist.
+  // Ready for the treating dentist to seal.
   waiting: {
     _id: 'pl-1', case_id: 'c-869', state: 'waiting_approval',
     setup_file: 'setup-1', upper_count: 18, lower_count: 16,

@@ -40,12 +40,12 @@ const CLASSES = {
   // wrote the prescription and has to be shown what they are sealing. A
   // clinician reading their own patient's case through a mask was the
   // sharpest sign that the dentist had been bolted on rather than let in.
-  clinical: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist', 'dentist'],
+  clinical: ['super_admin', 'admin', 'management', 'partner', 'planner', 'planning_lead', 'dentist'],
 
   // Who the patient is. Held as narrowly as the treatment, because under the
   // DPDP Act the fewer places it appears the better — and the dentist is the
   // one person in the chain who has met them.
-  patient: ['super_admin', 'admin', 'management', 'partner', 'planner', 'orthodontist', 'dentist'],
+  patient: ['super_admin', 'admin', 'management', 'partner', 'planner', 'planning_lead', 'dentist'],
 
   // Terms: credit limit, discount, which price list. A partner sees its own
   // terms — scope already stops it seeing anybody else's.

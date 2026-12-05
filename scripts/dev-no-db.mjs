@@ -34,7 +34,7 @@ const store = memoryStore({
     person('u-07', 'Coastal Dental Supplies', 'coastal@example.com', 'partner', { partner_id: 'p-coastal' }),
     person('u-08', 'Northline Dental', 'northline@example.com', 'partner', { partner_id: 'p-northline' }),
     person('u-18', 'Accounts', 'accounts@avmsmiles.com', 'accounts'),
-    person('u-09', 'Dr. A', 'ortho@avmsmiles.com', 'orthodontist'),
+    person('u-09', 'Dr. A', 'planninglead@avmsmiles.com', 'planning_lead'),
     // The treating dentist, who seals the approval from 03-12-2026.
     person('u-22', 'Dr. A. Rao', 'dentist@example.com', 'dentist', { dentist_id: 'd-1' }),
     person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
@@ -192,7 +192,7 @@ const store = memoryStore({
     { _id: 'ap-1', at: new Date('2026-11-20'), plan_id: 'pl-3', plan_version: 1,
       case_ref: 'AVM-2026-0884', approver_name: 'Dr. A', approver_registration: 'MH-DC-44120',
       payload_fingerprint: 'seeded', upper_count: 22, lower_count: 20,
-      password_reentered: true, actor_id: 'u-09', actor_role: 'orthodontist',
+      password_reentered: true, actor_id: 'u-22', actor_role: 'dentist',
       created_by: 'u-09', release: '0.1.0-dev' },
   ],
   // Every lead says which desk it is on and who sourced it. Without those

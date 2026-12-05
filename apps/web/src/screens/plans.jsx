@@ -221,7 +221,7 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
       {!sealed && (
         <div className="step mt">
           <h3>{t('ui.stepSecondReview')}</h3>
-          {p?.state === 'draft' && <p className="hint">{t('ui.secondReviewExplained')}</p>}
+          {p?.state === 'draft' && <p className="hint">{t('ui.draftExplained')}</p>}
           {p?.state === 'second_review' && <p className="hint">{t('ui.inSecondReview')}</p>}
           {mayWork && p?.state === 'draft' && (
             <div className="row">

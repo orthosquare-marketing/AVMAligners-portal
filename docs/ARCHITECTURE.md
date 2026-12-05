@@ -69,7 +69,7 @@ is arranged so a route cannot skip one:
 ### The one exception, for a state move
 
 A record walks through the business and the people who move it along rarely
-own its book: an orthodontist approves a case, dispatch dispatches it, and
+own its book: the treating dentist approves a case, dispatch dispatches it, and
 neither holds write in cases. So `POST /:ref/state` uses `authorizeMove(area)`,
 which asks for **read** on the record's own area and lets the lifecycle's own
 `by` list decide who may make the move. Editing a record's fields is still a
@@ -145,9 +145,14 @@ partner. Three things bound it:
   access area and that has never bent, so the request and the creation are
   two acts by two people. The dentist record keeps both halves: who asked,
   and which login it became.
-- **The orthodontist still reads the queue and no longer signs.** Clinical
-  support to the dentist and the planners is their job; the responsibility
-  for the patient sits with the clinician who examined them.
+- **The planning team produces the plan and does not sign it.** The
+  responsibility for the patient sits with the clinician who examined them.
+  There was a separate Orthodontist login until 05-12-2026; it is now the
+  **planning lead**, because at AVMAligners the planners *are* orthodontists
+  and the old role had already lost the one thing that made it distinct.
+  The lead's letters are the planner's exactly — what makes it the lead is
+  scope: it sees every planner's queue, which is how it can answer for a
+  case sitting on somebody else's desk.
 
 The channel partner stays commercial. It raises the case, uploads the
 records, follows it and closes it, and it can see where a plan has got to —
@@ -424,7 +429,7 @@ clinic's reception for a week looked exactly like a patient wearing the
 trays, and the two are chased by different people.
 
 The plan lifecycle lost `second_review` the same day: nobody gives one. The
-planning team's own orthodontists produce the plan and no one else looks
+planning team produces the plan and no one else looks
 before the treating dentist does. A state nothing ever enters is a state
 people learn to click past.
 

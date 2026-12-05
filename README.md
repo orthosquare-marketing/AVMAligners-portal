@@ -18,7 +18,7 @@ Password for every sample login is `CorrectHorse99`.
 |---|---|
 | `coastal@example.com` | A channel partner: its own cases only, our cost masked |
 | `accounts@avmsmiles.com` | Every case, with the patient names masked instead |
-| `ortho@avmsmiles.com` | The approval queue, including a plan marked approved with no sealed approval behind it |
+| `planninglead@avmsmiles.com` | Every planner's queue, including a plan marked approved with no sealed approval behind it |
 | `admin@avmsmiles.com` | Partner accounts, one of which cannot go live because its NDA is missing |
 | `bizdev@avmsmiles.com` | The call centre list, which loses a lead once sales accepts it |
 | `production@avmsmiles.com` | The floor: print orders, batches, and a machine past its calibration date |
