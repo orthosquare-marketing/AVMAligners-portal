@@ -261,6 +261,22 @@ export const BrandKit = model('BrandKit', 'brand_kits', {
   brand_name: { type: String, required: true },
   // Vector. The guard refuses a kit that has none.
   logo_file_id: { type: String, default: null },
+  // A second logo for where the first will not read.
+  //
+  // Added after looking at how brands are actually handed to printers: the
+  // commonest thing a supplier has to send back is a logo that exists in
+  // one version only. Our box is white, but the printed areas are not all
+  // white, and a full-colour mark on a dark panel either disappears or has
+  // to be adapted — and adapting somebody's logo without being asked is the
+  // other thing suppliers are told never to do.
+  logo_reversed_file_id: { type: String, default: null },
+  // How small it may go, and how much space it must keep around it. Held as
+  // the partner states them, in millimetres, because they are rules about
+  // their mark and not ours to invent.
+  logo_min_mm: { type: Number, default: null },
+  logo_clear_space_mm: { type: Number, default: null },
+  // What must never be done to it: stretched, recoloured, rotated.
+  logo_prohibited: { type: String, default: null },
   // The dieline we issued, so the artwork can be checked against the
   // template it was supposed to be drawn on.
   dieline_file_id: { type: String, default: null },
@@ -284,6 +300,24 @@ export const BrandKit = model('BrandKit', 'brand_kits', {
   // What the dentist sees and rings. Ours never appears on a white-label
   // account.
   support_contact: { type: String, default: null },
+  // The partner's confirmation that the marks, fonts and images it has
+  // given us are theirs to give.
+  //
+  // We print this. A logo supplied by a partner that turns out to be
+  // somebody else's is our press run and our name on the box, so the
+  // declaration is kept with who made it and when — the same shape as every
+  // other declaration in this portal.
+  rights_declared_by: { type: String, default: null },
+  rights_declared_at: { type: Date, default: null },
+
+  // The one person who signs off production.
+  //
+  // The failure this prevents is not a missing approval; it is three people
+  // sending different corrections and the press not knowing which is final.
+  // One named approver, given by the partner, and the sign-off is theirs.
+  approver_name: { type: String, default: null },
+  approver_contact: { type: String, default: null },
+
   // The prepress report, in words the partner can act on.
   prepress_note: { type: String, default: null },
   rejected_reason: { type: String, default: null },

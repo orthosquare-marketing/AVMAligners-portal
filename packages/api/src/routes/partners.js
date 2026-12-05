@@ -698,6 +698,16 @@ export function partnerRoutes() {
       proof_file_id: z.string().nullish(),
       sample_photo_file_id: z.string().nullish(),
       prepress_note: z.string().max(2000).nullish(),
+      logo_reversed_file_id: z.string().nullish(),
+      logo_min_mm: z.number().min(1).max(500).nullish(),
+      logo_clear_space_mm: z.number().min(0).max(100).nullish(),
+      logo_prohibited: z.string().max(500).nullish(),
+      approver_name: z.string().min(2).max(120).nullish(),
+      approver_contact: z.string().min(5).max(120).nullish(),
+      // A declaration, not a date. Sending `true` records who said it and
+      // when, from the portal's own clock — the same shape as every other
+      // declaration here. A caller cannot backdate one.
+      rights_declared: z.literal(true).optional(),
       colours: z.array(z.object({
         name: z.string().min(1).max(60),
         pantone: z.string().max(40).nullish(),
@@ -726,6 +736,7 @@ export function partnerRoutes() {
         // long before here.
         const KIND = {
           logo_file_id: 'brand_logo',
+          logo_reversed_file_id: 'brand_logo',
           artwork_file_id: 'brand_artwork',
           proof_file_id: 'brand_proof',
           sample_photo_file_id: 'brand_proof',
@@ -744,8 +755,14 @@ export function partnerRoutes() {
           }
         }
 
+        const { rights_declared: declared, ...patch } = req.body;
+        if (declared) {
+          patch.rights_declared_by = req.user.id;
+          patch.rights_declared_at = new Date();
+        }
+
         const updated = await req.db.update('brand_kits', { _id: kit._id }, {
-          ...req.body, updated_at: new Date(), updated_by: req.user.id,
+          ...patch, updated_at: new Date(), updated_by: req.user.id,
         });
         await req.audit('brand_kit.update', 'brand_kit', `${partner.ref} v${kit.version}`, {
           before: kit, after: updated,

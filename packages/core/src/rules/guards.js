@@ -94,6 +94,15 @@ export const GUARDS = {
     if (!rec?.artwork_file_id) gaps.push('the box artwork on our dieline');
     if (!rec?.colours?.length) gaps.push('at least one brand colour');
     if (!rec?.support_contact?.trim()) gaps.push('the support contact the dentist will see');
+    // A logo in one version only is the commonest thing a printer sends
+    // back: the box is white, the printed panels are not, and adapting
+    // somebody's mark without being asked is not ours to do.
+    if (!rec?.logo_reversed_file_id) gaps.push('a reversed or single-colour logo, for the panels that are not white');
+    // We print this, so somebody has to say it is theirs to print.
+    if (!rec?.rights_declared_at) gaps.push('the confirmation that these marks and fonts are theirs to give');
+    // One named approver. Three people sending different corrections is the
+    // failure that stops a press, not a missing signature.
+    if (!rec?.approver_name?.trim()) gaps.push('the one person who signs off production');
     return gaps.length === 0
       ? allow()
       : g(`This kit cannot go for checking without: ${gaps.join(', ')}.`);

@@ -74,6 +74,9 @@ function stillNeeded(kit) {
   if (!kit.artwork_file_id) left.push(t('ui.needArtwork'));
   if (!kit.colours?.length) left.push(t('ui.needColour'));
   if (!kit.support_contact?.trim()) left.push(t('ui.needSupport'));
+  if (!kit.logo_reversed_file_id) left.push(t('ui.needReversedLogo'));
+  if (!kit.rights_declared_at) left.push(t('ui.needRights'));
+  if (!kit.approver_name?.trim()) left.push(t('ui.needApprover'));
   return left;
 }
 
@@ -92,6 +95,7 @@ function BrandKit({ partner, mayBuild, onChanged }) {
       setForm(out.current ? {
         brand_name: out.current.brand_name ?? '',
         support_contact: out.current.support_contact ?? '',
+        approver_name: out.current.approver_name ?? '',
         colour: '',
         pantone: '',
         line: '',
@@ -197,6 +201,10 @@ function BrandKit({ partner, mayBuild, onChanged }) {
                 <input id="bk-logo" type="file" onChange={send('brand_logo', 'logo_file_id')} />
               </Field>
 
+              <Field label={t('ui.logoReversed')} htmlFor="bk-logo-rev" hint={t('ui.logoReversedHint')}>
+                <input id="bk-logo-rev" type="file" onChange={send('brand_logo', 'logo_reversed_file_id')} />
+              </Field>
+
               <Field label={t('ui.artworkOnTemplate')} htmlFor="bk-art" hint={t('ui.artworkHint')}>
                 <input id="bk-art" type="file" onChange={send('brand_artwork', 'artwork_file_id')} />
               </Field>
@@ -257,6 +265,30 @@ function BrandKit({ partner, mayBuild, onChanged }) {
                   {kit.text_lines.map((l) => <li key={l}>{l}</li>)}
                 </ul>
               )}
+
+              <Field label={t('ui.whoSignsOff')} htmlFor="bk-approver" hint={t('ui.whoSignsOffHint')}>
+                <input
+                  id="bk-approver"
+                  value={form.approver_name ?? ''}
+                  onChange={(e) => setForm({ ...form, approver_name: e.target.value })}
+                  onBlur={() => (form.approver_name ?? '').trim() !== (kit.approver_name ?? '')
+                    && save({ approver_name: (form.approver_name ?? '').trim() || null })}
+                />
+              </Field>
+
+              {/* We print this. Somebody has to say it is theirs to print. */}
+              <div className="field check">
+                <label htmlFor="bk-rights">
+                  <input
+                    id="bk-rights"
+                    type="checkbox"
+                    checked={Boolean(kit.rights_declared_at)}
+                    disabled={busy || Boolean(kit.rights_declared_at)}
+                    onChange={() => save({ rights_declared: true })}
+                  />
+                  {' '}{t('ui.rightsDeclared')}
+                </label>
+              </div>
             </>
           )}
 

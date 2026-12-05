@@ -70,9 +70,12 @@ async function draftKit(app) {
   await call(app, 'POST', `/api/partners/${ref}/brand/1`, {
     as: 'admin',
     body: {
-      logo_file_id: 'f-logo', artwork_file_id: 'f-art',
+      logo_file_id: 'f-logo', logo_reversed_file_id: 'f-logo',
+      artwork_file_id: 'f-art',
       colours: [{ name: 'Coastal blue', pantone: '2935 C' }],
       text_lines: ['Coastal Clear, Chennai', 'care@example.com'],
+      approver_name: 'Ms. Coastal Owner', approver_contact: '+91 90000 11111',
+      rights_declared: true,
     },
   });
   return made;

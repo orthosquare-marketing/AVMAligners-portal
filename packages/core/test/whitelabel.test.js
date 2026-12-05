@@ -54,7 +54,10 @@ const mkKit = (over = {}) => ({
   state: 'draft',
   brand_name: 'Coastal Clear',
   logo_file_id: 'f-logo',
+  logo_reversed_file_id: 'f-logo-rev',
   artwork_file_id: 'f-art',
+  approver_name: 'Ms. Coastal Owner',
+  rights_declared_at: new Date('2026-12-05'),
   colours: [{ name: 'Coastal blue', pantone: '2935 C' }],
   support_contact: '+91 90000 11111',
   ...over,
@@ -115,4 +118,28 @@ test('a kit is superseded rather than edited once it is approved', () => {
   const life = LIFECYCLES.brand_kit;
   const fromApproved = life.moves.filter((m) => m.from.includes('approved'));
   assert.deepEqual(fromApproved.map((m) => m.to), ['superseded']);
+});
+
+// --- what the trade sends back --------------------------------------------
+//
+// Added 05-12-2026 after reading how brands are actually handed to printers.
+// These three are the commonest reasons a job goes back to the client, and
+// none of them was being asked for.
+
+test('a logo in one version only is not enough for a white box', () => {
+  const r = move('brand_kit', mkKit({ logo_reversed_file_id: null }), 'prepress', admin);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /reversed or single-colour/);
+});
+
+test('somebody has to say the marks are theirs to give', () => {
+  const r = move('brand_kit', mkKit({ rights_declared_at: null }), 'prepress', admin);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /theirs to give/);
+});
+
+test('one named person signs off production, not a committee', () => {
+  const r = move('brand_kit', mkKit({ approver_name: null }), 'prepress', admin);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /one person who signs off/);
 });
