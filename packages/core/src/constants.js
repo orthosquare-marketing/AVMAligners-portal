@@ -936,6 +936,12 @@ export const SETTINGS = {
   scan_archive_days: 30,
   ticket_reopen_days: 7,
   approval_needs_password: true,
+  // Leegality charges per document on the basic plan. Decided 05-12-2026:
+  // the channel partner bears it, at empanelment, and pays through a
+  // Razorpay link before the papers go out. Held as a setting rather than
+  // written into the flow, because who bears a cost is a commercial
+  // decision and the day it changes should be a settings change.
+  signing_fee_borne_by: 'partner',   // 'partner' | 'us'
 
   // Not decided — see docs/handover/11-decisions-log.md
   credit_limit_default: null,       // D01
@@ -945,6 +951,10 @@ export const SETTINGS = {
   overdue_grace_days: null,         // D05
   courier_claim_window_days: null,  // D06
   lot_expiry_warning_days: null,    // D07
+  // What Leegality actually charges per document. Null until the plan's
+  // rate is confirmed: with the partner bearing it, a guessed number is a
+  // number we would be charging somebody.
+  signing_fee_paise: null,          // D08
 };
 
 export const UNDECIDED = Object.entries(SETTINGS)

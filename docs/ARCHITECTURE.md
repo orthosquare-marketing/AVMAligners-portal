@@ -627,11 +627,16 @@ beginning `rzp_live_` is accepted.
 
 `SETTINGS` in the spine holds what has been decided: money in paise, dates
 shown as DD-MM-YYYY, the region is India, scans kept 180 days, a ticket
-reopens within 7 days, an approval needs the password re-entered.
+reopens within 7 days, an approval needs the password re-entered, and —
+decided 05-12-2026 — the channel partner bears Leegality's per-document
+charge at empanelment. That last one is a setting rather than a line in the
+signing flow because who bears a cost is a commercial decision, and the day
+it changes should be a settings change and not a rewrite.
 
-`UNDECIDED` names 7 numbers nobody has set: the default credit limit, the
+`UNDECIDED` names 8 numbers nobody has set: the default credit limit, the
 sales head's discount limit, payment terms, the quality sample rate, the
-overdue grace period, the courier claim window and the lot expiry warning.
+overdue grace period, the courier claim window, the lot expiry warning and
+what Leegality actually charges per document.
 Where one of these is needed the portal says it has not been decided rather
 than inventing a value — see the courier claim route for the pattern.
 
