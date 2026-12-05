@@ -49,10 +49,10 @@ const seed = () => portal({
         state: 'active', created_at: new Date(), created_by: 'u-08' },
     ],
     patients: [
-      { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', patient_code: 'CO-001',
+      { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', dentist_id: 'd-1', patient_code: 'CO-001',
         patient_name: 'Sample Patient A', date_of_birth: new Date('1995-04-12'), guardian_name: null,
         consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
-      { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
+      { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', dentist_id: 'd-9', patient_code: 'NL-001',
         patient_name: 'Sample Patient C', date_of_birth: new Date('1982-09-03'),
         consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
     ],
@@ -528,7 +528,7 @@ test('a patient under eighteen needs a guardian, and a way to reach them', async
   const no = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      dentist_id: 'd-1', patient_code: 'CO-010', patient_name: 'Sample Patient E',
       date_of_birth: yearsAgo(14), consent: true, consent_method: 'in_person',
     },
   });
@@ -539,7 +539,7 @@ test('a patient under eighteen needs a guardian, and a way to reach them', async
   const nameOnly = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      dentist_id: 'd-1', patient_code: 'CO-010', patient_name: 'Sample Patient E',
       date_of_birth: yearsAgo(14), guardian_name: 'Sample Guardian',
       consent: true, consent_method: 'in_person',
     },
@@ -550,7 +550,7 @@ test('a patient under eighteen needs a guardian, and a way to reach them', async
   const yes = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      dentist_id: 'd-1', patient_code: 'CO-010', patient_name: 'Sample Patient E',
       date_of_birth: yearsAgo(14),
       guardian_name: 'Sample Guardian', guardian_relationship: 'Mother',
       guardian_contact: '+91 90000 77777',
@@ -571,7 +571,7 @@ test('the age is worked out from the birthday, not kept', async () => {
   const made = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-012', patient_name: 'Sample Patient F',
+      dentist_id: 'd-1', patient_code: 'CO-012', patient_name: 'Sample Patient F',
       date_of_birth: yearsAgo(30), consent: true, consent_method: 'phone',
     },
   });
@@ -587,7 +587,7 @@ test('a patient consent says how it was given', async () => {
   const { app } = seed();
   const tickOnly = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { patient_code: 'CO-013', patient_name: 'Sample Patient G', consent: true },
+    body: { dentist_id: 'd-1', patient_code: 'CO-013', patient_name: 'Sample Patient G', consent: true },
   });
   assert.equal(tickOnly.status, 400);
   assert.match(tickOnly.body.error, /how consent was given/i);
@@ -597,7 +597,7 @@ test('a patient record is not created without consent recorded', async () => {
   const { app } = seed();
   const r = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { patient_code: 'CO-011', patient_name: 'Sample Patient F', patient_age: 40, consent: false },
+    body: { dentist_id: 'd-1', patient_code: 'CO-011', patient_name: 'Sample Patient F', patient_age: 40, consent: false },
   });
   assert.equal(r.status, 400);
   assert.match(r.body.error, /consent recorded/);

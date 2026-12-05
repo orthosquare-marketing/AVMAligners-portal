@@ -142,6 +142,32 @@ export const SEED = {
       consent: true, consent_at: new Date('2026-11-01'),
       state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-08' },
   ],
+  // The patients the cases above are for.
+  //
+  // Added 05-12-2026. The cases named patient ids that matched no record at
+  // all, and every test passed — which was the whole point of the audit that
+  // found it: nothing checked, so nothing complained. Each one carries the
+  // chair it belongs to, because a patient with no dentist is invisible to
+  // the one clinician who has met them.
+  patients: [
+    { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', dentist_id: 'd-1',
+      patient_code: 'CO-001', patient_name: 'Sample Patient A',
+      consent: true, consent_at: new Date('2026-11-01'), consent_method: 'in_person',
+      state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-07' },
+    { _id: 'pt-2', ref: 'PT-000002', partner_id: 'p-coastal', dentist_id: 'd-1',
+      patient_code: 'CO-002', patient_name: 'Sample Patient B',
+      consent: true, consent_at: new Date('2026-11-01'), consent_method: 'in_person',
+      state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-07' },
+    // Another partner's patient, on another partner's chair.
+    { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', dentist_id: 'd-9',
+      patient_code: 'NL-001', patient_name: 'Sample Patient C',
+      consent: true, consent_at: new Date('2026-11-01'), consent_method: 'in_person',
+      state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-08' },
+    { _id: 'pt-4', ref: 'PT-000004', partner_id: 'p-coastal', dentist_id: 'd-1',
+      patient_code: 'CO-004', patient_name: 'Sample Patient D',
+      consent: true, consent_at: new Date('2026-11-01'), consent_method: 'in_person',
+      state: 'active', created_at: new Date('2026-11-01'), created_by: 'u-07' },
+  ],
   // The records themselves. A case's drawer is these rows and nothing else:
   // the case no longer carries a list of their names, so a case with records
   // is a case with files.

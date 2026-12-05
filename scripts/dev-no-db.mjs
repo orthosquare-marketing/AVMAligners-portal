@@ -156,7 +156,7 @@ const store = memoryStore({
       patient_name: null, date_of_birth: null, guardian_name: null,
       consent: true, state: 'erased', erased_at: new Date('2026-11-28'),
       created_at: new Date(), created_by: 'u-07' },
-    { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
+    { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', dentist_id: 'd-9', patient_code: 'NL-001',
       patient_name: 'Sample Patient C', date_of_birth: new Date('1982-09-03'),
       consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
   ],

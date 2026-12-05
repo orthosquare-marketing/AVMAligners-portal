@@ -189,10 +189,16 @@ export const Dentist = model('Dentist', 'dentists', {
 ]);
 
 export const Patient = model('Patient', 'patients', {
-  // The chair this patient is treated in. Carried for scope: the dentist
-  // raises the case now, so they have to be able to add the patient it is
-  // for, and scope is a filter on one collection.
-  dentist_id: { type: String, default: null, index: true },
+  // The chair this patient is treated in.
+  //
+  // Required from 05-12-2026. It was optional, and nothing filled it, which
+  // meant every patient in the portal belonged to a partner and to no
+  // clinician. That is not a tidiness point: a treating dentist's scope on
+  // patients is a filter on this field, so a patient without one is
+  // invisible to the one person who has met them — their cases listed, the
+  // patient behind each case unopenable. A patient is not born in the
+  // system; somebody's chair admits them.
+  dentist_id: { type: String, required: true, index: true },
   ...softState('patient'),
   ...PARTNER_SCOPE,
   ref: { type: String, required: true, unique: true },

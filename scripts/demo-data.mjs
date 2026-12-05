@@ -186,7 +186,7 @@ async function tallies(built = null) {
     : await Promise.all([
       ALL_RECORDS.Partner.find(mine, { _id: 1, name: 1 }).lean(),
       ALL_RECORDS.Dentist.find(mine, { _id: 1, name: 1, partner_id: 1 }).lean(),
-      ALL_RECORDS.Patient.find(mine, { _id: 1, partner_id: 1 }).lean(),
+      ALL_RECORDS.Patient.find(mine, { _id: 1, ref: 1, partner_id: 1, dentist_id: 1 }).lean(),
       ALL_RECORDS.Case.find(mine, { _id: 1, ref: 1, partner_id: 1, patient_id: 1, dentist_id: 1 }).lean(),
       ALL_RECORDS.Plan.find(mine, { _id: 1, case_id: 1, partner_id: 1, dentist_id: 1 }).lean(),
     ]);
@@ -207,6 +207,12 @@ async function tallies(built = null) {
     else if (String(d.partner_id) !== String(c.partner_id)) {
       wrong.push(`${name(c)}: the case and its dentist are on different partners`);
     }
+    // The link the old check never made. A case and its patient could name
+    // two different clinicians and nothing here would say so, because this
+    // loop only ever compared partners.
+    if (pt && String(pt.dentist_id) !== String(c.dentist_id)) {
+      wrong.push(`${name(c)}: the case and its patient are on different chairs`);
+    }
   }
   for (const pl of plans) {
     const c = C.get(String(pl.case_id));
@@ -214,12 +220,25 @@ async function tallies(built = null) {
     if (String(pl.partner_id) !== String(c.partner_id)) {
       wrong.push(`${name(c)}: a plan on it names a different partner`);
     }
-    if (pl.dentist_id && String(pl.dentist_id) !== String(c.dentist_id)) {
+    // No `pl.dentist_id &&` guard any more: an empty one is the fault, not
+    // an exemption from the check.
+    if (String(pl.dentist_id) !== String(c.dentist_id)) {
       wrong.push(`${name(c)}: a plan on it names a different dentist`);
     }
   }
   for (const d of dentists) {
     if (!P.has(String(d.partner_id))) wrong.push(`dentist ${d.name}: its partner does not exist`);
+  }
+  // Nobody is born alone. A patient belongs to a chair, and that chair
+  // belongs to the same partner the patient does.
+  for (const pt of patients) {
+    const d = D.get(String(pt.dentist_id));
+    const who = pt.ref ?? String(pt._id);
+    if (!pt.dentist_id) { wrong.push(`patient ${who}: no dentist`); continue; }
+    if (!d) { wrong.push(`patient ${who}: its dentist does not exist`); continue; }
+    if (String(d.partner_id) !== String(pt.partner_id)) {
+      wrong.push(`patient ${who}: the patient and its dentist are on different partners`);
+    }
   }
 
   // The second gate, checked against the sample data itself. A case the
@@ -786,6 +805,11 @@ const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i
   const dentist = pick(dentists, i);
   return {
     ref: makeRef('patient', seq(i + 1)),
+    // The chair that admitted them. This used to pick a dentist, copy its
+    // partner and then throw the dentist away — which left every sample
+    // patient belonging to a partner and to no clinician, and so invisible
+    // to the one person who had met them.
+    dentist_id: String(dentist._id),
     partner_id: dentist.partner_id,
     patient_code: `P-${String(i + 1).padStart(4, '0')}`,
     patient_name: `Sample Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
@@ -822,7 +846,10 @@ const caseStates = [
 const hasRecords = (state) => state !== 'created';
 
 const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
-  const dentist = dentists.find((d) => d.partner_id === patient.partner_id) ?? dentists[0];
+  // The patient's own chair, not whichever of the partner's dentists comes
+  // first in the list. Those two were usually the same and occasionally not,
+  // which is the worst kind of wrong: right often enough never to be noticed.
+  const dentist = dentists.find((d) => String(d._id) === patient.dentist_id);
   const partner = partners.find((p) => String(p._id) === patient.partner_id);
   const state = caseStates[i];
   const at = day(80 - i * 3);
@@ -909,7 +936,12 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
   return {
     version: 1,
     partner_id: c.partner_id,
+    // The chair, carried from the case. Left empty, it made the tally check
+    // below skip its own test: the check reads `if (pl.dentist_id && ...)`,
+    // so a plan with none passed by never being asked.
+    dentist_id: c.dentist_id,
     case_id: String(c._id),
+    case_ref: c.ref,
     planner_id: whoIs('planner', 'demo-planner'),
     setup_file: `setup-${c.ref}.zip`,
     upper_count: 14 + (i % 10),

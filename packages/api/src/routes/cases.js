@@ -127,6 +127,27 @@ export function caseRoutes() {
           });
         }
 
+        // The patient this case is for has to exist, and has to be on this
+        // dentist's chair. Without this the patient id was taken on trust: a
+        // case could name another dentist's patient, or a patient who was
+        // never created at all, and nothing downstream would notice — the
+        // case would carry a reference that opens nothing, for the life of
+        // the treatment.
+        //
+        // A patient on somebody else's chair is not this dentist's to see,
+        // so the answer is the same as for any record out of scope: not
+        // found. Saying "that is not yours" would confirm it exists.
+        const patient = await req.db.findOne('patients', { _id: req.body.patient_id });
+        if (!patient || String(patient.dentist_id) !== String(chair._id)) {
+          return notYours(res);
+        }
+        if (patient.erased_at) {
+          return res.status(409).json({
+            error: 'This patient record has been erased. No new case can be raised on it.',
+            code: 'WRONG_STATE',
+          });
+        }
+
         if (!req.body.declaration) {
           return res.status(400).json({
             error: 'Confirm the patient details and records are correct and the patient has consented.',
