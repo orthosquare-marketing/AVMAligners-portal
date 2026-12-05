@@ -166,7 +166,7 @@ test('an unsigned callback is refused and files nothing', async () => {
 
   const p = store._data.partners.find((x) => x.ref === partner.ref);
   assert.equal(p.esigns[0].state, 'sent', 'an unsigned callback marked a paper signed');
-  assert.ok(!p.agreement?.startsWith?.('esign-'), 'an unsigned callback filed a paper');
+  assert.ok(!p.esigns[0].file_id, 'an unsigned callback filed a paper');
 });
 
 test('a signed paper is filed, and the account can then go live', async () => {
@@ -182,10 +182,12 @@ test('a signed paper is filed, and the account can then go live', async () => {
   assert.equal(p.esigns[0].state, 'signed');
   assert.equal(p.esigns[0].signed_by_name, 'Ms. Coastal Owner');
 
-  // The paper field now names a file, not whatever somebody typed — and the
-  // file is really there, with bytes behind it.
-  assert.equal(p.agreement, p.esigns[0].file_id);
-  const file = store._data.files.find((f) => f._id === p.agreement);
+  // The row carries the signed PDF, and the file is really there with bytes
+  // behind it. There is no second field holding the same id: the row is the
+  // paper, and the go-live guard counts the rows.
+  assert.ok(p.esigns[0].file_id);
+  assert.equal(p.agreement, undefined, 'the paper was copied into a field beside its own row');
+  const file = store._data.files.find((f) => f._id === p.esigns[0].file_id);
   assert.ok(file, 'the signed paper is not in the file store');
   assert.equal(file.kind, 'partner_doc');
   assert.equal(file.content_type, 'application/pdf');
@@ -266,7 +268,8 @@ test('a paper can be collected by asking, when nothing was told to us', async ()
 
   const p = store._data.partners.find((x) => x.ref === partner.ref);
   assert.equal(p.esigns[0].state, 'signed');
-  assert.equal(p.agreement, p.esigns[0].file_id);
+  assert.ok(p.esigns[0].file_id, 'the collected paper was not filed against its row');
+  assert.equal(p.esigns[0].state, 'signed');
 });
 
 // --- not set up -----------------------------------------------------------

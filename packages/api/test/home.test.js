@@ -11,6 +11,22 @@ import assert from 'node:assert/strict';
 import { MOUNTED } from '../src/routes/index.js';
 import { portal, call, SEED } from './harness.js';
 
+/** Papers actually signed, which is what the go-live guard counts now. A
+ *  partner with none of these cannot be made live however complete the rest
+ *  of the record looks. */
+const signedPapers = (papers, who = 'u-05') => papers.map((paper) => ({
+  paper,
+  document_id: `doc-${paper}`,
+  state: 'signed',
+  sent_at: new Date('2026-11-20'),
+  sent_by: who,
+  signed_at: new Date('2026-11-22'),
+  signed_by_name: 'Sample Signatory',
+  file_id: `f-${paper}`,
+  sandbox: true,
+}));
+
+
 // The shared seed carries cases but no partner accounts, and two of these
 // tests are about counting partners.
 const seed = () => portal({
@@ -21,7 +37,7 @@ const seed = () => portal({
         _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
         type: 'distributor', white_label: false, territory: 'south', city: 'Chennai',
         state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-        gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+        gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
         credit_limit_paise: 0,
         created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06',
       },

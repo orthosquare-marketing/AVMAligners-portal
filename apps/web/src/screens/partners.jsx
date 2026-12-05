@@ -31,9 +31,23 @@ const typeName = (v) => t(TYPE_KEY[v] ?? '', v ?? '—');
 
 const rupees = (paise) => (paise === MASK ? MASK : formatMoney(paise));
 
-/** The three documents an account cannot go live without. */
-const PAPERS = ['gstin', 'agreement', 'nda'];
-const papersMissing = (p) => PAPERS.filter((k) => !p?.[k]);
+/**
+ * What an account still needs before it can go live, counted the same way
+ * the server counts it: a GSTIN, and a signed agreement and NDA with the
+ * signed PDF behind each. Two text fields used to stand in for the papers
+ * here and in the guard, so a screen could show an account ready to go live
+ * on the strength of a word somebody typed.
+ */
+const signedPaper = (p, paper) => (p?.esigns ?? []).some(
+  (e) => e.paper === paper && e.state === 'signed' && e.file_id,
+);
+const paperOut = (p, paper) => (p?.esigns ?? []).some(
+  (e) => e.paper === paper && e.state === 'sent',
+);
+const papersMissing = (p) => [
+  ...(p?.gstin ? [] : ['gstin']),
+  ...['agreement', 'nda'].filter((paper) => !signedPaper(p, paper)),
+];
 
 // ---------------------------------------------------------------------------
 // M05 · Channel partner accounts
@@ -310,11 +324,19 @@ export function Onboarding({ me }) {
   );
 }
 
-/** The fields a new account starts with. Type cannot be changed afterwards. */
+/**
+ * Stage one: enough to have an account to talk about.
+ *
+ * It used to ask for everything at once, including the agreement and the NDA
+ * as text boxes. Empanelment does not happen in one sitting — preliminary
+ * details, then terms discussed, then the papers drawn up, then signed — and
+ * a form that demands all of it on day one is a form people fill with
+ * placeholders. The rest is added at its own stage, by whoever owns it.
+ */
 function AddPartner({ onDone, onCancel }) {
   const [form, setForm] = useState({
     name: '', type: 'channel_partner', white_label: false, territory: '', city: '',
-    gstin: '', agreement: '', nda: '', brand_profile: '', supply_type_default: 'full',
+    gstin: '', brand_profile: '', supply_type_default: 'full',
   });
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState(null);
@@ -354,8 +376,6 @@ function AddPartner({ onDone, onCancel }) {
         territory: form.territory.trim(),
         city: form.city.trim() || undefined,
         gstin: form.gstin.trim() || null,
-        agreement: form.agreement.trim() || null,
-        nda: form.nda.trim() || null,
         brand_profile: form.brand_profile.trim() || null,
         supply_type_default: form.supply_type_default,
         from_lead: fromLead || undefined,
@@ -439,20 +459,16 @@ function AddPartner({ onDone, onCancel }) {
         <p className="hint">{t('ui.whiteLabelExplained')}</p>
       </div>
 
-      {/* The three the account cannot go live without. They can be filled in
-          later — an onboarding is allowed to be incomplete, which is the
-          whole reason the state exists. */}
-      <Field label={t('col.gstin')} htmlFor="p-gstin" hint={t('ui.neededToGoLive')}>
+      {/* The GSTIN often arrives after the account is opened, so it is
+          optional here and correctable for the life of the account. The
+          agreement and the NDA are not fields at all: they are PDFs uploaded
+          against the account and signed through Leegality, at their own
+          stage. */}
+      <Field label={t('col.gstin')} htmlFor="p-gstin" hint={t('ui.gstinLater')}>
         <input id="p-gstin" value={form.gstin} onChange={set('gstin')} />
       </Field>
 
-      <Field label={t('col.agreement')} htmlFor="p-agreement" hint={t('ui.neededToGoLive')}>
-        <input id="p-agreement" value={form.agreement} onChange={set('agreement')} />
-      </Field>
-
-      <Field label={t('col.nda')} htmlFor="p-nda" hint={t('ui.neededToGoLive')}>
-        <input id="p-nda" value={form.nda} onChange={set('nda')} />
-      </Field>
+      <p className="hint">{t('ui.papersComeLater')}</p>
 
       {form.white_label && (
         <Field label={t('col.brand_profile')} htmlFor="p-brand">
@@ -555,8 +571,20 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
               <div><dt>{t('col.city')}</dt><dd>{p?.city ?? '—'}</dd></div>
               <div><dt>{t('col.supply')}</dt><dd>{p?.supply_type_default === 'phased' ? t('ui.phasedSupply') : t('ui.fullSupply')}</dd></div>
               <div><dt>{t('col.gstin')}</dt><dd>{p?.gstin ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
-              <div><dt>{t('col.agreement')}</dt><dd>{p?.agreement ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
-              <div><dt>{t('col.nda')}</dt><dd>{p?.nda ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              {['agreement', 'nda'].map((paper) => (
+                <div key={paper}>
+                  <dt>{t(`col.${paper}`)}</dt>
+                  <dd>
+                    {signedPaper(p, paper)
+                      ? t('ui.paperSigned')
+                      : (
+                        <span className="muted">
+                          {paperOut(p, paper) ? t('ui.paperOut') : t('ui.notYet')}
+                        </span>
+                      )}
+                  </dd>
+                </div>
+              ))}
             </dl>
             {mayEdit && (
               <div className="row">
@@ -678,19 +706,31 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
   );
 }
 
-/** Correcting an onboarding. Everything but the type, which is fixed. */
+/**
+ * Correcting an account, at any point in its life.
+ *
+ * This used to be refused outright the moment the account left onboarding,
+ * which meant a legal name could never be corrected and a GSTIN that arrived
+ * after registration could never be recorded. Now each field has an owner:
+ * the desk keeps the details right, the program head decides what the
+ * account is, and the terms go through Accounts. A change to a live account
+ * says why, and the trail names who made it.
+ */
 function EditOnboarding({ partner, busy, onSave, onCancel }) {
   const [form, setForm] = useState({
     name: partner?.name ?? '',
     territory: partner?.territory ?? '',
     city: partner?.city ?? '',
     gstin: partner?.gstin ?? '',
-    agreement: partner?.agreement ?? '',
-    nda: partner?.nda ?? '',
     brand_profile: partner?.brand_profile ?? '',
     supply_type_default: partner?.supply_type_default ?? 'full',
     white_label: Boolean(partner?.white_label),
+    // Why it is changing. Required once the account is live, because a
+    // correction to something other people are already working from has to
+    // say what it is for.
+    reason: '',
   });
+  const live = partner?.state && partner.state !== 'in_onboarding';
 
   const set = (k) => (e) => setForm({
     ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
@@ -706,11 +746,10 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
           territory: form.territory.trim(),
           city: form.city.trim() || null,
           gstin: form.gstin.trim() || null,
-          agreement: form.agreement.trim() || null,
-          nda: form.nda.trim() || null,
           brand_profile: form.brand_profile.trim() || null,
           supply_type_default: form.supply_type_default,
           white_label: form.white_label,
+          reason: form.reason.trim() || undefined,
         });
       }}
     >
@@ -740,17 +779,24 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
         </label>
       </div>
 
+      <Field
+        label={t('ui.whyChanging')}
+        htmlFor="e-reason"
+        hint={live ? t('ui.whyChangingLive') : t('ui.whyChangingDraft')}
+      >
+        <input
+          id="e-reason"
+          required={Boolean(live)}
+          minLength={live ? 5 : 0}
+          value={form.reason}
+          onChange={set('reason')}
+        />
+      </Field>
+
       <Field label={t('col.gstin')} htmlFor="e-gstin">
         <input id="e-gstin" value={form.gstin} onChange={set('gstin')} />
       </Field>
 
-      <Field label={t('col.agreement')} htmlFor="e-agreement">
-        <input id="e-agreement" value={form.agreement} onChange={set('agreement')} />
-      </Field>
-
-      <Field label={t('col.nda')} htmlFor="e-nda">
-        <input id="e-nda" value={form.nda} onChange={set('nda')} />
-      </Field>
 
       {form.white_label && (
         <Field label={t('col.brand_profile')} htmlFor="e-brand">

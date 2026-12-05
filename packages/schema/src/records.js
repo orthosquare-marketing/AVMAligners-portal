@@ -94,8 +94,10 @@ export const Partner = model('Partner', 'partners', {
   brand_profile: { type: String, default: null },
   city: { type: String, index: true },
   gstin: { type: String, default: null },
-  agreement: { type: String, default: null },
-  nda: { type: String, default: null },
+  // The papers are not fields. They were two free-text strings, and the
+  // go-live guard read them rather than the `esigns` rows below — so an
+  // account could go live on the word "yes". A paper is a PDF uploaded
+  // against this account and a signed row that came back from Leegality.
   price_list_id: { type: String, default: null },
   credit_limit_paise: paise(),
   payment_terms_days: { type: Number, default: null },   // null until decided
@@ -189,10 +191,16 @@ export const Dentist = model('Dentist', 'dentists', {
 ]);
 
 export const Patient = model('Patient', 'patients', {
-  // The chair this patient is treated in. Carried for scope: the dentist
-  // raises the case now, so they have to be able to add the patient it is
-  // for, and scope is a filter on one collection.
-  dentist_id: { type: String, default: null, index: true },
+  // The chair this patient is treated in.
+  //
+  // Required from 05-12-2026. It was optional, and nothing filled it, which
+  // meant every patient in the portal belonged to a partner and to no
+  // clinician. That is not a tidiness point: a treating dentist's scope on
+  // patients is a filter on this field, so a patient without one is
+  // invisible to the one person who has met them — their cases listed, the
+  // patient behind each case unopenable. A patient is not born in the
+  // system; somebody's chair admits them.
+  dentist_id: { type: String, required: true, index: true },
   ...softState('patient'),
   ...PARTNER_SCOPE,
   ref: { type: String, required: true, unique: true },
@@ -416,9 +424,54 @@ export const PrintOrder = model('PrintOrder', 'print_orders', {
   type: { type: String, enum: ['new', 'refinement', 'remake'], required: true },
   needed_by: { type: Date, index: true },
   urgency: { type: String, enum: ['normal', 'urgent'], default: 'normal' },
-  sets_made: { type: Number, default: 0 },
+  // `sets_made` was a stored count of rows that did not exist. The rows
+  // exist now, in `sets`, so the figure is counted from them.
 }, [
   [{ state: 1, needed_by: 1 }],                // the production schedule
+]);
+
+/**
+ * One aligner set: one tray, one arch, one stage of one case.
+ *
+ * Added 05-12-2026. The factory made these, scanned them at every station
+ * and passed or rejected them, and the portal had no record of one. A set
+ * was a number range on its parents and a free-text string on two register
+ * rows, so nothing could answer which order a set belonged to, or whether
+ * every set in an order had been scanned, or which box a rejected one went
+ * into.
+ *
+ * The rows come into existence when the print order is raised: the order
+ * says "upper 4 to 18" and the fifteen rows appear, planned and unmade. From
+ * then on "how many sets does this order cover" is counted rather than kept,
+ * which is why `sets_made` is gone from the order.
+ */
+export const AlignerSet = model('AlignerSet', 'sets', {
+  ...softState('set'),
+  // No partner and no dentist on a tray, deliberately, for the same reason
+  // the print order carries neither: the floor is told which case it is
+  // making, not whose money is behind it. The case is the way through to
+  // both for anybody who may see them.
+  ...TRACE,
+  // Its case, its arch and its stage: AVM-2026-0884-U07. Not a sequence of
+  // its own — this is the name the floor says, and the name marked on the
+  // tray, so the thing in a technician's hand and the thing on the screen
+  // match.
+  ref: { type: String, required: true, unique: true },
+  print_order_id: { type: String, required: true, index: true },
+  arch: { type: String, enum: ['upper', 'lower'], required: true },
+  // The stage within the arch. Not unique on its own: upper 7 and lower 7
+  // are two different trays.
+  number: { type: Number, required: true },
+  // How many times this tray has been made. A remake is the same set coming
+  // round again, so the count lives here rather than in a second record that
+  // would have to be tied back to this one.
+  made_count: { type: Number, default: 0 },
+  rejected_reason: { type: String, default: null },
+}, [
+  [{ print_order_id: 1, arch: 1, number: 1 }, { unique: true }],
+  [{ case_id: 1, state: 1 }],                  // the case's trays
+  // No index on batch_id here: TRACE already declares one, and asking
+  // MongoDB to build the same index twice is an error rather than a no-op.
 ]);
 
 export const Batch = model('Batch', 'batches', {
@@ -742,7 +795,7 @@ export const FileRecord = model('FileRecord', 'files', {
 // here is a model no route can reach, and it fails as "No model for files"
 // a long way from the omission.
 export const ALL_RECORDS = {
-  User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, Batch,
+  User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord,

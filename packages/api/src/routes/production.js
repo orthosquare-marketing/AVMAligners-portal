@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef , seqKey } from '@avm/core';
+import { move, makeRef, seqKey, setRef } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
@@ -93,8 +93,73 @@ export function printOrderRoutes() {
           });
         }
 
-        req.body.sets_made = 0;
-        return create({ entity: 'print_order', refKind: null, scopeField: null })(req, res, next);
+        // The plan has to be this case's plan. Nothing checked that, so an
+        // order could name case A and case B's approved plan — and then the
+        // factory would make case B's trays against case A's record.
+        if (String(plan.case_id) !== String(req.body.case_id)) {
+          return res.status(409).json({
+            error: 'That plan belongs to a different case.',
+            code: 'GUARD',
+          });
+        }
+        const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
+        if (!theCase) return res.status(400).json({ error: 'No such case.' });
+
+        return create({
+          entity: 'print_order',
+          refKind: null,
+          scopeField: null,
+          // The rows for every tray this order covers, written with the
+          // order itself. They are planned and unmade; what they give us
+          // from this moment is a set that can be scanned, checked, packed
+          // and asked about by name — and a count of what an order covers
+          // that is the rows rather than a number somebody increments.
+          after: async (rq, order) => {
+            const { arch, set_from, set_to } = rq.body;
+            const arches = arch === 'both' ? ['upper', 'lower'] : [arch];
+            const now = new Date();
+            for (const side of arches) {
+              for (let n = set_from; n <= set_to; n += 1) {
+                const ref = setRef(theCase.ref, side, n);
+                // A remake order for trays that already exist is the same
+                // trays coming round again, not new ones — upper seven of
+                // this case is upper seven however many times it is made.
+                // So the row is attached to the new order rather than
+                // duplicated, which is also what makes this write safe to
+                // repeat.
+                const already = await rq.db.findOne('sets', { ref });
+                if (already) {
+                  await rq.db.update('sets', { _id: already._id }, {
+                    print_order_id: String(order._id),
+                    plan_id: String(plan._id),
+                    state: 'planned',
+                    state_changed_at: now,
+                    state_changed_by: rq.user.id,
+                    updated_at: now,
+                    updated_by: rq.user.id,
+                  });
+                  continue;
+                }
+                await rq.db.insert('sets', {
+                  ref,
+                  print_order_id: String(order._id),
+                  case_id: String(theCase._id),
+                  plan_id: String(plan._id),
+                  arch: side,
+                  number: n,
+                  made_count: 0,
+                  state: 'planned',
+                  state_changed_at: now,
+                  state_changed_by: rq.user.id,
+                  created_at: now,
+                  created_by: rq.user.id,
+                  updated_at: now,
+                  updated_by: rq.user.id,
+                });
+              }
+            }
+          },
+        })(req, res, next);
       } catch (e) { next(e); }
     });
 
@@ -112,7 +177,11 @@ export function printOrderRoutes() {
           reason: req.body.reason,
           plan,
           lots,
-          sets_made: found.sets_made ?? 0,
+          // Counted from the trays that exist, not from a field. An order
+          // with nothing made against it has every set still `planned`.
+          sets_made: (await req.db.find('sets', {
+            print_order_id: String(found._id), state: { $ne: 'planned' },
+          }, { limit: 1000 })).total,
           quality_results: [],
         });
         if (!out.ok) {
@@ -161,7 +230,6 @@ export function batchRoutes() {
       machine_id: z.string().min(1),
       station: z.string().min(1),
       print_order_id: z.string().min(1),
-      case_id: z.string().nullish(),
       // Material is issued after the batch is opened, so this may be empty.
       lot_ids: z.array(z.string()).default([]),
     })),
@@ -187,7 +255,11 @@ export function batchRoutes() {
 
         req.body.print_order_id = String(order._id);
         req.body.machine_id = String(machine._id);
-        req.body.case_id = req.body.case_id ?? order.case_id ?? null;
+        // The case comes from the order and from nowhere else. It used to
+        // be `req.body.case_id ?? order.case_id`, so a caller could send a
+        // case its order never named and the batch would carry it — a batch
+        // claiming work on a case that has no order behind it.
+        req.body.case_id = order.case_id ?? null;
 
         const seq = await req.db.nextSeq(seqKey('batch'));
         req.body.ref = makeRef('batch', seq);
@@ -300,13 +372,30 @@ export function batchRoutes() {
         }
 
         // Whatever instruction is live for this station right now.
+        // The tray being scanned has to exist, and has to belong to the
+        // order this batch is working. `set_id` was a free string checked
+        // against nothing: a scan could name a set belonging to no order, no
+        // batch and no case, and the register — which is permanent evidence
+        // — would keep it.
+        const tray = await req.db.findOne('sets', {
+          $or: [{ _id: req.body.set_id }, { ref: req.body.set_id }],
+        });
+        if (!tray) return res.status(400).json({ error: 'No such set.' });
+        if (String(tray.print_order_id) !== String(batch.print_order_id)) {
+          return res.status(409).json({
+            error: `Set ${tray.ref} belongs to a different print order.`,
+            code: 'GUARD',
+          });
+        }
+
         const instruction = await req.db.findOne('documents', {
           station: req.body.station, state: 'live',
         });
 
         const scan = await req.db.insert('station_scans', {
           at: new Date(),
-          set_id: req.body.set_id,
+          set_id: String(tray._id),
+          set_ref: tray.ref,
           station: req.body.station,
           machine_id: String(machine._id),
           machine_software_version: machine.software_version ?? null,
@@ -317,7 +406,7 @@ export function batchRoutes() {
           batch_id: String(batch._id),
           case_id: batch.case_id ?? null,
           lot_ids: batch.lot_ids ?? [],
-          set_ids: [req.body.set_id],
+          set_ids: [String(tray._id)],
           actor_id: req.user.id,
           actor_role: req.user.role,
           actor_name: req.user.name,

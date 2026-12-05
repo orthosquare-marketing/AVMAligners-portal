@@ -56,12 +56,30 @@ export const GUARDS = {
       ? allow()
       : g('The sales head has not reviewed this onboarding.'),
 
+  // Counted from the papers that were actually signed, not from two text
+  // boxes beside them.
+  //
+  // Until 05-12-2026 this read `agreement` and `nda` — free text typed into
+  // the create form — so typing the word "yes" into each took an account
+  // live with nothing signed. The portal already held the real thing all
+  // along: one `esigns` row per paper per attempt, carrying Leegality's
+  // document handle, who sent it, when it was signed and the file id of the
+  // signed PDF. The guard simply was not looking at it.
+  //
+  // Same rule as a case's records and a box's pack photograph: where a fact
+  // can be counted from the rows that exist, count it. A label beside the
+  // evidence is a second copy, and the day the two disagree is the day an
+  // account goes live on a paper nobody signed.
   documents_complete: (rec) => {
-    const need = ['gstin', 'agreement', 'nda'];
-    const missing = need.filter((k) => !rec?.[k]);
-    return missing.length === 0
+    const signed = (rec?.esigns ?? []).filter((e) => e.state === 'signed' && e.file_id);
+    const gaps = [];
+    if (!rec?.gstin) gaps.push('a GSTIN');
+    for (const paper of ['agreement', 'nda']) {
+      if (!signed.some((e) => e.paper === paper)) gaps.push(`a signed ${paper}`);
+    }
+    return gaps.length === 0
       ? allow()
-      : g(`This account cannot go live without: ${missing.join(', ')}.`);
+      : g(`This account cannot go live without: ${gaps.join(', ')}.`);
   },
 
   // --- cases and plans -----------------------------------------------------

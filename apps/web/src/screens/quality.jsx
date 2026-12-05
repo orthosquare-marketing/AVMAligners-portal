@@ -108,7 +108,10 @@ export function QualityCheck({ me }) {
             <tr key={q._id}>
               <td>{q.at ? formatDate(q.at) : '—'}</td>
               <td className="ref">{batchRef(q.batch_id) ?? '—'}</td>
-              <td>{q.set_id}</td>
+              {/* The name a person reads, which is what is marked on the
+                  tray. The id behind it means nothing to anybody holding
+                  one. */}
+              <td>{q.set_ref ?? q.set_id}</td>
               <td>
                 {q.result === 'pass'
                   ? <span className="state">{t('ui.passed')}</span>

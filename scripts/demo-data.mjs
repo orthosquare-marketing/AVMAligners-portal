@@ -28,7 +28,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef, LOGINS, OUT_OF_PHASE } from '@avm/core';
+import { makeRef, setRef, LOGINS, OUT_OF_PHASE } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
 import { hashPassword } from '@avm/api/src/auth.js';
@@ -186,7 +186,7 @@ async function tallies(built = null) {
     : await Promise.all([
       ALL_RECORDS.Partner.find(mine, { _id: 1, name: 1 }).lean(),
       ALL_RECORDS.Dentist.find(mine, { _id: 1, name: 1, partner_id: 1 }).lean(),
-      ALL_RECORDS.Patient.find(mine, { _id: 1, partner_id: 1 }).lean(),
+      ALL_RECORDS.Patient.find(mine, { _id: 1, ref: 1, partner_id: 1, dentist_id: 1 }).lean(),
       ALL_RECORDS.Case.find(mine, { _id: 1, ref: 1, partner_id: 1, patient_id: 1, dentist_id: 1 }).lean(),
       ALL_RECORDS.Plan.find(mine, { _id: 1, case_id: 1, partner_id: 1, dentist_id: 1 }).lean(),
     ]);
@@ -207,6 +207,12 @@ async function tallies(built = null) {
     else if (String(d.partner_id) !== String(c.partner_id)) {
       wrong.push(`${name(c)}: the case and its dentist are on different partners`);
     }
+    // The link the old check never made. A case and its patient could name
+    // two different clinicians and nothing here would say so, because this
+    // loop only ever compared partners.
+    if (pt && String(pt.dentist_id) !== String(c.dentist_id)) {
+      wrong.push(`${name(c)}: the case and its patient are on different chairs`);
+    }
   }
   for (const pl of plans) {
     const c = C.get(String(pl.case_id));
@@ -214,12 +220,45 @@ async function tallies(built = null) {
     if (String(pl.partner_id) !== String(c.partner_id)) {
       wrong.push(`${name(c)}: a plan on it names a different partner`);
     }
-    if (pl.dentist_id && String(pl.dentist_id) !== String(c.dentist_id)) {
+    // No `pl.dentist_id &&` guard any more: an empty one is the fault, not
+    // an exemption from the check.
+    if (String(pl.dentist_id) !== String(c.dentist_id)) {
       wrong.push(`${name(c)}: a plan on it names a different dentist`);
     }
   }
   for (const d of dentists) {
     if (!P.has(String(d.partner_id))) wrong.push(`dentist ${d.name}: its partner does not exist`);
+  }
+  // A scan or a quality result names a tray that exists. These two register
+  // rows take a `set_id`, and until 05-12-2026 there was nothing for it to
+  // point at: the sample data invented `BT-0129-S1` from the batch's own
+  // reference, and the register — which is evidence — kept it forever.
+  if (!built) {
+    const [trays, scans, judged] = await Promise.all([
+      ALL_RECORDS.AlignerSet.find({}, { _id: 1, ref: 1, print_order_id: 1 }).lean(),
+      REG.R03.find({}, { set_id: 1, set_ref: 1, batch_id: 1 }).lean(),
+      REG.R04.find({}, { set_id: 1, set_ref: 1, batch_id: 1 }).lean(),
+    ]);
+    const S = by(trays);
+    for (const [what, rows] of [['a station scan', scans], ['a quality result', judged]]) {
+      for (const row of rows) {
+        if (!S.has(String(row.set_id))) {
+          wrong.push(`${what} names a set that does not exist: ${row.set_ref ?? row.set_id}`);
+        }
+      }
+    }
+  }
+
+  // Nobody is born alone. A patient belongs to a chair, and that chair
+  // belongs to the same partner the patient does.
+  for (const pt of patients) {
+    const d = D.get(String(pt.dentist_id));
+    const who = pt.ref ?? String(pt._id);
+    if (!pt.dentist_id) { wrong.push(`patient ${who}: no dentist`); continue; }
+    if (!d) { wrong.push(`patient ${who}: its dentist does not exist`); continue; }
+    if (String(d.partner_id) !== String(pt.partner_id)) {
+      wrong.push(`patient ${who}: the patient and its dentist are on different partners`);
+    }
   }
 
   // The second gate, checked against the sample data itself. A case the
@@ -786,6 +825,11 @@ const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i
   const dentist = pick(dentists, i);
   return {
     ref: makeRef('patient', seq(i + 1)),
+    // The chair that admitted them. This used to pick a dentist, copy its
+    // partner and then throw the dentist away — which left every sample
+    // patient belonging to a partner and to no clinician, and so invisible
+    // to the one person who had met them.
+    dentist_id: String(dentist._id),
     partner_id: dentist.partner_id,
     patient_code: `P-${String(i + 1).padStart(4, '0')}`,
     patient_name: `Sample Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
@@ -822,7 +866,10 @@ const caseStates = [
 const hasRecords = (state) => state !== 'created';
 
 const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
-  const dentist = dentists.find((d) => d.partner_id === patient.partner_id) ?? dentists[0];
+  // The patient's own chair, not whichever of the partner's dentists comes
+  // first in the list. Those two were usually the same and occasionally not,
+  // which is the worst kind of wrong: right often enough never to be noticed.
+  const dentist = dentists.find((d) => String(d._id) === patient.dentist_id);
   const partner = partners.find((p) => String(p._id) === patient.partner_id);
   const state = caseStates[i];
   const at = day(80 - i * 3);
@@ -909,7 +956,12 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
   return {
     version: 1,
     partner_id: c.partner_id,
+    // The chair, carried from the case. Left empty, it made the tally check
+    // below skip its own test: the check reads `if (pl.dentist_id && ...)`,
+    // so a plan with none passed by never being asked.
+    dentist_id: c.dentist_id,
     case_id: String(c._id),
+    case_ref: c.ref,
     planner_id: whoIs('planner', 'demo-planner'),
     setup_file: `setup-${c.ref}.zip`,
     upper_count: 14 + (i % 10),
@@ -1074,9 +1126,34 @@ const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) =>
     type: 'new',
     urgency: i % 5 === 0 ? 'urgent' : 'normal',
     needed_by: day(-(5 + i)),
-    sets_made: 10 + (i % 6),
+    // No `sets_made`: the trays are rows now, so the figure is counted.
     ...lived(c.state === 'in_production' ? 'printing' : 'packed', at), ...stamp(at),
   };
+}));
+
+// The trays each order covers. One row per arch per stage — the thing the
+// factory actually makes, which until 05-12-2026 the portal had no record
+// of at all.
+const sets = await add(ALL_RECORDS.AlignerSet, printOrders.flatMap((o, i) => {
+  const c = inProduction[i];
+  const at = new Date(o.created_at.getTime() + 86400000);
+  const rows = [];
+  for (const arch of ['upper', 'lower']) {
+    for (let n = o.set_from; n <= o.set_to; n += 1) {
+      const state = o.state === 'packed' ? 'packed' : (n <= 3 ? 'printed' : 'planned');
+      rows.push({
+        ref: setRef(c.ref, arch, n),
+        print_order_id: String(o._id),
+        case_id: String(c._id),
+        plan_id: o.plan_id,
+        arch,
+        number: n,
+        made_count: state === 'planned' ? 0 : 1,
+        ...lived(state, at), ...stamp(at),
+      });
+    }
+  }
+  return rows;
 }));
 
 const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) => {
@@ -1097,13 +1174,20 @@ const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) 
 }));
 
 // Station scans and quality results: the trail a tray is traced by.
+//
+// The set named is a tray that exists, on this batch's own order. These used
+// to be invented as `BT-0129-S1` — a label built from the batch's reference,
+// pointing at nothing, kept forever in a register that is evidence.
 for (const [i, b] of batches.entries()) {
+  const tray = sets.find((x) => String(x.print_order_id) === String(b.print_order_id));
+  if (!tray) continue;
   for (const station of ['print-1', 'trim-1', 'form-1']) {
     await REG.R03.create({
       at: new Date(b.started_at.getTime() + 3600000),
       batch_id: String(b._id),
       case_id: b.case_id,
-      set_id: `${b.ref}-S${i + 1}`,
+      set_id: String(tray._id),
+      set_ref: tray.ref,
       station,
       machine_id: String(b.machine_id),
       machine_software_version: '4.2.0',
@@ -1116,7 +1200,8 @@ for (const [i, b] of batches.entries()) {
     at: new Date(b.started_at.getTime() + 7200000),
     batch_id: String(b._id),
     case_id: b.case_id,
-    set_id: `${b.ref}-S${i + 1}`,
+    set_id: String(tray._id),
+    set_ref: tray.ref,
     result: i % 4 === 0 ? 'reject' : 'pass',
     defect: i % 4 === 0 ? 'edge roughness' : null,
     reason: i % 4 === 0 ? 'Trim edge above tolerance on upper 3' : null,

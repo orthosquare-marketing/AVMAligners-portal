@@ -4,6 +4,22 @@ import assert from 'node:assert/strict';
 import { OUT_OF_PHASE } from '@avm/core';
 import { portal, call, SEED } from './harness.js';
 
+/** Papers actually signed, which is what the go-live guard counts now. A
+ *  partner with none of these cannot be made live however complete the rest
+ *  of the record looks. */
+const signedPapers = (papers, who = 'u-05') => papers.map((paper) => ({
+  paper,
+  document_id: `doc-${paper}`,
+  state: 'signed',
+  sent_at: new Date('2026-11-20'),
+  sent_by: who,
+  signed_at: new Date('2026-11-22'),
+  signed_by_name: 'Sample Signatory',
+  file_id: `f-${paper}`,
+  sandbox: true,
+}));
+
+
 const seed = () => portal({
   seed: {
     ...SEED,
@@ -12,7 +28,7 @@ const seed = () => portal({
         _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
         type: 'distributor', white_label: false, territory: 'south', city: 'Chennai',
         state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-        gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+        gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
         credit_limit_paise: 50000000,
         created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06',
       },
@@ -21,7 +37,7 @@ const seed = () => portal({
         _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique',
         type: 'channel_partner', white_label: true, territory: 'west', city: 'Pune',
         state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-        gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+        gstin: '27BBBBB0000B1Z5', esigns: signedPapers(['agreement']),
         created_at: new Date('2026-11-12'), created_by: 'u-06', owner_id: 'u-06',
       },
       {
@@ -29,14 +45,14 @@ const seed = () => portal({
         _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest',
         type: 'oem', white_label: true, territory: 'west', city: 'Mumbai',
         state: 'in_onboarding', reviewed_by: null,
-        gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
+        gstin: '27CCCCC0000C1Z5', esigns: signedPapers(['agreement', 'nda']),
         created_at: new Date('2026-11-14'), created_by: 'u-06', owner_id: 'u-06',
       },
       {
         _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
         type: 'distributor', white_label: false, territory: 'north', city: 'Delhi',
         state: 'live', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-        gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
+        gstin: '07DDDDD0000D1Z5', esigns: signedPapers(['agreement', 'nda']),
         created_at: new Date('2026-10-01'), created_by: 'u-06', owner_id: 'u-06',
       },
     ],
@@ -49,10 +65,10 @@ const seed = () => portal({
         state: 'active', created_at: new Date(), created_by: 'u-08' },
     ],
     patients: [
-      { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', patient_code: 'CO-001',
+      { _id: 'pt-1', ref: 'PT-000001', partner_id: 'p-coastal', dentist_id: 'd-1', patient_code: 'CO-001',
         patient_name: 'Sample Patient A', date_of_birth: new Date('1995-04-12'), guardian_name: null,
         consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
-      { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
+      { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', dentist_id: 'd-9', patient_code: 'NL-001',
         patient_name: 'Sample Patient C', date_of_birth: new Date('1982-09-03'),
         consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
     ],
@@ -126,7 +142,7 @@ test('an onboarding missing its non-disclosure agreement is not proposed', async
     as: 'programHead', body: { to: 'proposed' },
   });
   assert.equal(status, 409);
-  assert.match(body.error, /cannot go live without: nda/);
+  assert.match(body.error, /cannot go live without: a signed nda/);
   assert.equal(store._data.partners.find((p) => p.ref === 'CP-0002').state, 'in_onboarding');
 });
 
@@ -171,11 +187,21 @@ test('Admin sends a proposal back, with a reason, and it is editable again', asy
     as: 'programHead', body: { to: 'proposed' },
   });
 
-  // A proposal is out of the sales side's hands while it sits with Admin.
-  const frozen = await call(app, 'POST', '/api/partners/CP-0001', {
+  // A proposal sitting with Admin can still be corrected — that is the
+  // point of sending it back — but a change to an account somebody else is
+  // already looking at has to say why.
+  const silent = await call(app, 'POST', '/api/partners/CP-0001', {
     as: 'salesMember', body: { city: 'Madurai' },
   });
-  assert.equal(frozen.status, 409);
+  assert.equal(silent.status, 400);
+  assert.equal(silent.body.code, 'NEEDS_REASON');
+
+  const said = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'salesMember',
+    body: { city: 'Madurai', reason: 'the office moved before the papers went out' },
+  });
+  assert.equal(said.status, 200);
+  assert.equal(said.body.city, 'Madurai');
 
   const thin = await call(app, 'POST', '/api/partners/CP-0001/state', {
     as: 'admin', body: { to: 'in_onboarding', reason: 'no' },
@@ -284,13 +310,64 @@ test('a sales member can build an onboarding but not review it', async () => {
   assert.equal(review.status, 403);
 });
 
-test('a live account is not edited through the onboarding door', async () => {
-  const { app } = seed();
-  const { status, body } = await call(app, 'POST', '/api/partners/CP-0004', {
-    as: 'admin', body: { credit_limit_paise: 99999999, city: 'Gurgaon' },
+test('a live account can still be corrected, and the terms keep their own door', async () => {
+  const { app, store } = seed();
+
+  // The fault this replaced: every edit was refused the moment an account
+  // left onboarding, so a legal name could never be corrected and a GSTIN
+  // that arrived after registration could never be recorded — for the life
+  // of the account.
+  const fixed = await call(app, 'POST', '/api/partners/CP-0004', {
+    as: 'admin',
+    body: { city: 'Gurgaon', reason: 'the registered office address was wrong' },
   });
-  assert.equal(status, 409);
-  assert.match(body.error, /through Accounts, not here/);
+  assert.equal(fixed.status, 200);
+  assert.equal(fixed.body.city, 'Gurgaon');
+
+  // And it is on the record who did it, with the before and the after, so a
+  // correction made by a head is never read later as the work of the person
+  // below them.
+  const trail = store.events.filter((e) => e.action === 'partner.update').at(-1);
+  assert.equal(trail.actor_role, 'admin');
+  assert.equal(trail.before.city, 'Delhi');
+  assert.equal(trail.after.city, 'Gurgaon');
+  assert.match(trail.reason, /registered office/);
+
+  // The money still goes through the money door, not this one.
+  const terms = await call(app, 'POST', '/api/partners/CP-0004', {
+    as: 'admin', body: { credit_limit_paise: 99999999, reason: 'raising the limit' },
+  });
+  assert.equal(terms.status, 403);
+  assert.equal(terms.body.code, 'FROZEN');
+});
+
+test('the fields that say what an account is belong to the program head', async () => {
+  const { app } = seed();
+
+  const member = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'salesMember',
+    body: { type: 'oem', reason: 'they only manufacture, they do not plan' },
+  });
+  assert.equal(member.status, 403);
+  assert.match(member.body.error, /Sales Program Head/);
+
+  // Hers to make, and recorded. A distributor becoming an OEM partner could
+  // not be recorded at all before: `type` was left out of the edit schema.
+  const head = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'programHead',
+    body: { type: 'oem', reason: 'they only manufacture, they do not plan' },
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.body.type, 'oem');
+});
+
+test('the credit trail is evidence, and nobody edits it', async () => {
+  const { app } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'admin', body: { sourced_desk: 'bizdev', reason: 'moving the credit over' },
+  });
+  assert.equal(status, 403);
+  assert.equal(body.code, 'FROZEN');
 });
 
 test('putting an account on hold needs a reason that says something', async () => {
@@ -528,7 +605,7 @@ test('a patient under eighteen needs a guardian, and a way to reach them', async
   const no = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      dentist_id: 'd-1', patient_code: 'CO-010', patient_name: 'Sample Patient E',
       date_of_birth: yearsAgo(14), consent: true, consent_method: 'in_person',
     },
   });
@@ -539,7 +616,7 @@ test('a patient under eighteen needs a guardian, and a way to reach them', async
   const nameOnly = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      dentist_id: 'd-1', patient_code: 'CO-010', patient_name: 'Sample Patient E',
       date_of_birth: yearsAgo(14), guardian_name: 'Sample Guardian',
       consent: true, consent_method: 'in_person',
     },
@@ -550,7 +627,7 @@ test('a patient under eighteen needs a guardian, and a way to reach them', async
   const yes = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-010', patient_name: 'Sample Patient E',
+      dentist_id: 'd-1', patient_code: 'CO-010', patient_name: 'Sample Patient E',
       date_of_birth: yearsAgo(14),
       guardian_name: 'Sample Guardian', guardian_relationship: 'Mother',
       guardian_contact: '+91 90000 77777',
@@ -571,7 +648,7 @@ test('the age is worked out from the birthday, not kept', async () => {
   const made = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
     body: {
-      patient_code: 'CO-012', patient_name: 'Sample Patient F',
+      dentist_id: 'd-1', patient_code: 'CO-012', patient_name: 'Sample Patient F',
       date_of_birth: yearsAgo(30), consent: true, consent_method: 'phone',
     },
   });
@@ -587,7 +664,7 @@ test('a patient consent says how it was given', async () => {
   const { app } = seed();
   const tickOnly = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { patient_code: 'CO-013', patient_name: 'Sample Patient G', consent: true },
+    body: { dentist_id: 'd-1', patient_code: 'CO-013', patient_name: 'Sample Patient G', consent: true },
   });
   assert.equal(tickOnly.status, 400);
   assert.match(tickOnly.body.error, /how consent was given/i);
@@ -597,7 +674,7 @@ test('a patient record is not created without consent recorded', async () => {
   const { app } = seed();
   const r = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { patient_code: 'CO-011', patient_name: 'Sample Patient F', patient_age: 40, consent: false },
+    body: { dentist_id: 'd-1', patient_code: 'CO-011', patient_name: 'Sample Patient F', patient_age: 40, consent: false },
   });
   assert.equal(r.status, 400);
   assert.match(r.body.error, /consent recorded/);
