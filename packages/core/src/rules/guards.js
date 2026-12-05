@@ -105,6 +105,23 @@ export const GUARDS = {
     return allow();
   },
 
+  // The second gate. The dentist's seal says the treatment is sound; this
+  // says the channel partner has committed to paying for it, by releasing
+  // named sets against the block of aligners it bought.
+  //
+  // It reads the ledger rather than a flag on the case, because the release
+  // and the debit have to be the same fact. A flag could be set with no row
+  // behind it, and then the factory is making trays nobody paid for while
+  // the account still shows a full block.
+  partner_released: (rec, ctx) => {
+    const rows = (ctx?.credit_rows ?? []).filter((r) => r.kind === 'consumed');
+    if (!rows.length) {
+      return g('The channel partner has not released any sets on this case yet, '
+        + 'so there is nothing to make. Releasing sets spends the aligners they bought.');
+    }
+    return allow();
+  },
+
   // An approval is personal. The password is re-entered at that moment, and
   // what was approved is fingerprinted so a later edit is detectable.
   sealed_approval: (rec, ctx) => {

@@ -790,3 +790,214 @@ export function Statements({ me }) {
     </>
   );
 }
+
+// ---------------------------------------------------------------------------
+// M26 · Aligner credit
+// ---------------------------------------------------------------------------
+//
+// The partner's block: what it bought, what it has spent, what is left. Both
+// the figure and the rows behind it, always, because a balance a partner is
+// asked to take on trust is a balance there is nothing to look at together
+// when it disagrees with their own count.
+//
+// Accounts and Admin sell a block. A partner reads its own and the control to
+// add to it is not shown, because the server would refuse it — and a control
+// that would be refused is a control that should not be on the screen.
+
+export function AlignerCredit({ me }) {
+  const partners = useRows('/partners?limit=200');
+  const mine = me?.me?.partner_id ?? null;
+  const [partnerRef, setPartnerRef] = useState('');
+  const [block, setBlock] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [done, setDone] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [buying, setBuying] = useState({ kind: 'purchased', aligners: '', rate_rupees: '', reason: '' });
+
+  // A partner has exactly one block, so its own reference is the only
+  // choice there is and the screen opens on it rather than asking.
+  const ownRef = mine
+    ? (partners.rows ?? []).find((p) => String(p._id) === String(mine))?.ref ?? null
+    : null;
+  const ref = mine ? ownRef : partnerRef;
+
+  const mayBuy = ['accounts', 'admin', 'super_admin'].includes(me?.me?.role);
+  const needsReason = buying.kind === 'credited' || buying.kind === 'written_off';
+
+  const show = async (which = ref) => {
+    if (!which) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      setBlock(await get(`/aligner-credit/${which}`));
+    } catch (err) {
+      setRefusal(err.message);
+      setBlock(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // A partner's own block, as soon as its reference is known.
+  React.useEffect(() => { if (mine && ownRef && !block) show(ownRef); }, [ownRef]);
+
+  const buy = async () => {
+    setBusy(true);
+    setRefusal(null);
+    setDone(null);
+    try {
+      const body = {
+        partner_ref: ref,
+        kind: buying.kind,
+        aligners: Number(buying.aligners),
+      };
+      if (buying.rate_rupees !== '') body.rate_rupees = Number(buying.rate_rupees);
+      if (buying.reason) body.reason = buying.reason;
+      const out = await post('/aligner-credit', body);
+      setDone(`${t('ui.blockFiled')} ${out.balance}`);
+      setBuying({ kind: 'purchased', aligners: '', rate_rupees: '', reason: '' });
+      await show();
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1>{t('module.M26')}</h1>
+      <p className="sub">{t('ui.alignerCreditExplained')}</p>
+
+      <Refusal>{refusal ?? partners.refusal}</Refusal>
+      <Done>{done}</Done>
+
+      {!mine && (
+        <div className="panel mt">
+          <div className="formrow">
+            <Field label={t('col.partner')} htmlFor="ac-partner">
+              <select
+                id="ac-partner"
+                value={partnerRef}
+                onChange={(e) => { setPartnerRef(e.target.value); setBlock(null); }}
+              >
+                <option value="">{t('ui.choosePartner')}</option>
+                {(partners.rows ?? []).map((p) => (
+                  <option key={p._id} value={p.ref}>{p.name}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="row">
+            <button type="button" disabled={busy || !partnerRef} onClick={() => show()}>
+              {t('ui.showTheBlock')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {block && (
+        <>
+          <div className="panel mt">
+            <h2>{block.partner_name}</h2>
+            <dl className="facts">
+              <div><dt>{t('col.bought')}</dt><dd>{block.bought}</dd></div>
+              <div><dt>{t('col.spent')}</dt><dd>{block.spent}</dd></div>
+              <div>
+                <dt>{t('col.leftInBlock')}</dt>
+                <dd><b>{block.balance}</b></dd>
+              </div>
+            </dl>
+            <p className="hint">{t('ui.balanceIsTheRows')}</p>
+          </div>
+
+          {mayBuy && (
+            <div className="step mt">
+              <h3>{t('ui.fileABlock')}</h3>
+              <div className="formrow">
+                <Field label={t('col.what')} htmlFor="ac-kind">
+                  <select
+                    id="ac-kind"
+                    value={buying.kind}
+                    onChange={(e) => setBuying({ ...buying, kind: e.target.value })}
+                  >
+                    <option value="purchased">{t('ui.credit_purchased')}</option>
+                    <option value="credited">{t('ui.credit_credited')}</option>
+                    <option value="written_off">{t('ui.credit_written_off')}</option>
+                  </select>
+                </Field>
+                <Field label={t('col.aligners')} htmlFor="ac-many">
+                  <input
+                    id="ac-many" type="number" min="1" value={buying.aligners}
+                    onChange={(e) => setBuying({ ...buying, aligners: e.target.value })}
+                  />
+                </Field>
+                {buying.kind === 'purchased' && (
+                  <Field label={t('col.ratePerAligner')} htmlFor="ac-rate">
+                    <input
+                      id="ac-rate" type="number" min="0" value={buying.rate_rupees}
+                      onChange={(e) => setBuying({ ...buying, rate_rupees: e.target.value })}
+                    />
+                  </Field>
+                )}
+              </div>
+              {needsReason && (
+                <div className="formrow">
+                  <Field label={t('col.reason')} htmlFor="ac-why">
+                    <input
+                      id="ac-why" value={buying.reason}
+                      onChange={(e) => setBuying({ ...buying, reason: e.target.value })}
+                    />
+                  </Field>
+                </div>
+              )}
+              <div className="row">
+                <button
+                  type="button"
+                  disabled={busy || !Number(buying.aligners) || (needsReason && buying.reason.trim().length < 5)}
+                  onClick={buy}
+                >
+                  {t('ui.fileTheRow')}
+                </button>
+                {needsReason && buying.reason.trim().length < 5 && (
+                  <span className="hint">{t('ui.correctionNeedsReason')}</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="step mt">
+            <h3>{t('ui.everyRowBehindIt')}</h3>
+            <Table head={[
+              { label: 'Row' }, { label: 'When' }, { label: 'What' },
+              { label: 'Case' }, { label: 'Sets' }, { label: 'Aligners' },
+            ]}
+            >
+              {(block.rows ?? []).map((row) => (
+                <tr key={row.credit_ref}>
+                  <td className="ref">{row.credit_ref}</td>
+                  <td>{row.at ? formatDate(row.at) : '—'}</td>
+                  <td>
+                    {t(`ui.credit_${row.kind}`, row.kind)}
+                    {row.rate_paise ? ` · ${formatMoney(row.rate_paise)}` : ''}
+                  </td>
+                  <td className="ref">{row.case_ref ?? '—'}</td>
+                  <td>
+                    {row.set_from
+                      ? `${row.set_from}–${row.set_to} · ${t(`ui.arch_${row.arch}`, row.arch)}`
+                      : '—'}
+                  </td>
+                  <td className="num">
+                    {row.kind === 'consumed' || row.kind === 'written_off' ? '−' : '+'}
+                    {row.aligners}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+            {(block.rows ?? []).length === 0 && <p className="hint">{t('ui.noBlockYet')}</p>}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

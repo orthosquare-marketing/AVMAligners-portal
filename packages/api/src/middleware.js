@@ -104,6 +104,19 @@ export const withScope = (collection) => (req, res, next) => {
   }
   req.collection = collection;
   req.scoped = (filter = {}) => scopedQuery(req.user, collection, filter);
+
+  // The same thing for a second collection, where a route legitimately has to
+  // reach one: the aligner credit screens are keyed on a partner reference,
+  // so they look the partner up before they can count its block.
+  //
+  // It exists so that such a lookup still goes through scope rather than
+  // around it. A route that reached for `req.db.findOne('partners', {ref})`
+  // directly would answer for any partner's account to anybody the grid lets
+  // into money, which is the one mistake scope is here to make impossible.
+  // Deliberately not a way to widen scope: it is the same function with the
+  // same user, only told a different collection, and a collection that user's
+  // scope does not reach comes back matching nothing.
+  req.scopedFor = (other, filter = {}) => scopedQuery(req.user, other, filter);
   next();
 };
 

@@ -1,0 +1,316 @@
+// The two gates, end to end.
+//
+// Before 05-12-2026 a case went to production on the treating dentist's seal
+// alone. That seal says the treatment is sound; it says nothing about whether
+// anybody has paid for the trays. These tests are about the second gate: the
+// channel partner releases named sets, which spends the block of aligners it
+// bought, and the factory cannot start without it.
+//
+// The rest are the ways a block gets miscounted: the same sets released
+// twice, a release past the end of the plan, another partner's case, a
+// partner trying to top up its own account.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { portal, call, SEED } from './harness.js';
+
+const PARTNERS = [
+  { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
+    type: 'distributor', white_label: false, territory: 'south', city: 'Chennai',
+    state: 'live', gstin: '33AAAAA0000A1Z5', credit_limit_paise: 0,
+    created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06' },
+  { _id: 'p-northline', ref: 'CP-0002', name: 'Northline Dental',
+    type: 'distributor', white_label: false, territory: 'west', city: 'Pune',
+    state: 'live', gstin: '27BBBBB0000B1Z5', credit_limit_paise: 0,
+    created_at: new Date('2026-11-05'), created_by: 'u-06', owner_id: 'u-06' },
+];
+
+const seeded = (extra = {}) => portal({
+  seed: { ...SEED, partners: PARTNERS.map((p) => ({ ...p })), ...extra },
+});
+
+// Accounts sells a block. The ordinary way aligners arrive.
+const buy = (app, body) => call(app, 'POST', '/api/aligner-credit', {
+  as: 'accounts',
+  body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 500, rate_rupees: 675, ...body },
+});
+
+// The partner releases sets on its own case. AVM-2026-0869 is seeded at
+// `approved` with a 40/40 plan behind it.
+const releaseSets = (app, body, as = 'partnerA') => call(
+  app, 'POST', '/api/cases/AVM-2026-0869/release',
+  { as, body: { arch: 'both', set_from: 1, set_to: 20, ...body } },
+);
+
+const block = (app, as = 'accounts', ref = 'CP-0001') => call(
+  app, 'GET', `/api/aligner-credit/${ref}`, { as },
+);
+
+// --- buying a block -------------------------------------------------------
+
+test('Accounts sells a block and the balance is the sum of the rows', async () => {
+  const { app } = seeded();
+
+  const r = await buy(app);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.balance, 500);
+  assert.equal(r.body.row.kind, 'purchased');
+  assert.equal(r.body.row.aligners, 500);
+  // Rupees in, paise stored.
+  assert.equal(r.body.row.rate_paise, 67500);
+  assert.match(r.body.row.credit_ref, /^AC-\d{4}-\d{5}$/);
+
+  await buy(app, { aligners: 100 });
+  const seen = await block(app);
+  assert.equal(seen.status, 200);
+  assert.equal(seen.body.balance, 600);
+  assert.equal(seen.body.bought, 600);
+  assert.equal(seen.body.spent, 0);
+  // The rows come back with the figure, so a partner disagreeing with the
+  // balance has something to look at rather than a number to accept.
+  assert.equal(seen.body.rows.length, 2);
+});
+
+test('a partner cannot add to its own block', async () => {
+  const { app } = seeded();
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'partnerA',
+    body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 500 },
+  });
+  // Read on money, not create. Aligners arrive when the money has.
+  assert.equal(r.status, 403);
+});
+
+test('a correction needs a reason; a purchase does not', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  const bare = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'credited', aligners: 4 },
+  });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /reason/);
+
+  const given = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'credited', aligners: 4, reason: 'Four trays remade after a print fault.' },
+  });
+  assert.equal(given.status, 201);
+  assert.equal(given.body.balance, 504);
+});
+
+test('a write-off cannot take an account below nothing', async () => {
+  const { app } = seeded();
+  await buy(app, { aligners: 10 });
+
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'written_off', aligners: 40, reason: 'Block cancelled by agreement.' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /10 aligners/);
+});
+
+test('consumption cannot be keyed in by hand', async () => {
+  // A debit with no case behind it is a figure nobody can explain to the
+  // partner who paid for it. Sets are spent by releasing them on a case.
+  const { app } = seeded();
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'consumed', aligners: 40 },
+  });
+  assert.equal(r.status, 400);
+});
+
+test('a block is filed against a partner that exists, and against the right one', async () => {
+  const { app } = seeded();
+  const nobody = await buy(app, { partner_ref: 'CP-9999' });
+  assert.equal(nobody.status, 404);
+
+  // Scope, not a check: a partner reading somebody else's block gets the
+  // same answer as for a partner that does not exist.
+  await buy(app, { partner_ref: 'CP-0002' });
+  const theirs = await block(app, 'partnerA', 'CP-0002');
+  assert.equal(theirs.status, 404);
+});
+
+test('an invoice named on a block has to be that partner\'s own', async () => {
+  const { app, store } = seeded();
+  await store.insert('invoices', {
+    _id: 'aaaaaaaaaaaaaaaaaaaaaa01', ref: 'INV-2026-0001', partner_id: 'p-northline', state: 'sent',
+    total_paise: 100000, paid_paise: 0, created_at: new Date(), created_by: 'u-18',
+  });
+  const r = await buy(app, { invoice_ref: 'INV-2026-0001' });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /INV-2026-0001/);
+});
+
+// --- the second gate ------------------------------------------------------
+
+test('a sealed plan alone does not start production', async () => {
+  const { app } = seeded();
+
+  // The dentist has approved; nothing is released. This is the gap the gate
+  // exists for, and before 05-12-2026 the factory could walk straight
+  // through it.
+  const r = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
+    as: 'prodHead', body: { to: 'in_production' },
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'GUARD');
+  assert.match(r.body.error, /has not released any sets/);
+});
+
+test('the partner releases sets, and then production may start', async () => {
+  const { app, store } = seeded();
+  await buy(app);
+
+  const rel = await releaseSets(app);
+  assert.equal(rel.status, 201, JSON.stringify(rel.body));
+  assert.equal(rel.body.aligners, 40);       // 20 sets, both arches
+  assert.equal(rel.body.balance, 460);
+  assert.equal(rel.body.row.case_ref, 'AVM-2026-0869');
+  assert.equal(rel.body.row.kind, 'consumed');
+
+  const go = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
+    as: 'prodHead', body: { to: 'in_production' },
+  });
+  assert.equal(go.status, 200, JSON.stringify(go.body));
+  assert.equal(go.body.state, 'in_production');
+
+  // The release is in the trail under the case, by the person who made it.
+  const trail = store.events.filter((e) => e.action === 'case.sets_released').at(-1);
+  assert.equal(trail.entity_ref, 'AVM-2026-0869');
+  assert.equal(trail.after.aligners, 40);
+});
+
+test('a release with an empty block is refused, and leaves nothing behind', async () => {
+  const { app, store } = seeded();
+
+  const r = await releaseSets(app);
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /0 aligners left/);
+  assert.match(r.body.error, /short by 40/);
+
+  assert.equal(store._data.aligner_credits.length, 0, 'a refused release wrote a row');
+});
+
+test('a part of a plan goes now and the rest later', async () => {
+  // The case from the meeting: a forty-set plan, twenty ordered first.
+  const { app } = seeded();
+  await buy(app);
+
+  assert.equal((await releaseSets(app, { set_from: 1, set_to: 20 })).status, 201);
+
+  const rest = await releaseSets(app, { set_from: 21, set_to: 40 });
+  assert.equal(rest.status, 201);
+  assert.equal(rest.body.balance, 420);
+
+  const seen = await block(app);
+  assert.equal(seen.body.spent, 80);
+  assert.equal(seen.body.balance, 420);
+});
+
+test('the same sets are not released twice', async () => {
+  const { app, store } = seeded();
+  await buy(app);
+  await releaseSets(app, { set_from: 1, set_to: 20 });
+
+  const again = await releaseSets(app, { set_from: 15, set_to: 25 });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /sets 1 to 20/);
+
+  // One release, one debit. A partner who refreshed the page is not charged
+  // for forty trays they will never receive.
+  const debits = store._data.aligner_credits.filter((x) => x.kind === 'consumed');
+  assert.equal(debits.length, 1);
+});
+
+test('a release cannot run past the end of the plan', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  const r = await releaseSets(app, { set_from: 38, set_to: 44 });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /set 44 does not exist/);
+});
+
+test('a single-arch release spends one tray a set, not two', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  const r = await releaseSets(app, { arch: 'upper', set_from: 1, set_to: 20 });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.aligners, 20);
+  assert.equal(r.body.balance, 480);
+});
+
+test('a case nobody has approved releases nothing', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  // AVM-2026-0884 is at `created`.
+  const r = await call(app, 'POST', '/api/cases/AVM-2026-0884/release', {
+    as: 'partnerA', body: { arch: 'both', set_from: 1, set_to: 4 },
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'WRONG_STATE');
+});
+
+test('another partner cannot release sets on this case', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  const r = await releaseSets(app, {}, 'partnerB');
+  // Out of scope reads as absent, so the case's existence is not confirmed.
+  assert.equal(r.status, 404);
+});
+
+test('a dentist cannot release sets, and a partner cannot seal a plan', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  // The two halves of the decision, each refused to the other party. A
+  // dentist cannot commit the partner's money.
+  const byDentist = await releaseSets(app, {}, 'dentist');
+  assert.notEqual(byDentist.status, 201);
+
+  // And the partner cannot approve the plan: the seal needs Full on approval,
+  // which the grid gives the dentist and not them.
+  const byPartner = await call(app, 'POST', '/api/cases/AVM-2026-0877/state', {
+    as: 'partnerB', body: { to: 'approved' },
+  });
+  assert.notEqual(byPartner.status, 200);
+});
+
+test('the factory never sees what a block cost', async () => {
+  const { app } = seeded();
+  await buy(app);
+  // Production has no letter in money at all, so the block is not theirs to
+  // read — and the rate is commercial even for those who can read the rows.
+  const r = await block(app, 'prodHead');
+  assert.equal(r.status, 404);
+});
+
+test('a partner reads its own block, rate and all', async () => {
+  const { app } = seeded();
+  await buy(app);
+
+  const r = await block(app, 'partnerA');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.balance, 500);
+  // Its own terms are its own business; scope stops it seeing anybody else's.
+  assert.equal(r.body.rows[0].rate_paise, 67500);
+});
+
+test('with the module out of phase every route says so', async () => {
+  const { app } = portal({
+    seed: { ...SEED, partners: PARTNERS.map((p) => ({ ...p })) },
+    outOfPhase: ['M26'],
+  });
+
+  assert.equal((await buy(app)).status, 503);
+  assert.equal((await block(app)).status, 503);
+});

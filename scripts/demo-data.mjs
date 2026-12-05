@@ -221,6 +221,36 @@ async function tallies(built = null) {
   for (const d of dentists) {
     if (!P.has(String(d.partner_id))) wrong.push(`dentist ${d.name}: its partner does not exist`);
   }
+
+  // The second gate, checked against the sample data itself. A case the
+  // factory worked on with nothing released against it could not have
+  // happened in the running portal, and sample data that could not have
+  // happened teaches people a portal that does not exist.
+  //
+  // Only when there is a database to read: --check builds the operational
+  // records in memory and never touches the registers.
+  if (!built) {
+    const credit = await REG.R13.find({ created_by: MARK }).lean();
+    const spent = new Map();
+    const releasedCases = new Set();
+    for (const row of credit) {
+      const id = String(row.partner_id);
+      const sign = row.kind === 'purchased' || row.kind === 'credited' ? 1 : -1;
+      spent.set(id, (spent.get(id) ?? 0) + sign * (row.aligners ?? 0));
+      if (row.kind === 'consumed' && row.case_ref) releasedCases.add(row.case_ref);
+    }
+    for (const c of cases) {
+      const madeHere = ['in_production', 'dispatched', 'in_treatment', 'closed'];
+      if (madeHere.includes(c.state) && !releasedCases.has(c.ref)) {
+        wrong.push(`${name(c)}: it reached ${c.state} with no sets released against it`);
+      }
+    }
+    for (const [id, balance] of spent) {
+      if (balance < 0) {
+        wrong.push(`${P.get(id)?.name ?? id}: its aligner block is overdrawn by ${-balance}`);
+      }
+    }
+  }
   for (const pt of patients) {
     if (!P.has(String(pt.partner_id))) wrong.push(`a patient's partner does not exist`);
   }
@@ -896,6 +926,92 @@ for (const plan of sealedPlans) {
   await ALL_RECORDS.Plan.updateOne({ _id: plan._id }, { $set: { approval_id: String(row._id) } });
 }
 made['r02_approvals'] = sealedPlans.length;
+
+// --- aligner credit (R13) -------------------------------------------------
+//
+// Every live partner buys a block, at its own negotiated rate: the rates in
+// the room on 04-12-2026 ran between ₹650 and ₹700 an aligner, so the sample
+// data varies rather than pretending there is one price.
+//
+// Then the releases. A case that reached production must have a release
+// behind it, because the `partner_released` guard reads these rows and the
+// sample data has to obey the rules it illustrates — demo data that could not
+// have happened teaches people a portal that does not exist. The blocks are
+// sized from what the releases will actually spend, with headroom, so no
+// account ends up overdrawn.
+
+const releasable = cases.filter(
+  (c) => ['in_production', 'dispatched', 'in_treatment', 'closed'].includes(c.state),
+);
+
+const trays = (plan) => (plan ? (plan.upper_count ?? 0) + (plan.lower_count ?? 0) : 0);
+
+const spendByPartner = new Map();
+for (const c of releasable) {
+  const plan = plans.find((p) => p.case_id === String(c._id));
+  const id = String(c.partner_id);
+  spendByPartner.set(id, (spendByPartner.get(id) ?? 0) + trays(plan));
+}
+
+let creditRows = 0;
+
+for (const [i, p] of partners.entries()) {
+  const id = String(p._id);
+  const spend = spendByPartner.get(id) ?? 0;
+  // Headroom, rounded up to a round block — nobody buys 287 aligners.
+  const bought = Math.max(200, Math.ceil((spend * 1.6) / 100) * 100);
+  const at = day(90);
+
+  await REG.R13.create({
+    at,
+    credit_ref: makeRef('aligner_credit', seq(1 + i), { year: 2026 }),
+    partner_id: id,
+    kind: 'purchased',
+    aligners: bought,
+    rate_paise: rupees(pick([650, 665, 675, 690, 700], i)),
+    invoice_ref: null,
+    actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
+    created_by: MARK, release: 'demo',
+  });
+  creditRows += 1;
+}
+
+for (const [i, c] of releasable.entries()) {
+  const plan = plans.find((p) => p.case_id === String(c._id));
+  if (!plan) continue;
+
+  // Both arches, the whole plan. A partially released case is a real thing
+  // and worth showing, so every fourth one releases the first half and the
+  // rest separately — which is also what the overlap rule is there for.
+  const upper = plan.upper_count ?? 0;
+  const lower = plan.lower_count ?? 0;
+  const sets = Math.min(upper, lower);
+  if (sets < 1) continue;
+
+  const at = new Date(c.created_at.getTime() + 5 * 86400000);
+  const half = Math.floor(sets / 2);
+  const ranges = i % 4 === 0 && half >= 1
+    ? [[1, half], [half + 1, sets]]
+    : [[1, sets]];
+
+  for (const [from, to] of ranges) {
+    await REG.R13.create({
+      at,
+      credit_ref: makeRef('aligner_credit', seq(500 + creditRows), { year: 2026 }),
+      partner_id: String(c.partner_id),
+      kind: 'consumed',
+      aligners: (to - from + 1) * 2,
+      case_ref: c.ref,
+      arch: 'both',
+      set_from: from,
+      set_to: to,
+      actor_id: MARK, actor_role: 'partner', actor_name: 'Channel partner (demo)',
+      created_by: MARK, release: 'demo',
+    });
+    creditRows += 1;
+  }
+}
+made['r13_aligner_credits'] = creditRows;
 
 // --- production -----------------------------------------------------------
 

@@ -31,6 +31,7 @@ export function makeRef(kind, seq, at = {}) {
     case 'RCP-YYYY-NNNN':
     case 'PO-YYYY-NNNN':
     case 'PR-YYYY-NNNN':
+    case 'AC-YYYY-NNNNN':
       return `${spec.prefix}-${year}-${pad(seq, spec.width)}`;
 
     case 'NC-YYYY-NNN':
@@ -91,6 +92,7 @@ const PATTERNS = {
   purchase_order: /^PO-(\d{4})-(\d{4})$/,
   requisition:    /^PR-(\d{4})-(\d{4})$/,
   consignment:    /^CN-(\d{6})$/,
+  aligner_credit: /^AC-(\d{4})-(\d{5})$/,
 };
 
 /**
