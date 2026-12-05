@@ -439,6 +439,50 @@ export const CONSENT_METHODS = [
   'web_form', 'phone', 'whatsapp', 'in_person', 'email', 'imported',
 ];
 
+/**
+ * The prescription, as a sheet rather than a sentence.
+ *
+ * It was one free-text box until 05-12-2026. A planner read that box and
+ * built a treatment from it, and the ways that goes wrong are quiet: a
+ * sentence that says "correct the midline" without saying which way, a
+ * crowding case where nobody wrote down which teeth must not be touched, an
+ * implant the planner only learns about when the dentist rejects the plan.
+ * Invisalign, Spark and ClearCorrect all ask for these as fields, and the
+ * reason is the same in each: a field that was not filled in is visible,
+ * and a sentence that was never written is not.
+ *
+ * The lists below are the clinical vocabulary. They are here in the spine
+ * rather than in the screen so the planner's queue, the dentist's form and
+ * any later report all read from one list — and so adding a term is one
+ * line, in one place, with ten translations beside it.
+ */
+
+// Angle's classification, for the canine and the molar relationship, given
+// per side because the two sides differ in most real mouths.
+export const OCCLUSAL_CLASSES = ['class_1', 'class_2', 'class_3'];
+
+// What to do about the overbite and the overjet. Not a measurement: the
+// measurement belongs to the scan, and what the planner needs is the
+// dentist's intention.
+export const VERTICAL_INTENTS = ['maintain', 'increase', 'decrease'];
+
+export const ARCH_FORMS = ['maintain', 'expand', 'constrict'];
+
+// Which way the midline is to move, and in which arch. 'maintain' is a real
+// answer and the common one, which is why it is on the list rather than
+// left as an empty box.
+export const MIDLINE_INTENTS = ['maintain', 'move_left', 'move_right'];
+
+// Interproximal reduction: whether the planner may take enamel between the
+// teeth to make room, and how freely. This is the one a dentist most often
+// means to restrict and most often forgets to write down.
+export const IPR_INTENTS = ['none', 'as_needed', 'anterior_only', 'posterior_only'];
+
+export const ATTACHMENT_INTENTS = ['as_needed', 'minimal', 'none'];
+
+// Where a crossbite is, if there is one. More than one may be true.
+export const CROSSBITE_SITES = ['anterior', 'posterior_left', 'posterior_right'];
+
 export const LIFECYCLES = {
   lead: {
     start: 'new',

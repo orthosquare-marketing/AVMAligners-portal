@@ -22,6 +22,10 @@ import React, { useEffect, useState } from 'react';
 import { get, post, uploadFile, downloadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
+import {
+  OCCLUSAL_CLASSES, IPR_INTENTS, ATTACHMENT_INTENTS, MIDLINE_INTENTS,
+  VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES,
+} from '@avm/core';
 import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
@@ -192,6 +196,27 @@ function NewCase({ me, onDone, onCancel }) {
     place_of_treatment: '', declaration: false,
   });
 
+  // The prescription sheet. Four of these have no safe default and the
+  // server will refuse the case without them; the rest default to leaving
+  // things as they are, which is what a dentist who does not mention them
+  // means. Set here rather than left empty so the form opens on the common
+  // answer instead of on a row of blanks.
+  const [rx, setRx] = useState({
+    chief_concern: '',
+    canine_right: '', canine_left: '', molar_right: '', molar_left: '',
+    ipr: '', attachments: '',
+    midline_upper: 'maintain', midline_lower: 'maintain',
+    overbite: 'maintain', overjet: 'maintain',
+    arch_form_upper: 'maintain', arch_form_lower: 'maintain',
+    crossbite: [], do_not_move: '', extractions: '',
+  });
+  const setRxField = (k) => (e) => setRx({ ...rx, [k]: e.target.value });
+
+  // FDI notation, typed as "16, 26" and sent as a list. Anything that is
+  // not two digits is dropped rather than sent and refused: the field is a
+  // convenience and the server's rule is the authority.
+  const teeth = (s) => String(s || '').split(/[^0-9]+/).filter((x) => /^[1-8][1-8]$/.test(x));
+
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   async function submit(e) {
@@ -226,6 +251,15 @@ function NewCase({ me, onDone, onCancel }) {
         supply_type: form.supply_type,
         product: form.product.trim(),
         prescription: form.prescription.trim() || null,
+        rx: {
+          ...Object.fromEntries(
+            Object.entries(rx).filter(([k, v]) => typeof v === 'string' && v !== ''
+              && k !== 'do_not_move' && k !== 'extractions'),
+          ),
+          crossbite: rx.crossbite,
+          do_not_move: teeth(rx.do_not_move),
+          extractions: teeth(rx.extractions),
+        },
         needed_by: form.needed_by || null,
         place_of_treatment: form.place_of_treatment.trim() || undefined,
         declaration: form.declaration,
@@ -293,6 +327,123 @@ function NewCase({ me, onDone, onCancel }) {
             <input id="c-product" required value={form.product} onChange={set('product')} />
           </Field>
         </div>
+        {/* The prescription, as a sheet.
+            Four answers have no safe default and the server refuses the case
+            without them: the chief concern, the diagnosis on both sides, IPR
+            and attachments. The rest open on "maintain", which is what a
+            dentist who does not mention them means. */}
+        <Field label={t('col.chiefConcern')} htmlFor="rx-concern" hint={t('ui.chiefConcernHint')}>
+          <input id="rx-concern" required value={rx.chief_concern} onChange={setRxField('chief_concern')} />
+        </Field>
+
+        <div className="formrow">
+          <Field label={t('col.canineRight')} htmlFor="rx-cr">
+            <select id="rx-cr" required value={rx.canine_right} onChange={setRxField('canine_right')}>
+              <option value="">{t('ui.choose')}</option>
+              {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.canineLeft')} htmlFor="rx-cl">
+            <select id="rx-cl" required value={rx.canine_left} onChange={setRxField('canine_left')}>
+              <option value="">{t('ui.choose')}</option>
+              {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.molarRight')} htmlFor="rx-mr">
+            <select id="rx-mr" required value={rx.molar_right} onChange={setRxField('molar_right')}>
+              <option value="">{t('ui.choose')}</option>
+              {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.molarLeft')} htmlFor="rx-ml">
+            <select id="rx-ml" required value={rx.molar_left} onChange={setRxField('molar_left')}>
+              <option value="">{t('ui.choose')}</option>
+              {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <div className="formrow">
+          <Field label={t('col.ipr')} htmlFor="rx-ipr" hint={t('ui.iprAllowedHint')}>
+            <select id="rx-ipr" required value={rx.ipr} onChange={setRxField('ipr')}>
+              <option value="">{t('ui.choose')}</option>
+              {IPR_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.ipr_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.attachments')} htmlFor="rx-att" hint={t('ui.attachmentsHint')}>
+            <select id="rx-att" required value={rx.attachments} onChange={setRxField('attachments')}>
+              <option value="">{t('ui.choose')}</option>
+              {ATTACHMENT_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.att_${c}`)}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <div className="formrow">
+          <Field label={t('col.midlineUpper')} htmlFor="rx-mu">
+            <select id="rx-mu" value={rx.midline_upper} onChange={setRxField('midline_upper')}>
+              {MIDLINE_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.mid_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.midlineLower')} htmlFor="rx-mlo">
+            <select id="rx-mlo" value={rx.midline_lower} onChange={setRxField('midline_lower')}>
+              {MIDLINE_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.mid_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.overbite')} htmlFor="rx-ob">
+            <select id="rx-ob" value={rx.overbite} onChange={setRxField('overbite')}>
+              {VERTICAL_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.vert_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.overjet')} htmlFor="rx-oj">
+            <select id="rx-oj" value={rx.overjet} onChange={setRxField('overjet')}>
+              {VERTICAL_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.vert_${c}`)}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <div className="formrow">
+          <Field label={t('col.archUpper')} htmlFor="rx-au">
+            <select id="rx-au" value={rx.arch_form_upper} onChange={setRxField('arch_form_upper')}>
+              {ARCH_FORMS.map((c) => <option key={c} value={c}>{t(`ui.arch_form_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.archLower')} htmlFor="rx-al">
+            <select id="rx-al" value={rx.arch_form_lower} onChange={setRxField('arch_form_lower')}>
+              {ARCH_FORMS.map((c) => <option key={c} value={c}>{t(`ui.arch_form_${c}`)}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <fieldset className="plain">
+          <legend>{t('col.crossbite')}</legend>
+          <div className="row">
+            {CROSSBITE_SITES.map((site) => (
+              <label key={site} className="tick">
+                <input
+                  type="checkbox"
+                  checked={rx.crossbite.includes(site)}
+                  onChange={(e) => setRx({
+                    ...rx,
+                    crossbite: e.target.checked
+                      ? [...rx.crossbite, site]
+                      : rx.crossbite.filter((x) => x !== site),
+                  })}
+                />
+                {t(`ui.xbite_${site}`)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="formrow">
+          <Field label={t('col.doNotMove')} htmlFor="rx-dnm" hint={t('ui.doNotMoveHint')}>
+            <input id="rx-dnm" value={rx.do_not_move} onChange={setRxField('do_not_move')} placeholder="16, 26" />
+          </Field>
+          <Field label={t('col.extractions')} htmlFor="rx-ext" hint={t('ui.fdiHint')}>
+            <input id="rx-ext" value={rx.extractions} onChange={setRxField('extractions')} placeholder="14, 24" />
+          </Field>
+        </div>
+
         <Field label={t('col.prescription')} htmlFor="c-rx" hint={t('ui.prescriptionHint')}>
           <input id="c-rx" value={form.prescription} onChange={set('prescription')} />
         </Field>
@@ -747,11 +898,52 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
       <dl className="facts">
         <div><dt>{t('col.supply')}</dt><dd>{t(SUPPLY[c?.supply_type] ?? '', c?.supply_type ?? '—')}</dd></div>
         <div><dt>{t('col.product')}</dt><dd>{c?.product ?? '—'}</dd></div>
-        <div><dt>{t('col.prescription')}</dt><dd>{c?.prescription ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+        <div><dt>{t('col.chiefConcern')}</dt><dd>{c?.rx?.chief_concern ?? c?.prescription ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
 
         <div><dt>{t('col.needed_by')}</dt><dd>{c?.needed_by ? formatDate(c.needed_by) : '—'}</dd></div>
         <div><dt>{t('col.plan')}</dt><dd>{c?.plan_id ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
       </dl>
+
+      {c?.rx?.chief_concern && (
+        <div className="step mt">
+          <h3>{t('ui.theRx')}</h3>
+          <dl className="facts">
+            <div><dt>{t('col.canineRight')}</dt><dd>{t(`ui.occl_${c.rx.canine_right}`, '—')}</dd></div>
+            <div><dt>{t('col.canineLeft')}</dt><dd>{t(`ui.occl_${c.rx.canine_left}`, '—')}</dd></div>
+            <div><dt>{t('col.molarRight')}</dt><dd>{t(`ui.occl_${c.rx.molar_right}`, '—')}</dd></div>
+            <div><dt>{t('col.molarLeft')}</dt><dd>{t(`ui.occl_${c.rx.molar_left}`, '—')}</dd></div>
+            <div><dt>{t('col.ipr')}</dt><dd>{t(`ui.ipr_${c.rx.ipr}`, '—')}</dd></div>
+            <div><dt>{t('col.attachments')}</dt><dd>{t(`ui.att_${c.rx.attachments}`, '—')}</dd></div>
+            <div><dt>{t('col.midlineUpper')}</dt><dd>{t(`ui.mid_${c.rx.midline_upper}`, '—')}</dd></div>
+            <div><dt>{t('col.midlineLower')}</dt><dd>{t(`ui.mid_${c.rx.midline_lower}`, '—')}</dd></div>
+            <div><dt>{t('col.overbite')}</dt><dd>{t(`ui.vert_${c.rx.overbite}`, '—')}</dd></div>
+            <div><dt>{t('col.overjet')}</dt><dd>{t(`ui.vert_${c.rx.overjet}`, '—')}</dd></div>
+            <div><dt>{t('col.archUpper')}</dt><dd>{t(`ui.arch_form_${c.rx.arch_form_upper}`, '—')}</dd></div>
+            <div><dt>{t('col.archLower')}</dt><dd>{t(`ui.arch_form_${c.rx.arch_form_lower}`, '—')}</dd></div>
+            <div>
+              <dt>{t('col.crossbite')}</dt>
+              <dd>{c.rx.crossbite?.length
+                ? c.rx.crossbite.map((s) => t(`ui.xbite_${s}`, s)).join(', ')
+                : t('ui.none')}
+              </dd>
+            </div>
+            {/* The one worth making loud: an implant or a bridge abutment the
+                planner must not touch. Late is expensive. */}
+            <div>
+              <dt>{t('col.doNotMove')}</dt>
+              <dd>{c.rx.do_not_move?.length
+                ? <b>{c.rx.do_not_move.join(', ')}</b>
+                : t('ui.none')}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('col.extractions')}</dt>
+              <dd>{c.rx.extractions?.length ? c.rx.extractions.join(', ') : t('ui.none')}</dd>
+            </div>
+          </dl>
+          {c?.prescription && <p className="hint">{c.prescription}</p>}
+        </div>
+      )}
 
       <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
 

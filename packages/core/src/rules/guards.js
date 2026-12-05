@@ -76,10 +76,54 @@ export const GUARDS = {
       ? allow()
       : g('No records have been uploaded for this case.'),
 
-  prescription_present: (rec) =>
-    rec?.prescription
-      ? allow()
-      : g('This case has no prescription, so nobody can plan it.'),
+  // What "enough of a prescription to plan from" means.
+  //
+  // Deliberately not "every field filled in". Most of the sheet has a safe
+  // default — a midline the dentist did not mention is one they want left
+  // alone, and so is an arch form. Insisting on all of it would turn the
+  // form into something people click through, which is worse than a short
+  // form answered honestly.
+  //
+  // Four things have no safe default, and they are what this asks for:
+  //
+  //   the chief concern — what the patient came in for. A plan built
+  //   without it can be technically correct and still not what was wanted.
+  //
+  //   the canine and molar relationship, both sides — the diagnosis. A
+  //   planner cannot infer it from a photograph reliably, and the two sides
+  //   differ in most real mouths.
+  //
+  //   IPR — whether enamel may be taken between the teeth. Assuming "as
+  //   needed" would have us removing tooth the dentist never sanctioned,
+  //   and it cannot be put back.
+  //
+  //   attachments — whether they may be bonded at all. Same argument: a
+  //   patient who was told there would be none, and finds there are, is a
+  //   complaint the record cannot answer.
+  prescription_present: (rec) => {
+    const rx = rec?.rx ?? {};
+    const concern = rx.chief_concern || rec?.prescription;
+    if (!concern) {
+      return g('This case has no chief concern written down, so nobody can plan it.');
+    }
+
+    const diagnosis = ['canine_right', 'canine_left', 'molar_right', 'molar_left']
+      .filter((k) => !rx[k]);
+    if (diagnosis.length) {
+      return g('The canine and molar relationship is missing on '
+        + `${diagnosis.length === 4 ? 'both sides' : 'one side'}, and planning starts from it.`);
+    }
+
+    if (!rx.ipr) {
+      return g('Say whether interproximal reduction is allowed. There is no safe '
+        + 'assumption: enamel taken between the teeth cannot be put back.');
+    }
+    if (!rx.attachments) {
+      return g('Say whether attachments may be bonded. A patient told there would '
+        + 'be none, who then finds there are, is a complaint nobody can answer.');
+    }
+    return allow();
+  },
 
   setup_present: (rec) =>
     rec?.setup_file
