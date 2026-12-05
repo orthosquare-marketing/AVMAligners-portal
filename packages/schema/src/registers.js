@@ -146,6 +146,10 @@ export const Approval = register('Approval', 'r02_approvals', {
 
 export const StationScan = register('StationScan', 'r03_station_scans', {
   set_id: { type: String, required: true, index: true },
+  // The name the floor says, kept beside the id. A register row is read
+  // years later by somebody who has only the paper in front of them, and
+  // "AVM-2026-0884-U07" means something where a database id does not.
+  set_ref: { type: String, default: null, index: true },
   station: { type: String, required: true, index: true },
   machine_id: { type: String, required: true, index: true },
   machine_software_version: { type: String },      // traceability down to firmware
@@ -165,6 +169,7 @@ export const StationScan = register('StationScan', 'r03_station_scans', {
 
 export const QualityResult = register('QualityResult', 'r04_quality_results', {
   set_id: { type: String, required: true, index: true },
+  set_ref: { type: String, default: null, index: true },
   result: { type: String, enum: ['pass', 'reject', 'rework'], required: true, index: true },
   defect: { type: String },
   reason: { type: String },

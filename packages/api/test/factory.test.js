@@ -32,10 +32,26 @@ const seed = () => portal({
     // nothing else, so every batch below is opened against this one.
     print_orders: [
       { _id: 'po-x', case_id: 'c-869', plan_id: 'pl-ok', arch: 'both',
-        set_from: 1, set_to: 18, type: 'new', urgency: 'normal', sets_made: 0,
+        set_from: 1, set_to: 18, type: 'new', urgency: 'normal',
         needed_by: new Date('2026-12-04'), state: 'scheduled',
         created_at: new Date('2026-11-21'), created_by: 'u-13' },
     ],
+    // The trays that order covers. A scan and a quality result name one of
+    // these now: `set_id` used to be a free string checked against nothing,
+    // so a permanent register row could name a set belonging to no order and
+    // no case at all.
+    sets: Array.from({ length: 6 }, (_, i) => ({
+      _id: `S-00${i + 1}`,
+      ref: `AVM-2026-0869-U0${i + 1}`,
+      print_order_id: 'po-x',
+      case_id: 'c-869',
+      plan_id: 'pl-ok',
+      arch: 'upper',
+      number: i + 1,
+      made_count: 0,
+      state: 'planned',
+      created_at: new Date('2026-11-21'), created_by: 'u-13',
+    })),
     machines: [
       { _id: 'm-t1', ref: 'Trimmer 1', type: 'trimmer', station: 'trim-1', state: 'running',
         software_version: '2.1.4', calibration_due: new Date('2027-06-30'),
@@ -314,7 +330,10 @@ test('a reject is counted on the batch and recorded in the register', async () =
   for (let i = 0; i < 3; i += 1) {
     await call(app, 'POST', '/api/quality', {
       as: 'quality',
-      body: { set_id: `S-00${i}`, batch_id: batch.body._id, result: 'reject', defect: 'sharp edge' },
+      // S-001 to S-003. This read `S-00${i}` and so judged `S-000`, a set
+      // that has never existed — and every assertion passed, because
+      // nothing checked. That is the whole reason this record was added.
+      body: { set_id: `S-00${i + 1}`, batch_id: batch.body._id, result: 'reject', defect: 'sharp edge' },
     });
   }
   assert.equal(store._data.batches.find((b) => b._id === batch.body._id).reject_count, 3);
@@ -612,4 +631,134 @@ test('and keeps what was typed when no territory of that name exists', async () 
   });
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.territory, 'narnia');
+});
+
+// --- the tray is a record -------------------------------------------------
+//
+// Added 05-12-2026. The factory made these, scanned them at every station
+// and passed or rejected them, and the portal had no record of one: a set
+// was a number range on its parents and a free-text string on two permanent
+// register rows.
+
+test('raising an order brings its trays into existence', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-869', plan_id: 'pl-ok', arch: 'both', set_from: 1, set_to: 4, type: 'new' },
+  });
+  assert.equal(r.status, 201);
+
+  const made = store._data.sets.filter((s) => s.print_order_id === String(r.body._id));
+  assert.equal(made.length, 8, 'both arches, four stages each');
+  assert.ok(made.every((s) => s.state === 'planned'));
+
+  // Named the way the floor says it, and the way the tray is marked.
+  assert.ok(made.some((s) => s.ref === 'AVM-2026-0869-U01'));
+  assert.ok(made.some((s) => s.ref === 'AVM-2026-0869-L04'));
+});
+
+test('a remake order picks up the same trays rather than doubling them', async () => {
+  const { app, store } = seed();
+  const first = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-869', plan_id: 'pl-ok', arch: 'upper', set_from: 1, set_to: 3, type: 'new' },
+  });
+  const before = store._data.sets.length;
+
+  const remake = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    body: { case_id: 'c-869', plan_id: 'pl-ok', arch: 'upper', set_from: 1, set_to: 3, type: 'remake' },
+  });
+  assert.equal(remake.status, 201);
+  assert.equal(store._data.sets.length, before, 'upper one came round again as a second record');
+
+  // And it is the remake order working them now.
+  const tray = store._data.sets.find((s) => s.ref === 'AVM-2026-0869-U01');
+  assert.equal(tray.print_order_id, String(remake.body._id));
+  assert.notEqual(String(first.body._id), String(remake.body._id));
+});
+
+test('an order cannot be raised against another case\'s plan', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/print-orders', {
+    as: 'prodHead',
+    // pl-ok is c-869's plan, sealed and approved. c-877 is a different case.
+    body: { case_id: 'c-877', plan_id: 'pl-ok', arch: 'upper', set_from: 1, set_to: 2, type: 'new' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /belongs to a different case/);
+});
+
+test('a scan cannot name a set that does not exist', async () => {
+  const { app } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', lot_ids: ['l-b'] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+    as: 'operator', body: { set_id: 'S-nobody', station: 'trim-1' },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /No such set/);
+});
+
+test('a scan cannot name a set from another order', async () => {
+  const { app, store } = seed();
+  // A tray that exists, on an order this batch is not working.
+  store._data.sets.push({
+    _id: 'S-else', ref: 'AVM-2026-0877-U01', print_order_id: 'po-other',
+    case_id: 'c-877', plan_id: 'pl-9', arch: 'upper', number: 1,
+    made_count: 0, state: 'planned', created_at: new Date(), created_by: 'u-13',
+  });
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', lot_ids: ['l-b'] },
+  });
+  const r = await call(app, 'POST', `/api/batches/${batch.body.ref}/scan`, {
+    as: 'operator', body: { set_id: 'AVM-2026-0877-U01', station: 'trim-1' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /different print order/);
+});
+
+test('a batch takes its case from its order, not from the request', async () => {
+  const { app, store } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: {
+      machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x',
+      case_id: 'c-877',                 // a case this order never named
+      lot_ids: ['l-b'],
+    },
+  });
+  assert.equal(batch.status, 201);
+  const row = store._data.batches.find((b) => b.ref === batch.body.ref);
+  assert.equal(row.case_id, 'c-869');
+});
+
+test('a judged tray follows its result, and a register row says which tray', async () => {
+  const { app, store } = seed();
+  const batch = await call(app, 'POST', '/api/batches', {
+    as: 'operator',
+    body: { machine_id: 'm-t1', station: 'trim-1', print_order_id: 'po-x', lot_ids: ['l-b'] },
+  });
+
+  const pass = await call(app, 'POST', '/api/quality', {
+    as: 'quality', body: { set_id: 'AVM-2026-0869-U01', batch_id: batch.body._id, result: 'pass' },
+  });
+  assert.equal(pass.status, 201);
+  assert.equal(store._data.sets.find((s) => s._id === 'S-001').state, 'checked');
+
+  const bad = await call(app, 'POST', '/api/quality', {
+    as: 'quality',
+    body: { set_id: 'S-002', batch_id: batch.body._id, result: 'reject', defect: 'sharp edge' },
+  });
+  assert.equal(bad.status, 201);
+  const rejected = store._data.sets.find((s) => s._id === 'S-002');
+  assert.equal(rejected.state, 'rejected');
+  assert.match(rejected.rejected_reason, /sharp edge/);
+
+  // The register keeps the name a person reads, not only the id.
+  const row = store._data.quality_results.at(-1);
+  assert.equal(row.set_ref, 'AVM-2026-0869-U02');
 });

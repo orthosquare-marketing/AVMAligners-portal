@@ -28,7 +28,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef, LOGINS, OUT_OF_PHASE } from '@avm/core';
+import { makeRef, setRef, LOGINS, OUT_OF_PHASE } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
 import { hashPassword } from '@avm/api/src/auth.js';
@@ -229,6 +229,26 @@ async function tallies(built = null) {
   for (const d of dentists) {
     if (!P.has(String(d.partner_id))) wrong.push(`dentist ${d.name}: its partner does not exist`);
   }
+  // A scan or a quality result names a tray that exists. These two register
+  // rows take a `set_id`, and until 05-12-2026 there was nothing for it to
+  // point at: the sample data invented `BT-0129-S1` from the batch's own
+  // reference, and the register — which is evidence — kept it forever.
+  if (!built) {
+    const [trays, scans, judged] = await Promise.all([
+      ALL_RECORDS.AlignerSet.find({}, { _id: 1, ref: 1, print_order_id: 1 }).lean(),
+      REG.R03.find({}, { set_id: 1, set_ref: 1, batch_id: 1 }).lean(),
+      REG.R04.find({}, { set_id: 1, set_ref: 1, batch_id: 1 }).lean(),
+    ]);
+    const S = by(trays);
+    for (const [what, rows] of [['a station scan', scans], ['a quality result', judged]]) {
+      for (const row of rows) {
+        if (!S.has(String(row.set_id))) {
+          wrong.push(`${what} names a set that does not exist: ${row.set_ref ?? row.set_id}`);
+        }
+      }
+    }
+  }
+
   // Nobody is born alone. A patient belongs to a chair, and that chair
   // belongs to the same partner the patient does.
   for (const pt of patients) {
@@ -1106,9 +1126,34 @@ const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) =>
     type: 'new',
     urgency: i % 5 === 0 ? 'urgent' : 'normal',
     needed_by: day(-(5 + i)),
-    sets_made: 10 + (i % 6),
+    // No `sets_made`: the trays are rows now, so the figure is counted.
     ...lived(c.state === 'in_production' ? 'printing' : 'packed', at), ...stamp(at),
   };
+}));
+
+// The trays each order covers. One row per arch per stage — the thing the
+// factory actually makes, which until 05-12-2026 the portal had no record
+// of at all.
+const sets = await add(ALL_RECORDS.AlignerSet, printOrders.flatMap((o, i) => {
+  const c = inProduction[i];
+  const at = new Date(o.created_at.getTime() + 86400000);
+  const rows = [];
+  for (const arch of ['upper', 'lower']) {
+    for (let n = o.set_from; n <= o.set_to; n += 1) {
+      const state = o.state === 'packed' ? 'packed' : (n <= 3 ? 'printed' : 'planned');
+      rows.push({
+        ref: setRef(c.ref, arch, n),
+        print_order_id: String(o._id),
+        case_id: String(c._id),
+        plan_id: o.plan_id,
+        arch,
+        number: n,
+        made_count: state === 'planned' ? 0 : 1,
+        ...lived(state, at), ...stamp(at),
+      });
+    }
+  }
+  return rows;
 }));
 
 const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) => {
@@ -1129,13 +1174,20 @@ const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) 
 }));
 
 // Station scans and quality results: the trail a tray is traced by.
+//
+// The set named is a tray that exists, on this batch's own order. These used
+// to be invented as `BT-0129-S1` — a label built from the batch's reference,
+// pointing at nothing, kept forever in a register that is evidence.
 for (const [i, b] of batches.entries()) {
+  const tray = sets.find((x) => String(x.print_order_id) === String(b.print_order_id));
+  if (!tray) continue;
   for (const station of ['print-1', 'trim-1', 'form-1']) {
     await REG.R03.create({
       at: new Date(b.started_at.getTime() + 3600000),
       batch_id: String(b._id),
       case_id: b.case_id,
-      set_id: `${b.ref}-S${i + 1}`,
+      set_id: String(tray._id),
+      set_ref: tray.ref,
       station,
       machine_id: String(b.machine_id),
       machine_software_version: '4.2.0',
@@ -1148,7 +1200,8 @@ for (const [i, b] of batches.entries()) {
     at: new Date(b.started_at.getTime() + 7200000),
     batch_id: String(b._id),
     case_id: b.case_id,
-    set_id: `${b.ref}-S${i + 1}`,
+    set_id: String(tray._id),
+    set_ref: tray.ref,
     result: i % 4 === 0 ? 'reject' : 'pass',
     defect: i % 4 === 0 ? 'edge roughness' : null,
     reason: i % 4 === 0 ? 'Trim edge above tolerance on upper 3' : null,

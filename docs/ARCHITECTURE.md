@@ -44,7 +44,7 @@ characters, one per area, in the order above. `F` full, `W` write, `R` read,
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
-**Lifecycles** (17) — the states a record may be in, the moves between them,
+**Lifecycles** (18) — the states a record may be in, the moves between them,
 the roles that may make each move, and the guards each move must pass.
 
 Two further pieces sit beside them: `scope.js`, which says which records a
@@ -361,6 +361,53 @@ is checked at the plan, at the print order and at the batch, because a single
 check is a single thing to forget. The approval itself is a register row with
 the approver's name, their registration number, and a fingerprint of exactly
 what they approved.
+
+## One tray is a record
+
+A case links to a print order and a print order to a batch. Below the batch,
+until 05-12-2026, the trail stopped. The aligner itself — the thing the
+factory makes, scans at every station, passes or rejects and packs into a box
+— existed only as a number range on its parents (`set_from`/`set_to`) and a
+free-text `set_id` string on two register rows. Those rows *require* a
+`set_id`, and there was nothing to check it against: the sample data invented
+`BT-0129-S1` from the batch's own reference, and the register, which is
+evidence, kept it.
+
+So `sets`. One row per tray, named the way the floor says it:
+`AVM-2026-0884-U07` is upper seven of case AVM-2026-0884. Not a sequence of
+its own — the name is derived from the case, the arch and the stage, so it
+cannot be handed out twice, it can be read aloud like every other reference
+here, and it is what gets marked on the tray, which means the thing in a
+technician's hand and the thing on the screen carry the same name.
+
+The rows appear when the print order is raised: the order says "upper 4 to
+18" and the fifteen trays come into existence, planned and unmade. From that
+moment "how many sets does this order cover" is counted rather than kept, so
+`sets_made` — a stored count of rows that did not exist — is gone.
+
+A set's life is `planned → printed → checked → packed`, with `rejected` from
+either of the middle two, and a rejected set going back to `printed` when it
+is remade. A remake is the same tray number for the same patient, so it is
+the same record coming round again rather than a new one, and a second print
+order for trays that already exist picks them up instead of duplicating
+them. That is what makes "how often do we remake upper seven" a question with
+an answer.
+
+A station scan and a quality result now name a set that exists and belongs to
+the order the batch is working; a tray from another order is refused. Both
+registers also keep `set_ref`, because a register row is read years later by
+somebody holding only the paper, and the readable name means something where
+a database id does not.
+
+The two smaller faults from the same audit went with it. A print order could
+name case A and case B's plan — the plan is now checked against the case. A
+batch accepted a `case_id` in the request that overrode the one its order
+carried, so it could claim work on a case no order named — the case comes
+from the order and from nowhere else.
+
+A set carries no partner and no dentist, deliberately, for the same reason a
+print order carries neither: the floor is told which case it is making, not
+whose money is behind it.
 
 ## The prescription
 

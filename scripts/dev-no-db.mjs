@@ -333,15 +333,15 @@ const store = memoryStore({
   ],
   files: [],
   quality_results: [
-    { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'S-0041', result: 'reject',
+    { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'set-u1', set_ref: 'AVM-2026-0869-U01', result: 'reject',
       defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
       actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
       created_by: 'u-15', release: '0.1.0-dev' },
-    { _id: 'q-2', at: new Date('2026-11-28'), set_id: 'S-0042', result: 'reject',
+    { _id: 'q-2', at: new Date('2026-11-28'), set_id: 'set-u2', set_ref: 'AVM-2026-0869-U02', result: 'reject',
       defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
       actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
       created_by: 'u-15', release: '0.1.0-dev' },
-    { _id: 'q-3', at: new Date('2026-11-29'), set_id: 'S-0043', result: 'pass',
+    { _id: 'q-3', at: new Date('2026-11-29'), set_id: 'set-u3', set_ref: 'AVM-2026-0869-U03', result: 'pass',
       batch_id: 'bt-1', case_id: 'c-869',
       actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
       created_by: 'u-15', release: '0.1.0-dev' },
@@ -353,7 +353,7 @@ const store = memoryStore({
       created_by: 'u-12', release: '0.1.0-dev' },
   ],
   station_scans: [
-    { _id: 'ss-1', at: new Date('2026-11-28'), set_id: 'S-0041', station: 'trim-1',
+    { _id: 'ss-1', at: new Date('2026-11-28'), set_id: 'set-u1', set_ref: 'AVM-2026-0869-U01', station: 'trim-1',
       machine_id: 'm-t1', machine_software_version: '2.1.4',
       work_instruction: 'WI-014', work_instruction_version: '3',
       batch_id: 'bt-1', case_id: 'c-869', lot_ids: ['l-b'],
@@ -376,9 +376,23 @@ const store = memoryStore({
   ],
   print_orders: [
     { _id: 'po-a', case_id: 'c-869', plan_id: 'pl-3', arch: 'both', set_from: 1, set_to: 18,
-      type: 'new', urgency: 'normal', sets_made: 0, state: 'scheduled',
+      type: 'new', urgency: 'normal', state: 'scheduled',
       needed_by: new Date('2026-12-04'), created_at: new Date(), created_by: 'u-13' },
   ],
+  // The trays that order covers. The scans and quality results below name
+  // these: `set_id` used to be a free string pointing at nothing.
+  sets: ['upper', 'lower'].flatMap((arch) => Array.from({ length: 18 }, (_, i) => ({
+    _id: `set-${arch[0]}${i + 1}`,
+    ref: `AVM-2026-0869-${arch === 'upper' ? 'U' : 'L'}${String(i + 1).padStart(2, '0')}`,
+    print_order_id: 'po-a',
+    case_id: 'c-869',
+    plan_id: 'pl-3',
+    arch,
+    number: i + 1,
+    made_count: i < 3 ? 1 : 0,
+    state: i < 3 ? 'printed' : 'planned',
+    created_at: new Date(), created_by: 'u-13',
+  }))),
   goods_receipts: [],
   boxes: [
     { _id: 'bx-449', ref: 'BX-0449', partner_id: 'p-coastal', case_id: 'c-869',

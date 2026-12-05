@@ -662,6 +662,31 @@ export const LIFECYCLES = {
     ],
   },
 
+  // An aligner set: one tray, for one arch, at one stage of one case.
+  //
+  // Added 05-12-2026. The factory made these, scanned them at every station
+  // and passed or rejected them, and the portal had no record of one — a set
+  // was a number range on its parents and a free-text string on two register
+  // rows. So nothing could answer which order a set belonged to, or whether
+  // every set in an order had been scanned.
+  //
+  // A rejected set that is remade comes back round to `printed` rather than
+  // becoming a new row: it is the same tray number for the same patient, and
+  // keeping it as one record is what makes "how often do we remake upper
+  // seven" a question with an answer.
+  set: {
+    start: 'planned',
+    states: ['planned', 'printed', 'checked', 'packed', 'rejected'],
+    moves: [
+      { from: ['planned'], to: 'printed', by: ['operator', 'production_head', 'factory_head'] },
+      { from: ['printed'], to: 'checked', by: ['quality', 'factory_head'] },
+      { from: ['printed', 'checked'], to: 'rejected', by: ['quality', 'factory_head'], needs: ['reason_given'] },
+      // The remake. Same set, round again.
+      { from: ['rejected'], to: 'printed', by: ['operator', 'production_head', 'factory_head'], needs: ['reason_given'] },
+      { from: ['checked'], to: 'packed', by: ['dispatch', 'factory_head'] },
+    ],
+  },
+
   batch: {
     start: 'open',
     states: ['open', 'printing', 'through_stations', 'checked', 'closed', 'held'],
@@ -987,7 +1012,26 @@ export const REFS = {
   // partner's block is a thing that belongs to a financial year in
   // conversation, and nobody reads these aloud without one.
   aligner_credit: { prefix: 'AC', shape: 'AC-YYYY-NNNNN',  width: 5 },
+  // A set is not allocated a number of its own. Its name is its case, its
+  // arch and its stage — AVM-2026-0884-U07 is "upper seven of case
+  // AVM-2026-0884". Deterministic, so it cannot be handed out twice;
+  // readable aloud, which is the rule for every reference here; and it is
+  // what gets marked on the tray, so the thing in a technician's hand and
+  // the thing on the screen carry the same name. `setRef` builds it.
+  set:          { prefix: '',     shape: 'AVM-YYYY-NNNN-A00', width: 2, derived: true },
 };
+
+/**
+ * The name of one tray: its case, its arch, its stage.
+ *
+ * @param {string} caseRef   AVM-2026-0884
+ * @param {'upper'|'lower'} arch
+ * @param {number} number    the stage, 1-based
+ */
+export function setRef(caseRef, arch, number) {
+  const side = arch === 'lower' ? 'L' : 'U';
+  return `${caseRef}-${side}${String(number).padStart(2, '0')}`;
+}
 
 // ---------------------------------------------------------------------------
 // 9. Lookups
