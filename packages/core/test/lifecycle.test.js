@@ -118,9 +118,9 @@ test('a complete approval passes', () => {
 
 // --- the planted faults, one by one ---------------------------------------
 
-test('a case with no prescription cannot be marked records complete', () => {
+test('a case with no prescription sheet cannot be marked records complete', () => {
   const r = canMove('case', CASES.noRx, 'records_complete', USERS.dentist, { record_count: 2 });
-  assert.match(r.reason, /no prescription/);
+  assert.match(r.reason, /no chief concern/);
 });
 
 test('a case with nothing uploaded cannot be marked records complete', () => {
@@ -325,5 +325,5 @@ test('the guards still apply to Super Admin', () => {
   // Being able to make the move is not being able to skip the conditions.
   const r = canMove('case', CASES.noRx, 'records_complete', USERS.super, { record_count: 2 });
   assert.ok(!r.ok);
-  assert.match(r.reason, /no prescription/);
+  assert.match(r.reason, /no chief concern/);
 });

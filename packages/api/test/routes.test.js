@@ -314,14 +314,14 @@ test('a case moves when it should, and the trail records it', async () => {
   assert.equal(event.release, '0.1.0-test');
 });
 
-test('the case with no prescription is refused, and told why', async () => {
+test('the case with no prescription sheet is refused, and told why', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases/AVM-2026-0901/state', {
     as: 'dentist',
     body: { to: 'records_complete' },
   });
   assert.equal(status, 409);
-  assert.match(body.error, /no prescription/);
+  assert.match(body.error, /no chief concern/);
 });
 
 test('a move this role does not make is 403, not 409', async () => {

@@ -357,6 +357,32 @@ check is a single thing to forget. The approval itself is a register row with
 the approver's name, their registration number, and a fingerprint of exactly
 what they approved.
 
+## The prescription
+
+A sheet, not a sentence. It was one free-text box until 05-12-2026, and a
+planner read that box and built a treatment from it. The ways that goes
+wrong are quiet: "correct the midline" without saying which way, a crowding
+case where nobody wrote down which teeth must not be touched, an implant the
+planner learns about when the dentist rejects the plan.
+
+The clinical vocabulary lives in the spine — `OCCLUSAL_CLASSES`,
+`IPR_INTENTS` and the rest — so the dentist's form, the planner's queue and
+any later report read one list.
+
+**The guard asks for four things, not for all of it.** Most of the sheet has
+a safe default: a midline the dentist did not mention is one they want left
+alone. Insisting on every field turns the form into something people click
+through, which is worse than a short form answered honestly. What has no
+safe default is the chief concern, the canine and molar relationship on both
+sides, IPR, and attachments. The last two because assuming them does harm
+that cannot be undone — enamel does not go back, and a patient told there
+would be no attachments who finds there are is a complaint the record cannot
+answer. The refusals say that, rather than "required field".
+
+The notes box is still there, and still answers for the chief concern if the
+dentist wrote it in prose. Refusing that would teach people to type a word
+into the field to get past it.
+
 ## The two gates before a tray is made
 
 Decided 05-12-2026. There are two permissions, and they answer different

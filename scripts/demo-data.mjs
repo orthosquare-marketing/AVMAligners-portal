@@ -834,6 +834,30 @@ const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
     supply_type: partner?.supply_type_default ?? 'full',
     product: 'aligner',
     prescription: `rx-${i + 1}`,
+    rx: {
+      chief_concern: pick([
+        'Crowding, upper anteriors', 'Spacing, lower arch', 'Deep bite',
+        'Protruded upper incisors', 'Midline shift',
+      ], i),
+      canine_right: pick(['class_1', 'class_2', 'class_1'], i),
+      canine_left: pick(['class_1', 'class_1', 'class_3'], i),
+      molar_right: pick(['class_1', 'class_2'], i),
+      molar_left: pick(['class_1', 'class_1'], i),
+      overbite: pick(['maintain', 'decrease'], i),
+      overjet: pick(['maintain', 'decrease'], i),
+      midline_upper: pick(['maintain', 'move_left'], i),
+      midline_lower: 'maintain',
+      arch_form_upper: pick(['maintain', 'expand'], i),
+      arch_form_lower: 'maintain',
+      crossbite: i % 5 === 0 ? ['posterior_left'] : [],
+      ipr: pick(['as_needed', 'none', 'anterior_only'], i),
+      attachments: pick(['as_needed', 'minimal'], i),
+      // Every fourth case has something the planner must not touch — an
+      // implant or a bridge abutment. Rare enough to be realistic, common
+      // enough that the screen shows it.
+      do_not_move: i % 4 === 0 ? ['16'] : [],
+      extractions: i % 7 === 0 ? ['14', '24'] : [],
+    },
     planner_id: ['created', 'records_complete'].includes(state) ? null : whoIs('planner', 'demo-planner'),
     cost_paise: rupees(18500 + (i % 4) * 1200),
     needed_by: day(-(10 + (i % 20))),

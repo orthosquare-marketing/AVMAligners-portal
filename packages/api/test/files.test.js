@@ -254,7 +254,13 @@ test('a case is not complete until the records are actually there', async () => 
   const { app } = seed();
   const made = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner', prescription: 'rx-9', declaration: true },
+    body: {
+      patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true,
+      rx: {
+        chief_concern: 'Spacing, lower arch', canine_right: 'class_1', canine_left: 'class_1',
+        molar_right: 'class_1', molar_left: 'class_1', ipr: 'none', attachments: 'as_needed',
+      },
+    },
   });
   const ref = made.body.ref;
 

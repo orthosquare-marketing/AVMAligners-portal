@@ -14,6 +14,8 @@ import { z } from 'zod';
 
 import {
   hasSoleAuthority, mayRelease, balanceOf, makeRef, seqKey, move,
+  MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
+  CROSSBITE_SITES, IPR_INTENTS, ATTACHMENT_INTENTS,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
@@ -32,7 +34,30 @@ const newCase = z.object({
   dentist_id: z.string().optional(),
   supply_type: z.enum(['full', 'phased']),
   product: z.string().min(1),
+  // The notes box, still here for what no field covers.
   prescription: z.string().nullish(),
+  // The sheet. Every field optional at the door: what "enough to plan from"
+  // means is the `prescription_present` guard's job, not this schema's,
+  // because it is a clinical judgement and it will change.
+  rx: z.object({
+    chief_concern: z.string().max(500).nullish(),
+    midline_upper: z.enum(MIDLINE_INTENTS).nullish(),
+    midline_lower: z.enum(MIDLINE_INTENTS).nullish(),
+    canine_right: z.enum(OCCLUSAL_CLASSES).nullish(),
+    canine_left: z.enum(OCCLUSAL_CLASSES).nullish(),
+    molar_right: z.enum(OCCLUSAL_CLASSES).nullish(),
+    molar_left: z.enum(OCCLUSAL_CLASSES).nullish(),
+    overbite: z.enum(VERTICAL_INTENTS).nullish(),
+    overjet: z.enum(VERTICAL_INTENTS).nullish(),
+    arch_form_upper: z.enum(ARCH_FORMS).nullish(),
+    arch_form_lower: z.enum(ARCH_FORMS).nullish(),
+    crossbite: z.array(z.enum(CROSSBITE_SITES)).max(3).optional(),
+    ipr: z.enum(IPR_INTENTS).nullish(),
+    attachments: z.enum(ATTACHMENT_INTENTS).nullish(),
+    // FDI notation: two digits, quadrant then tooth.
+    do_not_move: z.array(z.string().regex(/^[1-8][1-8]$/)).max(32).optional(),
+    extractions: z.array(z.string().regex(/^[1-8][1-8]$/)).max(32).optional(),
+  }).optional(),
   needed_by: z.coerce.date().nullish(),
   // Where this patient was actually seen. A visiting consultant treats at
   // several clinics, so "the dentist's clinic" does not answer it, and for a

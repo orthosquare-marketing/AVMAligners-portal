@@ -14,6 +14,8 @@
 import mongoose from 'mongoose';
 import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
+  MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
+  IPR_INTENTS, ATTACHMENT_INTENTS,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -315,7 +317,39 @@ export const Case = model('Case', 'cases', {
   dentist_id: { type: String, required: true },
   supply_type: { type: String, enum: ['full', 'phased'], required: true },
   product: { type: String, required: true },
-  prescription: { type: String, default: null },
+  // The dentist's instruction to the planning team, as a sheet.
+  //
+  // Free text until 05-12-2026, which meant a planner reading a sentence and
+  // guessing at what it left out. The box is still here and still useful —
+  // there is always something that does not fit a field — but it is no
+  // longer the only thing, and it is no longer what the guard checks.
+  //
+  // Nothing here is required by the schema. The guard decides what "complete
+  // enough to plan" means, because that is a clinical judgement that will
+  // change, and a required field in a database is a migration when it does.
+  prescription: { type: String, default: null },          // the notes box
+  rx: {
+    // What the dentist wants done, per arch and per side where it differs.
+    chief_concern: { type: String, default: null },
+    midline_upper: { type: String, enum: [...MIDLINE_INTENTS, null], default: null },
+    midline_lower: { type: String, enum: [...MIDLINE_INTENTS, null], default: null },
+    canine_right: { type: String, enum: [...OCCLUSAL_CLASSES, null], default: null },
+    canine_left: { type: String, enum: [...OCCLUSAL_CLASSES, null], default: null },
+    molar_right: { type: String, enum: [...OCCLUSAL_CLASSES, null], default: null },
+    molar_left: { type: String, enum: [...OCCLUSAL_CLASSES, null], default: null },
+    overbite: { type: String, enum: [...VERTICAL_INTENTS, null], default: null },
+    overjet: { type: String, enum: [...VERTICAL_INTENTS, null], default: null },
+    arch_form_upper: { type: String, enum: [...ARCH_FORMS, null], default: null },
+    arch_form_lower: { type: String, enum: [...ARCH_FORMS, null], default: null },
+    crossbite: { type: [String], default: [] },           // CROSSBITE_SITES
+    ipr: { type: String, enum: [...IPR_INTENTS, null], default: null },
+    attachments: { type: String, enum: [...ATTACHMENT_INTENTS, null], default: null },
+    // Teeth the planner must not move, in FDI notation — an implant, a
+    // bridge abutment, an ankylosed tooth. The single most expensive thing
+    // to find out late, which is why it is a field and not a sentence.
+    do_not_move: { type: [String], default: [] },
+    extractions: { type: [String], default: [] },
+  },
   // Where the patient was actually seen, and the dentist's affirmation that
   // what is on this case is correct. Both added 03-12-2026. The declaration
   // is the difference between a clause in an agreement and evidence: it
