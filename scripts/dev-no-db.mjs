@@ -43,7 +43,9 @@ const store = memoryStore({
     person('u-05', 'Sales Head', 'saleshead@avmsmiles.com', 'sales_head', { territories: ['West'] }),
     person('u-06', 'Sales Member', 'sales@avmsmiles.com', 'sales_member'),
     person('u-20', 'Program Head', 'programhead@avmsmiles.com', 'sales_program_head'),
-    person('u-13', 'Manthan G.', 'production@avmsmiles.com', 'production_head'),
+    // The whole factory under one head, from 05-12-2026.
+    person('u-24', 'Manthan G.', 'factory@avmsmiles.com', 'factory_head'),
+    person('u-13', 'Production Head', 'production@avmsmiles.com', 'production_head'),
     person('u-14', 'Operator', 'operator@avmsmiles.com', 'operator', { stations: ['trim-1'] }),
     person('u-15', 'Quality Check', 'quality@avmsmiles.com', 'quality'),
     person('u-12', 'Inventory', 'stores@avmsmiles.com', 'inventory'),

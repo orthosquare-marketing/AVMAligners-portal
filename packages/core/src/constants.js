@@ -68,6 +68,17 @@ export const LOGINS = [
   { key: 'planner',       no: '09', name: 'Planning Team — Planner',   level: 45,  scope: 'planning_queue' },
   { key: 'purchase',      no: '10', name: 'Purchase',                  level: 45,  scope: 'stage' },
   { key: 'inventory',     no: '11', name: 'Inventory',                 level: 45,  scope: 'stage' },
+  // The whole factory under one head. Added 05-12-2026: Manthan runs
+  // inventory, production, manufacturing, quality, dispatch and purchase, and
+  // before this the nearest role was Production — Head, which reads quality,
+  // stock and dispatch without being able to act in any of them. A head who
+  // cannot release his own floor's work is not the head of it.
+  //
+  // Level 65: above the stage heads he runs, below Management. Scope is
+  // 'stage' like the rest of the factory, which reaches every factory record
+  // and no partner commercials at all — a factory head has no more business
+  // in anybody's money than an operator does.
+  { key: 'factory_head',  no: '22', name: 'Factory — Head',           level: 65,  scope: 'stage' },
   { key: 'production_head', no: '12', name: 'Production — Head',       level: 60,  scope: 'stage' },
   { key: 'operator',      no: '13', name: 'Production — Operator',     level: 35,  scope: 'station' },
   { key: 'quality',       no: '14', name: 'Quality Check',             level: 55,  scope: 'stage' },
@@ -160,6 +171,13 @@ const GRID = {
   planner:         '----WR------',
   purchase:        '------R-F---',
   inventory:       '------R-FR--',
+  // Full across the four factory areas he answers for. Including quality:
+  // decided 05-12-2026 by Gaurav Kudalkar, against the usual argument that
+  // the inspector should be independent of the floor under delivery
+  // pressure. The compensating control is R04 — every pass and every
+  // rejection is a register row naming the inspector, so a head who passes
+  // his own floor's work is doing it on the record.
+  factory_head:    '----RRFFFF--',
   production_head: '----RRFRRR--',
   operator:        '------W-R---',
   quality:         '------RFRR--',
@@ -498,8 +516,8 @@ export const LIFECYCLES = {
       // credit register naming the arch and the sets that went, because a
       // partner releases twenty sets of a forty-set plan and then the rest
       // later, and a state can only be entered once.
-      { from: ['approved'], to: 'in_production', by: ['production_head'], needs: ['plan_approved', 'partner_released'] },
-      { from: ['in_production'], to: 'dispatched', by: ['dispatch'], needs: ['quality_passed'] },
+      { from: ['approved'], to: 'in_production', by: ['production_head', 'factory_head'], needs: ['plan_approved', 'partner_released'] },
+      { from: ['in_production'], to: 'dispatched', by: ['dispatch', 'factory_head'], needs: ['quality_passed'] },
       // The partner handles the delivery, so either of them can say the trays
       // reached the chair; only the dentist can say the treatment is done.
       { from: ['dispatched'], to: 'in_treatment', by: ['dentist', 'partner', 'logistics'] },
@@ -527,12 +545,12 @@ export const LIFECYCLES = {
     start: 'raised',
     states: ['raised', 'scheduled', 'printing', 'quality', 'ready_to_pack', 'packed', 'cancelled'],
     moves: [
-      { from: ['raised'], to: 'scheduled', by: ['production_head'] },
-      { from: ['scheduled'], to: 'printing', by: ['production_head', 'operator'], needs: ['plan_approved', 'material_available'] },
-      { from: ['printing'], to: 'quality', by: ['operator'] },
-      { from: ['quality'], to: 'ready_to_pack', by: ['quality'], needs: ['quality_passed'] },
-      { from: ['ready_to_pack'], to: 'packed', by: ['dispatch'] },
-      { from: ['raised', 'scheduled'], to: 'cancelled', by: ['production_head'], needs: ['reason_given', 'nothing_made'] },
+      { from: ['raised'], to: 'scheduled', by: ['production_head', 'factory_head'] },
+      { from: ['scheduled'], to: 'printing', by: ['production_head', 'factory_head', 'operator'], needs: ['plan_approved', 'material_available'] },
+      { from: ['printing'], to: 'quality', by: ['operator', 'production_head', 'factory_head'] },
+      { from: ['quality'], to: 'ready_to_pack', by: ['quality', 'factory_head'], needs: ['quality_passed'] },
+      { from: ['ready_to_pack'], to: 'packed', by: ['dispatch', 'factory_head'] },
+      { from: ['raised', 'scheduled'], to: 'cancelled', by: ['production_head', 'factory_head'], needs: ['reason_given', 'nothing_made'] },
     ],
   },
 
@@ -544,12 +562,12 @@ export const LIFECYCLES = {
       // there is no operator login: the head runs the floor and makes these
       // moves. The operator stays in the list so that turning the role back
       // on in phase 2 is a user record and not a change here.
-      { from: ['open'], to: 'printing', by: ['operator', 'production_head'], needs: ['material_available', 'machine_fit'] },
-      { from: ['printing'], to: 'through_stations', by: ['operator', 'production_head'] },
-      { from: ['through_stations'], to: 'checked', by: ['quality'] },
-      { from: ['checked'], to: 'closed', by: ['quality', 'production_head'] },
-      { from: ['open', 'printing', 'through_stations', 'checked'], to: 'held', by: ['quality', 'production_head'], needs: ['reason_given'] },
-      { from: ['held'], to: 'through_stations', by: ['production_head'], needs: ['reason_given'] },
+      { from: ['open'], to: 'printing', by: ['operator', 'production_head', 'factory_head'], needs: ['material_available', 'machine_fit'] },
+      { from: ['printing'], to: 'through_stations', by: ['operator', 'production_head', 'factory_head'] },
+      { from: ['through_stations'], to: 'checked', by: ['quality', 'factory_head'] },
+      { from: ['checked'], to: 'closed', by: ['quality', 'production_head', 'factory_head'] },
+      { from: ['open', 'printing', 'through_stations', 'checked'], to: 'held', by: ['quality', 'production_head', 'factory_head'], needs: ['reason_given'] },
+      { from: ['held'], to: 'through_stations', by: ['production_head', 'factory_head'], needs: ['reason_given'] },
     ],
   },
 
@@ -557,12 +575,12 @@ export const LIFECYCLES = {
     start: 'received',
     states: ['received', 'in_use', 'low', 'exhausted', 'on_hold', 'scrapped'],
     moves: [
-      { from: ['received'], to: 'in_use', by: ['inventory'], needs: ['lot_released'] },
-      { from: ['in_use'], to: 'low', by: ['inventory'] },
-      { from: ['in_use', 'low'], to: 'exhausted', by: ['inventory'] },
-      { from: ['received', 'in_use', 'low'], to: 'on_hold', by: ['quality', 'production_head', 'inventory'], needs: ['reason_given'] },
-      { from: ['on_hold'], to: 'in_use', by: ['quality'], needs: ['reason_given'] },
-      { from: ['on_hold'], to: 'scrapped', by: ['quality'], needs: ['reason_given'] },
+      { from: ['received'], to: 'in_use', by: ['inventory', 'factory_head'], needs: ['lot_released'] },
+      { from: ['in_use'], to: 'low', by: ['inventory', 'factory_head'] },
+      { from: ['in_use', 'low'], to: 'exhausted', by: ['inventory', 'factory_head'] },
+      { from: ['received', 'in_use', 'low'], to: 'on_hold', by: ['quality', 'production_head', 'factory_head', 'inventory'], needs: ['reason_given'] },
+      { from: ['on_hold'], to: 'in_use', by: ['quality', 'factory_head'], needs: ['reason_given'] },
+      { from: ['on_hold'], to: 'scrapped', by: ['quality', 'factory_head'], needs: ['reason_given'] },
     ],
   },
 
@@ -570,8 +588,8 @@ export const LIFECYCLES = {
     start: 'building',
     states: ['building', 'closed', 'handed_over', 'in_transit', 'delivered', 'returned'],
     moves: [
-      { from: ['building'], to: 'closed', by: ['dispatch'], needs: ['quality_passed', 'pack_photo_present'] },
-      { from: ['closed'], to: 'handed_over', by: ['dispatch'], needs: ['waybill_present'] },
+      { from: ['building'], to: 'closed', by: ['dispatch', 'factory_head'], needs: ['quality_passed', 'pack_photo_present'] },
+      { from: ['closed'], to: 'handed_over', by: ['dispatch', 'factory_head'], needs: ['waybill_present'] },
       { from: ['handed_over'], to: 'in_transit', by: ['logistics'] },
       { from: ['in_transit'], to: 'delivered', by: ['logistics'], needs: ['proof_present'] },
       { from: ['in_transit', 'delivered'], to: 'returned', by: ['logistics'], needs: ['reason_given'] },
@@ -631,11 +649,11 @@ export const LIFECYCLES = {
     start: 'open',
     states: ['open', 'contained', 'cause_found', 'action_set', 'checked', 'closed'],
     moves: [
-      { from: ['open'], to: 'contained', by: ['quality', 'production_head'] },
-      { from: ['contained'], to: 'cause_found', by: ['quality', 'production_head'] },
-      { from: ['cause_found'], to: 'action_set', by: ['production_head'] },
-      { from: ['action_set'], to: 'checked', by: ['quality'] },
-      { from: ['checked'], to: 'closed', by: ['quality'], needs: ['evidence_present'] },
+      { from: ['open'], to: 'contained', by: ['quality', 'production_head', 'factory_head'] },
+      { from: ['contained'], to: 'cause_found', by: ['quality', 'production_head', 'factory_head'] },
+      { from: ['cause_found'], to: 'action_set', by: ['production_head', 'factory_head'] },
+      { from: ['action_set'], to: 'checked', by: ['quality', 'factory_head'] },
+      { from: ['checked'], to: 'closed', by: ['quality', 'factory_head'], needs: ['evidence_present'] },
     ],
   },
 
