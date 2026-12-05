@@ -16,7 +16,7 @@
 
 import React, { useEffect, useState } from 'react';
 
-import { get, post } from '../api.js';
+import { get, post, uploadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
@@ -48,6 +48,257 @@ const papersMissing = (p) => [
   ...(p?.gstin ? [] : ['gstin']),
   ...['agreement', 'nda'].filter((paper) => !signedPaper(p, paper)),
 ];
+
+
+// ---------------------------------------------------------------------------
+// The brand a white-label partner is known by
+// ---------------------------------------------------------------------------
+//
+// The box is ours and it is white. What goes on it is theirs: the logo, the
+// name as it should be printed, the lines of detail, and the artwork placed
+// on the template we issue. This screen is how that is collected, which is
+// the whole reason it exists — the information has to come from somewhere,
+// and asking for it over email is how a logo arrives as a screenshot.
+//
+// Every refusal here is the server's own sentence. The screen never decides
+// whether something is good enough to print.
+
+const GATES = ['draft', 'prepress', 'proof', 'sample', 'approved'];
+
+/** What is still needed, in the words the guard would use. */
+function stillNeeded(kit) {
+  if (!kit) return [];
+  const left = [];
+  if (!kit.brand_name?.trim()) left.push(t('ui.needBrandName'));
+  if (!kit.logo_file_id) left.push(t('ui.needLogo'));
+  if (!kit.artwork_file_id) left.push(t('ui.needArtwork'));
+  if (!kit.colours?.length) left.push(t('ui.needColour'));
+  if (!kit.support_contact?.trim()) left.push(t('ui.needSupport'));
+  return left;
+}
+
+function BrandKit({ partner, mayBuild, onChanged }) {
+  const [kit, setKit] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState(null);
+
+  async function load() {
+    try {
+      const out = await get(`/partners/${partner.ref}/brand`);
+      setKit(out.current);
+      setHistory(out.history ?? []);
+      setForm(out.current ? {
+        brand_name: out.current.brand_name ?? '',
+        support_contact: out.current.support_contact ?? '',
+        colour: '',
+        pantone: '',
+        line: '',
+      } : null);
+    } catch (e) { setRefusal(e.message); }
+  }
+
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [partner.ref]);
+
+  const act = async (fn) => {
+    setBusy(true); setRefusal(null);
+    try { await fn(); await load(); onChanged?.(); }
+    catch (e) { setRefusal(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const save = (patch) => act(() => post(`/partners/${partner.ref}/brand/${kit.version}`, patch));
+  const moveTo = (to, reason) => act(
+    () => post(`/partners/${partner.ref}/brand/${kit.version}/state`, { to, reason }),
+  );
+
+  const send = (kind, field) => async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await act(async () => {
+      const up = await uploadFile(
+        `/files?kind=${kind}&of=${encodeURIComponent(partner._id ?? partner.id ?? '')}`,
+        file,
+      );
+      await post(`/partners/${partner.ref}/brand/${kit.version}`, { [field]: up._id });
+    });
+    e.target.value = '';
+  };
+
+  if (!partner.white_label) return null;
+
+  const needed = stillNeeded(kit);
+  const editable = kit && !['approved', 'superseded'].includes(kit.state);
+
+  return (
+    <section className="step mt">
+      <h3>{t('ui.theirBrand')}</h3>
+      <p className="hint">{t('ui.theirBrandExplained')}</p>
+
+      {!kit && mayBuild && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => act(() => post(`/partners/${partner.ref}/brand`, {
+            brand_name: partner.name, support_contact: null,
+          }))}
+        >
+          {t('ui.startBrandKit')}
+        </button>
+      )}
+
+      {kit && (
+        <>
+          <p>
+            {/* `t` takes a fallback, not a substitution — composed here
+                rather than inventing a placeholder the helper cannot fill. */}
+            <strong>{t('col.version')} {kit.version}</strong>
+            {' · '}{state(kit.state)}
+          </p>
+
+          {/* Where it has got to, and what is holding it. A control the
+              server would refuse is disabled with the reason beside it. */}
+          <ol className="gates">
+            {GATES.map((g) => (
+              <li key={g} className={GATES.indexOf(kit.state) >= GATES.indexOf(g) ? 'done' : ''}>
+                {state(g)}
+              </li>
+            ))}
+          </ol>
+
+          {needed.length > 0 && (
+            <p className="hint">{t('ui.stillNeeded')} {needed.join(' · ')}</p>
+          )}
+
+          {editable && mayBuild && form && (
+            <>
+              <Field label={t('ui.brandNameAsPrinted')} htmlFor="bk-name">
+                <input
+                  id="bk-name"
+                  value={form.brand_name}
+                  onChange={(e) => setForm({ ...form, brand_name: e.target.value })}
+                  onBlur={() => form.brand_name.trim() && form.brand_name !== kit.brand_name
+                    && save({ brand_name: form.brand_name.trim() })}
+                />
+              </Field>
+
+              <Field label={t('ui.supportTheDentistSees')} htmlFor="bk-support" hint={t('ui.supportHint')}>
+                <input
+                  id="bk-support"
+                  value={form.support_contact}
+                  onChange={(e) => setForm({ ...form, support_contact: e.target.value })}
+                  onBlur={() => form.support_contact.trim() !== (kit.support_contact ?? '')
+                    && save({ support_contact: form.support_contact.trim() || null })}
+                />
+              </Field>
+
+              <Field label={t('ui.logoVectorOnly')} htmlFor="bk-logo" hint={t('ui.logoHint')}>
+                <input id="bk-logo" type="file" onChange={send('brand_logo', 'logo_file_id')} />
+              </Field>
+
+              <Field label={t('ui.artworkOnTemplate')} htmlFor="bk-art" hint={t('ui.artworkHint')}>
+                <input id="bk-art" type="file" onChange={send('brand_artwork', 'artwork_file_id')} />
+              </Field>
+
+              <Field label={t('ui.brandColour')} htmlFor="bk-colour" hint={t('ui.pantoneHint')}>
+                <div className="row">
+                  <input
+                    id="bk-colour"
+                    placeholder={t('ui.colourName')}
+                    value={form.colour}
+                    onChange={(e) => setForm({ ...form, colour: e.target.value })}
+                  />
+                  <input
+                    placeholder={t('ui.pantoneCode')}
+                    value={form.pantone}
+                    onChange={(e) => setForm({ ...form, pantone: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !form.colour.trim()}
+                    onClick={() => save({
+                      colours: [...(kit.colours ?? []),
+                        { name: form.colour.trim(), pantone: form.pantone.trim() || null }],
+                    }).then(() => setForm({ ...form, colour: '', pantone: '' }))}
+                  >
+                    {t('ui.add')}
+                  </button>
+                </div>
+              </Field>
+
+              {kit.colours?.length > 0 && (
+                <p className="hint">
+                  {kit.colours.map((c) => `${c.name}${c.pantone ? ` · ${c.pantone}` : ''}`).join(' · ')}
+                </p>
+              )}
+
+              <Field label={t('ui.linesOnTheBox')} htmlFor="bk-line" hint={t('ui.linesHint')}>
+                <div className="row">
+                  <input
+                    id="bk-line"
+                    value={form.line}
+                    onChange={(e) => setForm({ ...form, line: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !form.line.trim()}
+                    onClick={() => save({
+                      text_lines: [...(kit.text_lines ?? []), form.line.trim()],
+                    }).then(() => setForm({ ...form, line: '' }))}
+                  >
+                    {t('ui.add')}
+                  </button>
+                </div>
+              </Field>
+
+              {kit.text_lines?.length > 0 && (
+                <ul className="hint">
+                  {kit.text_lines.map((l) => <li key={l}>{l}</li>)}
+                </ul>
+              )}
+            </>
+          )}
+
+          <div className="row mt">
+            {kit.state === 'draft' && (
+              <button
+                type="button"
+                disabled={busy || needed.length > 0}
+                title={needed.length ? needed.join(' · ') : undefined}
+                onClick={() => moveTo('prepress')}
+              >
+                {t('ui.sendForPrepress')}
+              </button>
+            )}
+            {kit.state === 'proof' && (
+              <button type="button" disabled={busy} onClick={() => moveTo('sample')}>
+                {t('ui.approveProof')}
+              </button>
+            )}
+            {kit.state === 'sample' && (
+              <button type="button" disabled={busy} onClick={() => moveTo('approved')}>
+                {t('ui.approveSample')}
+              </button>
+            )}
+          </div>
+
+          {kit.prepress_note && <p className="hint">{kit.prepress_note}</p>}
+          {kit.rejected_reason && <p className="hint">{kit.rejected_reason}</p>}
+
+          {history.length > 1 && (
+            <p className="hint">
+              {t('ui.earlierVersions')} {history.filter((h) => h.version !== kit.version)
+                .map((h) => `v${h.version}`).join(', ')}
+            </p>
+          )}
+        </>
+      )}
+
+      <Refusal>{refusal}</Refusal>
+    </section>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // M05 · Channel partner accounts
@@ -595,6 +846,12 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
             )}
           </>
         )}
+
+      {/* The brand, on a white-label account. Shown here rather than on its
+          own screen because it is part of getting the account ready: an
+          account whose boxes cannot be printed is not ready, whatever its
+          papers say. */}
+      <BrandKit partner={p} mayBuild={mayEdit} onChanged={() => onChanged(null)} />
 
       {/* 2 · the review */}
       <div className="step mt">

@@ -39,6 +39,13 @@ const PARENTS = {
   pack_photo:  { collection: 'boxes',     field: 'box_id',      area: 'dispatch' },
   document:    { collection: 'documents', field: 'document_id', area: 'quality' },
   partner_doc: { collection: 'partners',  field: 'partner_id',  area: 'partners' },
+  // The brand a white-label partner is known by. These hang off the account
+  // rather than off the kit, because a kit is versioned and a logo is
+  // uploaded before the version it belongs to has been decided on.
+  brand_logo:    { collection: 'partners', field: 'partner_id', area: 'partners' },
+  brand_artwork: { collection: 'partners', field: 'partner_id', area: 'partners' },
+  brand_proof:   { collection: 'partners', field: 'partner_id', area: 'partners' },
+  dieline:       { collection: 'partners', field: 'partner_id', area: 'partners' },
 };
 
 /**

@@ -393,6 +393,17 @@ const store = memoryStore({
     state: i < 3 ? 'printed' : 'planned',
     created_at: new Date(), created_by: 'u-13',
   }))),
+  // A white-label account with its brand halfway through, so the screen
+  // has the real thing to show rather than an empty panel.
+  brand_kits: [
+    { _id: 'bk-1', partner_id: 'p-dentique', version: 1, state: 'draft',
+      brand_name: 'Dentique Clear',
+      support_contact: '+91 90000 11111',
+      logo_file_id: null, artwork_file_id: null,
+      colours: [{ name: 'Coastal blue', pantone: '2935 C' }],
+      text_lines: ['Dentique Clear, Pune 411001', 'care@dentiqueclear.example'],
+      created_at: new Date(), created_by: 'u-05' },
+  ],
   goods_receipts: [],
   boxes: [
     { _id: 'bx-449', ref: 'BX-0449', partner_id: 'p-coastal', case_id: 'c-869',
