@@ -662,6 +662,36 @@ export const LIFECYCLES = {
     ],
   },
 
+  // A white-label partner's brand kit: what goes on their box and their
+  // tray, and the gates it passes before anything is printed.
+  //
+  // The gates are the packaging trade's, not ours. A prepress check with a
+  // written report, then a digital proof, then a physical sample printed on
+  // production material, then written sign-off. Each one catches a different
+  // class of fault, and the reason they are all here is that the alternative
+  // is a print run nobody can use and an argument about who pays for it.
+  //
+  // A kit is versioned rather than edited: a partner changes its logo, and
+  // the boxes printed last month were printed from the old one. Approving a
+  // new version supersedes the last.
+  brand_kit: {
+    start: 'draft',
+    states: ['draft', 'prepress', 'proof', 'sample', 'approved', 'superseded'],
+    moves: [
+      { from: ['draft'], to: 'prepress', by: ['partner', 'admin', 'sales_program_head'], needs: ['brand_assets_present'] },
+      // Ours to judge: the check is on our prepress, and its report is what
+      // the partner is given to fix.
+      { from: ['prepress'], to: 'proof', by: ['admin', 'sales_program_head'], needs: ['prepress_passed'] },
+      { from: ['prepress'], to: 'draft', by: ['admin', 'sales_program_head'], needs: ['reason_given'] },
+      // The partner approves what it will be judged by.
+      { from: ['proof'], to: 'sample', by: ['partner', 'admin'], needs: ['proof_present'] },
+      { from: ['proof'], to: 'draft', by: ['partner', 'admin'], needs: ['reason_given'] },
+      { from: ['sample'], to: 'approved', by: ['partner', 'admin'], needs: ['sample_approved'] },
+      { from: ['sample'], to: 'draft', by: ['partner', 'admin'], needs: ['reason_given'] },
+      { from: ['approved'], to: 'superseded', by: ['admin', 'sales_program_head'], needs: ['reason_given'] },
+    ],
+  },
+
   // An aligner set: one tray, for one arch, at one stage of one case.
   //
   // Added 05-12-2026. The factory made these, scanned them at every station
@@ -895,6 +925,45 @@ export const FILE_KINDS = {
     max_bytes: 30 * 1024 * 1024,
     mime: ['application/pdf', 'image/jpeg', 'image/png'],
     note: 'Onboarding papers: agreement, registration, tax.',
+  },
+
+  // --- white label ---------------------------------------------------------
+  //
+  // A white-label partner's brand goes on the box and on the tray, and these
+  // three kinds are what it is built from. The types are narrow on purpose,
+  // and they come from the packaging trade's own standards rather than from
+  // us: a logo that arrives as a JPEG cannot be printed at any size, and
+  // finding that out at the press is a reprint somebody pays for.
+  brand_logo: {
+    name: 'Brand logo',
+    of: 'brand_kit',
+    max_bytes: 20 * 1024 * 1024,
+    // Vector only. A raster logo has one size and the box has several.
+    mime: ['application/postscript', 'application/illustrator', 'application/pdf',
+           'image/svg+xml', 'application/eps', 'image/x-eps'],
+    note: 'Vector only — .ai, .eps, .pdf or .svg. A JPEG cannot be printed at box size.',
+  },
+  brand_artwork: {
+    name: 'Box artwork',
+    of: 'brand_kit',
+    max_bytes: 60 * 1024 * 1024,
+    mime: ['application/postscript', 'application/illustrator', 'application/pdf',
+           'application/eps', 'image/x-eps'],
+    note: 'The artwork placed on our dieline, print-ready: CMYK, 3–5 mm bleed, fonts outlined.',
+  },
+  brand_proof: {
+    name: 'Proof',
+    of: 'brand_kit',
+    max_bytes: 30 * 1024 * 1024,
+    mime: ['application/pdf', 'image/jpeg', 'image/png'],
+    note: 'The digital proof, and the photograph of the printed sample.',
+  },
+  dieline: {
+    name: 'Dieline',
+    of: 'brand_kit',
+    max_bytes: 20 * 1024 * 1024,
+    mime: ['application/postscript', 'application/illustrator', 'application/pdf'],
+    note: 'Ours, issued to the partner. Cut, fold, bleed and safe-zone lines, and never rescaled.',
   },
 };
 

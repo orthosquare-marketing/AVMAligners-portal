@@ -192,7 +192,12 @@ test('every lifecycle move can be made by the roles it names', () => {
   // A set has no module of its own: one tray is shown under the print order
   // that covers it, on the production screens, which is where anybody asking
   // about it is already standing.
-  const ALSO = { dentist: 'cases', scan_file: 'cases', payment: 'money', set: 'production' };
+  // A brand kit hangs off the partner account and is shown with it, on the
+  // partner screens — there is no module of its own for a logo.
+  const ALSO = {
+    dentist: 'cases', scan_file: 'cases', payment: 'money',
+    set: 'production', brand_kit: 'partners',
+  };
   const areaOfCollection = (collection) => {
     const key = Object.keys(MODULE_COLLECTION).find((k) => MODULE_COLLECTION[k] === collection);
     return key ? MODULES.find((m) => m.key === key)?.area : null;

@@ -28,6 +28,48 @@ import { byKey } from '../constants.js';
 /** The stages, in the order they happen. */
 export const STAGES = ['preliminary', 'terms', 'papers', 'signing', 'review', 'live'];
 
+/**
+ * The brand to put on anything a dentist of this account will see.
+ *
+ * On a white-label account we are not in the picture: the partner's brand is
+ * on the aligners, the box and the paperwork, and our planners do the work
+ * without appearing anywhere. That is not a styling preference — every
+ * artefact that leaves the portal towards a white-label dentist is a place
+ * our name can leak: a PDF footer, an email sender, a file name, a page
+ * title, a support address. One leak undoes what the partner is paying for.
+ *
+ * So there is one place that answers "whose name goes on this", and
+ * everything that produces an artefact asks it rather than reaching for the
+ * brand in the settings.
+ *
+ * @param {object} partner
+ * @param {object} [kit]   the partner's approved brand kit, where there is one
+ * @param {object} settings
+ */
+export function brandFor(partner, kit, settings) {
+  const ours = {
+    name: settings?.brand ?? 'AVMSmiles',
+    product: settings?.product ?? 'AVMAligners',
+    support: null,
+    white_label: false,
+    kit_version: null,
+  };
+  if (!partner?.white_label) return ours;
+  // White label with no approved kit yet: nothing goes out at all rather
+  // than going out in our name, which is the leak this exists to stop.
+  if (!kit || kit.state !== 'approved') {
+    return { ...ours, white_label: true, ready: false };
+  }
+  return {
+    name: kit.brand_name,
+    product: kit.brand_name,
+    support: kit.support_contact ?? null,
+    white_label: true,
+    ready: true,
+    kit_version: kit.version,
+  };
+}
+
 /** A signed paper, with the signed PDF behind it. */
 const signedPapers = (partner) =>
   (partner?.esigns ?? [])

@@ -237,6 +237,63 @@ export const Patient = model('Patient', 'patients', {
   [{ partner_id: 1, patient_code: 1 }, { unique: true }],
 ]);
 
+/**
+ * A white-label partner's brand, as it goes on the box and the tray.
+ *
+ * Versioned rather than edited. A partner changes its logo, and the boxes
+ * printed last month were printed from the old one — so approving a new
+ * version supersedes the last, and a box records which version it was
+ * printed from. Without that, a reprint six months later quietly uses the
+ * current kit and nobody can say which boxes carry the old mark.
+ *
+ * The fields are the packaging trade's: a vector logo, Pantone codes beside
+ * the CMYK values, the exact text to be printed, and the artwork placed on
+ * our dieline. The gates it passes are theirs too — see the `brand_kit`
+ * lifecycle in the spine.
+ */
+export const BrandKit = model('BrandKit', 'brand_kits', {
+  ...softState('brand_kit'),
+  ...PARTNER_SCOPE,
+  version: { type: Number, required: true, default: 1 },
+  // The brand name exactly as it is to be printed. Not the account's name:
+  // an account is "Coastal Dental Supplies Pvt Ltd" and the box says
+  // "Coastal Clear".
+  brand_name: { type: String, required: true },
+  // Vector. The guard refuses a kit that has none.
+  logo_file_id: { type: String, default: null },
+  // The dieline we issued, so the artwork can be checked against the
+  // template it was supposed to be drawn on.
+  dieline_file_id: { type: String, default: null },
+  artwork_file_id: { type: String, default: null },
+  proof_file_id: { type: String, default: null },
+  sample_photo_file_id: { type: String, default: null },
+  // Brand-critical colours. A Pantone code is the only thing that survives a
+  // press; CMYK is what it is approximated by when it has to be.
+  colours: {
+    type: [{
+      _id: false,
+      name: { type: String, required: true },
+      pantone: { type: String, default: null },
+      cmyk: { type: String, default: null },
+    }],
+    default: [],
+  },
+  // The lines printed on the box: address, website, support number, any
+  // regulatory wording. Held as given, because they are printed as given.
+  text_lines: { type: [String], default: [] },
+  // What the dentist sees and rings. Ours never appears on a white-label
+  // account.
+  support_contact: { type: String, default: null },
+  // The prepress report, in words the partner can act on.
+  prepress_note: { type: String, default: null },
+  rejected_reason: { type: String, default: null },
+  approved_at: { type: Date, default: null },
+  approved_by: { type: String, default: null },
+}, [
+  [{ partner_id: 1, version: -1 }],
+  [{ partner_id: 1, state: 1 }],
+]);
+
 // --- leads and sales ------------------------------------------------------
 
 export const Lead = model('Lead', 'leads', {
@@ -795,7 +852,7 @@ export const FileRecord = model('FileRecord', 'files', {
 // here is a model no route can reach, and it fails as "No model for files"
 // a long way from the omission.
 export const ALL_RECORDS = {
-  User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
+  User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord,

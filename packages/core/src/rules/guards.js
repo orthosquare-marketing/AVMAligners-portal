@@ -82,6 +82,43 @@ export const GUARDS = {
       : g(`This account cannot go live without: ${gaps.join(', ')}.`);
   },
 
+  // --- white label ---------------------------------------------------------
+
+  // A kit does not go for checking half-built. Named one by one rather than
+  // "incomplete", because a refusal that says which thing is missing is the
+  // difference between one round trip and five.
+  brand_assets_present: (rec) => {
+    const gaps = [];
+    if (!rec?.brand_name?.trim()) gaps.push('the brand name as it is to be printed');
+    if (!rec?.logo_file_id) gaps.push('the logo, as vector');
+    if (!rec?.artwork_file_id) gaps.push('the box artwork on our dieline');
+    if (!rec?.colours?.length) gaps.push('at least one brand colour');
+    if (!rec?.support_contact?.trim()) gaps.push('the support contact the dentist will see');
+    return gaps.length === 0
+      ? allow()
+      : g(`This kit cannot go for checking without: ${gaps.join(', ')}.`);
+  },
+
+  // Our prepress check, and the note is the evidence it happened. A pass
+  // with nothing written is somebody clicking through.
+  prepress_passed: (rec) =>
+    rec?.prepress_note?.trim()
+      ? allow()
+      : g('A prepress check is not passed without a written report.'),
+
+  sample_approved: (rec) =>
+    rec?.sample_photo_file_id
+      ? allow()
+      : g('A printed sample is approved on the sample, not on the proof. Upload the photograph of it.'),
+
+  // Nothing is made in a partner's name without an approved kit. The second
+  // gate for a white-label order: plain boxes somebody has to unpack and
+  // redo is the outcome this prevents.
+  brand_approved: (rec, ctx) =>
+    ctx?.brand_kit?.state === 'approved'
+      ? allow()
+      : g('This is a white-label account with no approved brand kit. Nothing is printed in a brand nobody has signed off.'),
+
   // --- cases and plans -----------------------------------------------------
 
   // Counted from the files that exist, not from a list of names kept beside
