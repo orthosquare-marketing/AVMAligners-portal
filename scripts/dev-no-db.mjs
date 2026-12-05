@@ -69,6 +69,19 @@ const store = memoryStore({
       prescription: 'rx-869', plan_id: 'pl-3',
       patient_name: 'Sample Patient D', cost_paise: 2240000,
       created_at: new Date('2026-11-18'), created_by: 'u-07' },
+    // The two stages added 05-12-2026, so the board shows them: one waiting
+    // on the factory with the partner's sets already paid for, one that
+    // reached the clinic but is not on a patient yet.
+    { _id: 'c-870', ref: 'AVM-2026-0870', partner_id: 'p-coastal', state: 'released',
+      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      prescription: 'rx-870', plan_id: 'pl-3',
+      patient_name: 'Sample Patient E', cost_paise: 2100000,
+      created_at: new Date('2026-11-17'), created_by: 'u-07' },
+    { _id: 'c-860', ref: 'AVM-2026-0860', partner_id: 'p-coastal', state: 'delivered',
+      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      prescription: 'rx-860', plan_id: 'pl-3',
+      patient_name: 'Sample Patient F', cost_paise: 1960000,
+      created_at: new Date('2026-11-10'), created_by: 'u-07' },
     { _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline', state: 'in_planning',
       patient_id: 'pt-3', dentist_id: 'd-9', supply_type: 'phased', product: 'aligner',
       prescription: 'rx-877', plan_id: 'pl-9',

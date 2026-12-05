@@ -13,7 +13,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import {
-  hasSoleAuthority, mayRelease, balanceOf, makeRef, seqKey,
+  hasSoleAuthority, mayRelease, balanceOf, makeRef, seqKey, move,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
@@ -159,7 +159,11 @@ export function caseRoutes() {
         const found = await req.db.findOne('cases', req.scoped({ ref: req.params.ref }));
         if (!found) return notYours(res);
 
-        if (found.state !== 'approved' && found.state !== 'in_production') {
+        // Released and in_production are here because a release happens more
+        // than once on a case: twenty sets of a forty-set plan now and the
+        // rest two months later, by which time the floor has already started.
+        const RELEASABLE = ['approved', 'released', 'in_production'];
+        if (!RELEASABLE.includes(found.state)) {
           return res.status(409).json({
             code: 'WRONG_STATE',
             error: 'Sets are released once the treating dentist has approved the plan.',
@@ -216,10 +220,42 @@ export function caseRoutes() {
           },
         });
 
+        // The stage catches up to the fact. The row above is what happened;
+        // this is the label a person chasing the case reads, and it is set
+        // from the row rather than beside it — if this update fails, the
+        // debit still stands and the move succeeds on the next attempt,
+        // because `partner_released` reads the rows and the overlap rule
+        // stops the same sets being charged twice.
+        //
+        // Deliberately not a second way to change state: the move is the
+        // lifecycle's, decided by `move()` like every other, and this route
+        // only asks for it.
+        let moved = found;
+        if (found.state === 'approved') {
+          const step = move('case', found, 'released', req.user, {
+            now: new Date().toISOString(),
+            plan,
+            credit_rows: [...rows, row],
+          });
+          if (step.ok) {
+            moved = await req.db.update('cases', { _id: found._id }, {
+              ...step.patch, updated_at: now, updated_by: req.user.id,
+            });
+            await req.audit(step.audit.action, step.audit.entity, step.audit.id, {
+              before: step.audit.before, after: step.audit.after,
+            });
+          }
+        }
+
         // The balance after, counted from the rows including the one just
         // written, so the screen shows what is left without asking again.
         const left = balanceOf([...rows, row]).balance;
-        res.status(201).json({ row: req.redact(row), aligners: ok.aligners, balance: left });
+        res.status(201).json({
+          row: req.redact(row),
+          aligners: ok.aligners,
+          balance: left,
+          state: moved.state,
+        });
       } catch (e) { next(e); }
     });
 

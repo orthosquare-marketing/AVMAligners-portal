@@ -107,6 +107,44 @@ export const AREAS = [
   'production', 'quality', 'stock', 'dispatch', 'money', 'support',
 ];
 
+/**
+ * Modules a role's area letter would offer, that the role has no use for.
+ *
+ * The grid is twelve letters and a module belongs to an area, so a role that
+ * reads production reads every production module. Usually that is right. Now
+ * and then it offers somebody a screen they will never open, and a menu with
+ * dead entries in it is a menu people stop reading.
+ *
+ * This only ever takes away. It cannot grant anything the grid does not
+ * already give, and `levelFor` applies it after the role and after any grant
+ * — so a module listed here is gone from the menu *and* refused by the API,
+ * which is the point. A screen hidden from the menu while its routes still
+ * answer is the same bug as a screen offered that would be refused, wearing
+ * the other coat.
+ *
+ * Keep it small, and write why beside each one. A long list here means the
+ * areas are drawn wrong and the fix is the grid, not this.
+ */
+export const NOT_IN_MENU = {
+  // Namrata Dholabhai walked her own menu on 04-12-2026 and named four
+  // screens she will never open. She runs the sales programme and
+  // coordinates with the factory; she is not in it.
+  sales_program_head: [
+    // No calibration on a thermoformer, and trimming is by hand. There is
+    // nothing on this screen for anybody outside the floor.
+    'M15',
+    // Nobody raises non-conformances yet: there is no internal auditor to
+    // do the audits that produce them.
+    'M17',
+    // The work instructions stay our side until the quality consultant
+    // writes them. Her words: "yeh aapke side pe rehna chahiye."
+    'M25',
+    // The seal is the treating dentist's. She sees that a plan was approved
+    // on the case itself and has no reason to open the approval queue.
+    'M12',
+  ],
+};
+
 // One row per login, one letter per area, in AREAS order.
 //   F = FULL   W = WRITE   R = READ   - = NONE
 //
@@ -497,8 +535,8 @@ export const LIFECYCLES = {
 
   case: {
     start: 'created',
-    states: ['created', 'records_complete', 'in_planning', 'approved',
-             'in_production', 'dispatched', 'in_treatment', 'closed', 'cancelled'],
+    states: ['created', 'records_complete', 'in_planning', 'approved', 'released',
+             'in_production', 'dispatched', 'delivered', 'in_treatment', 'closed', 'cancelled'],
     moves: [
       // The dentist who examined the patient is the one who can say the
       // records are complete, because they are the records they took.
@@ -512,15 +550,26 @@ export const LIFECYCLES = {
       // for the other — a dentist cannot commit the partner's money, and a
       // partner cannot approve a treatment plan.
       //
-      // The release is not a state of its own. It is a row in the aligner
-      // credit register naming the arch and the sets that went, because a
-      // partner releases twenty sets of a forty-set plan and then the rest
-      // later, and a state can only be entered once.
-      { from: ['approved'], to: 'in_production', by: ['production_head', 'factory_head'], needs: ['plan_approved', 'partner_released'] },
+      // `released` is a stage on the board, not the fact underneath it. Asked
+      // for by Namrata Dholabhai on 04-12-2026 and decided on 05-12: a case
+      // waiting on the partner's go-ahead has to be visible as such, because
+      // the people chasing it read a board and not a ledger.
+      //
+      // What actually happened is still the rows in R13 naming the arch and
+      // the sets, because a partner releases twenty sets of a forty-set plan
+      // and the rest two months later, and a state can only be entered once.
+      // So the state is entered on the first release, and `partner_released`
+      // reads the rows on both moves below: the label catches up to the fact
+      // and can never get ahead of it.
+      { from: ['approved'], to: 'released', by: ['partner', 'admin'], needs: ['plan_approved', 'partner_released'] },
+      { from: ['released'], to: 'in_production', by: ['production_head', 'factory_head'], needs: ['plan_approved', 'partner_released'] },
       { from: ['in_production'], to: 'dispatched', by: ['dispatch', 'factory_head'], needs: ['quality_passed'] },
-      // The partner handles the delivery, so either of them can say the trays
-      // reached the chair; only the dentist can say the treatment is done.
-      { from: ['dispatched'], to: 'in_treatment', by: ['dentist', 'partner', 'logistics'] },
+      // Delivered is the courier's word; in_treatment is the clinic's. They
+      // were one state until 05-12-2026, which meant a box sitting in a
+      // clinic's reception for a week looked exactly like a patient wearing
+      // the trays — and the two are chased by different people.
+      { from: ['dispatched'], to: 'delivered', by: ['logistics', 'dispatch', 'partner'], needs: ['proof_present'] },
+      { from: ['delivered'], to: 'in_treatment', by: ['dentist', 'partner'] },
       { from: ['in_treatment'], to: 'closed', by: ['dentist', 'admin'] },
       { from: ['created', 'records_complete', 'in_planning'], to: 'cancelled', by: ['admin', 'dentist'], needs: ['reason_given'] },
     ],
@@ -528,10 +577,14 @@ export const LIFECYCLES = {
 
   plan: {
     start: 'draft',
-    states: ['draft', 'second_review', 'waiting_approval', 'approved', 'superseded'],
+    // `second_review` was removed on 05-12-2026. Namrata Dholabhai: nobody
+    // gives a second review on a plan — the planning team's own orthodontists
+    // produce it and no one else looks before the treating dentist does. A
+    // state nothing ever enters is a state people learn to click past, and a
+    // board showing a queue nobody works is worse than no board.
+    states: ['draft', 'waiting_approval', 'approved', 'superseded'],
     moves: [
-      { from: ['draft'], to: 'second_review', by: ['planner'] },
-      { from: ['draft', 'second_review'], to: 'waiting_approval', by: ['planner'], needs: ['setup_present', 'counts_present'] },
+      { from: ['draft'], to: 'waiting_approval', by: ['planner'], needs: ['setup_present', 'counts_present'] },
       // The treating dentist decides. Sending a plan back for rework is part
       // of deciding, so it is theirs too — a planner who could pull back a
       // plan the dentist is reading would be deciding by other means.

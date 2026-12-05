@@ -35,9 +35,14 @@ const MOVES = {
   created: [{ to: 'records_complete', word: 'ui.recordsComplete', roles: ['dentist'] }],
   records_complete: [{ to: 'in_planning', word: 'ui.sendToPlanning', roles: ['planner', 'admin', 'super_admin'] }],
   in_planning: [],
-  approved: [{ to: 'in_production', word: 'ui.startProduction', roles: ['production_head', 'super_admin'] }],
+  // Nothing from `approved` here on purpose: the move out of it is the
+  // partner releasing sets, and that is its own panel with the block's
+  // balance beside it, not a button that would be refused.
+  approved: [],
+  released: [{ to: 'in_production', word: 'ui.startProduction', roles: ['production_head', 'factory_head', 'super_admin'] }],
   in_production: [],
-  dispatched: [{ to: 'in_treatment', word: 'ui.treatmentStarted', roles: ['dentist', 'partner', 'logistics', 'super_admin'] }],
+  dispatched: [{ to: 'delivered', word: 'ui.markDelivered', roles: ['logistics', 'dispatch', 'partner', 'factory_head', 'super_admin'] }],
+  delivered: [{ to: 'in_treatment', word: 'ui.treatmentStarted', roles: ['dentist', 'partner', 'super_admin'] }],
   in_treatment: [{ to: 'closed', word: 'ui.closeCase', roles: ['dentist', 'admin', 'super_admin'] }],
 };
 

@@ -375,6 +375,49 @@ forty sets nobody had agreed to buy.
 `approved → in_production` therefore needs two guards, `plan_approved` and
 `partner_released`.
 
+## The case board
+
+```
+created → records_complete → in_planning → approved
+        → released → in_production → dispatched → delivered
+        → in_treatment → closed
+```
+
+Two of these arrived on 05-12-2026, from Namrata Dholabhai's walkthrough of
+her own menu the day before.
+
+`released` is the channel partner's go-ahead, made visible. The fact
+underneath is still the rows in R13; the state is entered on the first
+release and `partner_released` reads the rows on the way in and on the way
+to production, so the label catches up to the ledger and can never get ahead
+of it. Nobody can put a case into `released` by saying so — there is a test
+for that, because it is the whole reason the release stayed a row.
+
+`delivered` and `in_treatment` were one state. That meant a box sitting in a
+clinic's reception for a week looked exactly like a patient wearing the
+trays, and the two are chased by different people.
+
+The plan lifecycle lost `second_review` the same day: nobody gives one. The
+planning team's own orthodontists produce the plan and no one else looks
+before the treating dentist does. A state nothing ever enters is a state
+people learn to click past.
+
+## Modules a role has no use for
+
+`NOT_IN_MENU` in the spine. The grid is twelve letters and a module belongs
+to an area, so a role that reads production reads every production module.
+Usually right; now and then it offers somebody a screen they will never
+open, and a menu with dead entries stops being read.
+
+It only ever subtracts, and it is applied in two places that must agree:
+`levelFor` leaves the module out of the menu, and `needsModule` refuses its
+routes with a 404. A screen hidden from the menu whose routes still answer
+is the same fault as a screen offered that would be refused, wearing the
+other coat.
+
+Keep it short, and write why beside each entry. A long list here means the
+areas are drawn wrong, and the fix is the grid.
+
 ## Aligner credit
 
 A partner does not buy cases, it buys aligners. It pays for a block at a rate

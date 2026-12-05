@@ -12,7 +12,10 @@
 // rule, made into three functions a route cannot forget to call, because the
 // route has nothing to query with until step 2 has run.
 
-import { can, scopedQuery, moduleReady, isDenied, moduleByKey, OUT_OF_PHASE, PHASE } from '@avm/core';
+import {
+  can, scopedQuery, moduleReady, isDenied, moduleByKey, notThisRoles,
+  OUT_OF_PHASE, PHASE,
+} from '@avm/core';
 
 /**
  * Step 1. Refuses with the rule's own sentence, so what the user reads is
@@ -79,6 +82,14 @@ export const needsModule = (key) => (req, res, next) => {
       error: `${name} is built but is not part of phase ${PHASE}. It is switched on when that changes.`,
       code: 'OUT_OF_PHASE',
     });
+  }
+
+  // A screen this role has no use for. Refused here rather than left to the
+  // area letter, because the grid is per area and this is per module — and
+  // refused as absent rather than forbidden, like anything else that is not
+  // this person's: 403 would confirm the screen exists for somebody.
+  if (req.user && notThisRoles(req.user.role, key)) {
+    return res.status(404).json({ error: 'Not found.' });
   }
 
   req.module = key;

@@ -55,7 +55,7 @@ test('a real state reached by no move is refused', () => {
 test('the right move from the wrong state names the states it does start from', () => {
   const r = canMove('case', CASES.ok, 'in_production', USERS.prodHead);
   assert.equal(r.code, CODES.WRONG_STATE);
-  assert.match(r.reason, /from approved, not from created/);
+  assert.match(r.reason, /from released, not from created/);
 });
 
 test('the right move by the wrong role names who does make it', () => {
