@@ -70,7 +70,7 @@ const FIELD_CLASS = {
   prescription: 'clinical',
   clinical_note: 'clinical',
   ipr_chart: 'clinical',
-  setup_file: 'clinical',
+  plan_file_id: 'clinical',
 
   patient_name: 'patient',
   patient_age: 'patient',

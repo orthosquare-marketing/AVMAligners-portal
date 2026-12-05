@@ -10,15 +10,15 @@ const seed = () => portal({
     plans: [
       { _id: 'pl-ok', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
         state: 'approved', approval_id: 'ap-1', approved_by: 'u-09',
-        setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+        plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
         created_at: new Date('2026-11-20'), created_by: 'u-10' },
       // Marked approved, no sealed approval. Nothing may be made from it.
       { _id: 'pl-bad', case_id: 'c-877', partner_id: 'p-northline', version: 1,
         state: 'approved', approval_id: null, approved_by: 'u-09',
-        setup_file: 'setup-9', upper_count: 16, lower_count: 14,
+        plan_file_id: 'f-plan-bad', upper_count: 16, lower_count: 14,
         created_at: new Date('2026-11-19'), created_by: 'u-10' },
       { _id: 'pl-draft', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
-        state: 'draft', setup_file: null, upper_count: null, lower_count: null,
+        state: 'draft', plan_file_id: null, upper_count: null, lower_count: null,
         created_at: new Date('2026-11-25'), created_by: 'u-10' },
     ],
     approvals: [
@@ -553,7 +553,7 @@ test('approving a plan moves its case to approved', async () => {
       ],
       plans: [
         { _id: 'pl-waiting', case_id: 'c-waiting', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
-          state: 'waiting_approval', setup_file: 'setup-5', upper_count: 14, lower_count: 12,
+          state: 'waiting_approval', plan_file_id: 'f-plan-waiting', upper_count: 14, lower_count: 12,
           created_at: new Date(), created_by: 'u-10' },
       ],
     },
@@ -583,7 +583,7 @@ test('and the seal stands even when the case cannot follow', async () => {
       ],
       plans: [
         { _id: 'pl-late', case_id: 'c-gone', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
-          state: 'waiting_approval', setup_file: 'setup-6', upper_count: 10, lower_count: 10,
+          state: 'waiting_approval', plan_file_id: 'f-plan-late', upper_count: 10, lower_count: 10,
           created_at: new Date(), created_by: 'u-10' },
       ],
     },

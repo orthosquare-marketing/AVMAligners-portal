@@ -24,7 +24,7 @@ const seed = () => portal({
     ],
     plans: [
       { _id: 'pl-ok', case_id: 'c-869', partner_id: 'p-coastal', version: 1,
-        state: 'approved', approval_id: 'ap-1', setup_file: 's', upper_count: 18, lower_count: 16,
+        state: 'approved', approval_id: 'ap-1', plan_file_id: 'f-plan-ok', upper_count: 18, lower_count: 16,
         created_at: new Date(), created_by: 'u-10' },
       { _id: 'pl-draft', case_id: 'c-884', partner_id: 'p-coastal', version: 1,
         state: 'draft', created_at: new Date(), created_by: 'u-10' },

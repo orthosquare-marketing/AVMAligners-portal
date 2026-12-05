@@ -239,7 +239,7 @@ test('a white-label order is not raised without an approved brand', async () => 
       plans: [
         { _id: 'pl-ok', case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1',
           version: 1, state: 'approved', approval_id: 'ap-1', approved_by: 'u-09',
-          setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+          plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
           created_at: new Date('2026-11-20'), created_by: 'u-10' },
       ],
     },
@@ -272,7 +272,7 @@ test('an approved brand lets the order through, and the box records the version'
       plans: [
         { _id: 'pl-ok', case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1',
           version: 1, state: 'approved', approval_id: 'ap-1', approved_by: 'u-09',
-          setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+          plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
           created_at: new Date('2026-11-20'), created_by: 'u-10' },
       ],
     },

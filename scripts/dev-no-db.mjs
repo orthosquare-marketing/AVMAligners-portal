@@ -10,27 +10,57 @@
 // Password    CorrectHorse99
 
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { seqKey, REFS } from '../packages/core/src/index.js';
 import { mountRoutes } from '../packages/api/src/routes/index.js';
+import { memoryFiles } from '../packages/api/src/files.js';
+import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF } from './sample-files.mjs';
 
 /** Papers actually signed, which is what the go-live guard counts now. A
  *  partner with none of these cannot be made live however complete the rest
- *  of the record looks. */
-const signedPapers = (papers, who = 'u-05') => papers.map((paper) => ({
+ *  of the record looks.
+ *
+ *  The file id carries the partner, because a file record is scoped to one
+ *  partner. Five partners sharing one `f-agreement` meant one signed
+ *  agreement standing in for all of them, which is exactly the record a
+ *  partner must never be served. */
+const signedPapers = (partnerId, papers, who = 'u-05') => papers.map((paper) => ({
   paper,
-  document_id: `doc-${paper}`,
+  document_id: `doc-${partnerId}-${paper}`,
   state: 'signed',
   sent_at: new Date('2026-11-20'),
   sent_by: who,
   signed_at: new Date('2026-11-22'),
   signed_by_name: 'Sample Signatory',
-  file_id: `f-${paper}`,
+  file_id: `f-${partnerId}-${paper}`,
   sandbox: true,
 }));
 
+
+/** The sample files, named once. The file records, the bytes and the pointers
+ *  on the plans and the partners are all built from these two lists, so there
+ *  is no way to add one and forget the other. */
+const PLAN_FILMS = [
+  { id: 'f-plan-1', plan_id: 'pl-1', case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1' },
+  { id: 'f-plan-3', plan_id: 'pl-3', case_id: 'c-884', partner_id: 'p-coastal', dentist_id: 'd-1' },
+  { id: 'f-plan-9', plan_id: 'pl-9', case_id: 'c-877', partner_id: 'p-northline', dentist_id: 'd-9' },
+];
+
+const PARTNER_PAPERS = [
+  { partner_id: 'p-coastal', paper: 'agreement' }, { partner_id: 'p-coastal', paper: 'nda' },
+  { partner_id: 'p-northline', paper: 'agreement' }, { partner_id: 'p-northline', paper: 'nda' },
+  { partner_id: 'p-dentique', paper: 'agreement' },
+  { partner_id: 'p-smilenest', paper: 'agreement' }, { partner_id: 'p-smilenest', paper: 'nda' },
+  { partner_id: 'p-aligno', paper: 'agreement' }, { partner_id: 'p-aligno', paper: 'nda' },
+].map((r) => ({ ...r, id: `f-${r.partner_id}-${r.paper}` }));
+
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+const FILM_SHA = sha(SAMPLE_FILM_MP4);
+const PAPER_SHA = sha(SAMPLE_PAPER_PDF);
 
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
 process.env.BCRYPT_COST ??= '8';
@@ -112,19 +142,19 @@ const store = memoryStore({
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
       white_label: false, territory: 'south', city: 'Chennai', state: 'live',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', esigns: signedPapers('p-coastal', ['agreement', 'nda']),
       credit_limit_paise: 50000000, created_at: new Date('2026-10-02'), created_by: 'u-06' },
     { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental', type: 'distributor',
       white_label: false, territory: 'north', city: 'Delhi', state: 'live',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', esigns: signedPapers(['agreement', 'nda']),
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', esigns: signedPapers('p-northline', ['agreement', 'nda']),
       credit_limit_paise: 30000000, created_at: new Date('2026-10-01'), created_by: 'u-06' },
     { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', type: 'channel_partner',
       white_label: true, territory: 'West', city: 'Pune', state: 'in_onboarding',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', esigns: signedPapers(['agreement']),
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', esigns: signedPapers('p-dentique', ['agreement']),
       credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },
     { _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest', type: 'oem',
       white_label: true, territory: 'West', city: 'Mumbai', state: 'in_onboarding',
-      reviewed_by: null, gstin: '27CCCCC0000C1Z5', esigns: signedPapers(['agreement', 'nda']),
+      reviewed_by: null, gstin: '27CCCCC0000C1Z5', esigns: signedPapers('p-smilenest', ['agreement', 'nda']),
       credit_limit_paise: 0, created_at: new Date('2026-11-14'), created_by: 'u-06' },
     // Reviewed, complete, and proposed by the program head: Admin's step.
     // Without one of these in the sample set, the fourth step of the
@@ -132,7 +162,7 @@ const store = memoryStore({
     { _id: 'p-aligno', ref: 'CP-0005', name: 'Aligno Dental Depot', type: 'distributor',
       white_label: false, territory: 'West', city: 'Nashik', state: 'proposed',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-      gstin: '27EEEEE0000E1Z5', esigns: signedPapers(['agreement', 'nda']),
+      gstin: '27EEEEE0000E1Z5', esigns: signedPapers('p-aligno', ['agreement', 'nda']),
       state_changed_at: new Date('2026-11-30'), state_changed_by: 'u-20',
       credit_limit_paise: 0, created_at: new Date('2026-11-18'), created_by: 'u-06' },
   ],
@@ -182,25 +212,25 @@ const store = memoryStore({
   // fewer plan than whoever wrote it believed.
   plans: [
     { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
-      state: 'waiting_approval', planner_id: 'u-10', setup_file: 'setup-1',
+      state: 'waiting_approval', planner_id: 'u-10', plan_file_id: 'f-plan-1',
       upper_count: 18, lower_count: 16, ipr_chart: { '13-12': 0.2 }, attachments: [],
       created_at: new Date('2026-11-24'), created_by: 'u-10' },
     { _id: 'pl-3', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
       state: 'approved', planner_id: 'u-10', approval_id: 'ap-1', approved_by: 'u-09',
-      setup_file: 'setup-3', upper_count: 22, lower_count: 20, attachments: [],
+      plan_file_id: 'f-plan-3', upper_count: 22, lower_count: 20, attachments: [],
       created_at: new Date('2026-11-19'), created_by: 'u-10' },
     { _id: 'pl-9', case_id: 'c-877', case_ref: 'AVM-2026-0877', partner_id: 'p-northline', dentist_id: 'd-9', version: 1,
       state: 'approved', planner_id: 'u-10', approval_id: null, approved_by: 'u-09',
-      setup_file: 'setup-9', upper_count: 16, lower_count: 14, attachments: [],
+      plan_file_id: 'f-plan-9', upper_count: 16, lower_count: 14, attachments: [],
       created_at: new Date('2026-11-18'), created_by: 'u-10' },
     { _id: 'pl-2', case_id: 'c-901', case_ref: 'AVM-2026-0901', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
-      state: 'draft', planner_id: 'u-10', setup_file: null,
+      state: 'draft', planner_id: 'u-10', plan_file_id: null,
       upper_count: null, lower_count: null, attachments: [],
       created_at: new Date('2026-11-25'), created_by: 'u-10' },
     // A working copy, so the planner's screen has something to work on and
     // the whole chain — build it, send it, seal it — can be walked here.
     { _id: 'pl-10', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
-      planner_id: 'u-10', state: 'draft', setup_file: null,
+      planner_id: 'u-10', state: 'draft', plan_file_id: null,
       upper_count: null, lower_count: null, attachments: [],
       created_at: new Date('2026-11-26'), created_by: 'u-10' },
   ],
@@ -331,7 +361,29 @@ const store = memoryStore({
       case_id: 'c-884', lot_ids: ['l-b'], state: 'printing', reject_count: 0,
       started_at: new Date('2026-11-30'), created_at: new Date(), created_by: 'u-14' },
   ],
-  files: [],
+  // The bytes for these are put into the file store below. Every pointer in
+  // this sample set — a plan's film, a partner's signed paper — has a record
+  // here and bytes behind it, because a screen that offers a player and a
+  // download for nothing is a screen nobody can check.
+  files: [
+    ...PLAN_FILMS.map(({ id, plan_id, partner_id, dentist_id, case_id }) => ({
+      _id: id, kind: 'setup', state: 'present',
+      filename: 'sample-3d-plan.mp4', content_type: 'video/mp4',
+      size_bytes: SAMPLE_FILM_MP4.length, sha256: FILM_SHA,
+      plan_id, case_id, partner_id, dentist_id, box_id: null, document_id: null,
+      note: 'Sample clip. Not a treatment plan.',
+      created_at: new Date('2026-11-24'), created_by: 'u-10', release: '0.1.0-dev',
+    })),
+    ...PARTNER_PAPERS.map(({ id, partner_id, paper }) => ({
+      _id: id, kind: 'partner_doc', state: 'present',
+      filename: `sample-${paper}.pdf`, content_type: 'application/pdf',
+      size_bytes: SAMPLE_PAPER_PDF.length, sha256: PAPER_SHA,
+      partner_id, case_id: null, plan_id: null, dentist_id: null,
+      box_id: null, document_id: `doc-${partner_id}-${paper}`,
+      note: 'Sample document. Not a real agreement.',
+      created_at: new Date('2026-11-22'), created_by: 'u-05', release: '0.1.0-dev',
+    })),
+  ],
   quality_results: [
     { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'set-u1', set_ref: 'AVM-2026-0869-U01', result: 'reject',
       defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
@@ -527,10 +579,20 @@ for (const [kind, spec] of Object.entries(REFS)) {
 store.events = [];
 store.audit = async (e) => { store.events.push(e); await store.insert('audit_events', e); };
 
+// In memory here, as everything else is. The real portal puts the bytes in
+// GridFS, in the Atlas cluster in Mumbai.
+const files = memoryFiles();
+const once = (bytes, filename, contentType) => async ({ id }) => {
+  await files.put(id, Readable.from(bytes), { filename, contentType });
+};
+for (const f of PLAN_FILMS) await once(SAMPLE_FILM_MP4, 'sample-3d-plan.mp4', 'video/mp4')(f);
+for (const f of PARTNER_PAPERS) {
+  await once(SAMPLE_PAPER_PDF, `sample-${f.paper}.pdf`, 'application/pdf')(f);
+}
+
 const app = createApi({
   store,
-  // In memory here, as everything else is. The real portal puts the bytes in
-  // GridFS, in the Atlas cluster in Mumbai.
+  files,
   release: '0.1.0-dev',
   verifyToken: verifyAccess,
   webRoot: path.resolve('apps/web/dist'),

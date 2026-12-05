@@ -106,18 +106,18 @@ export const PLANS = {
   // Ready for the treating dentist to seal.
   waiting: {
     _id: 'pl-1', case_id: 'c-869', state: 'waiting_approval',
-    setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+    plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
   },
   // A draft with no setup. Cannot go for approval.
   bareDraft: {
     _id: 'pl-2', case_id: 'c-884', state: 'draft',
-    setup_file: null, upper_count: null, lower_count: null,
+    plan_file_id: null, upper_count: null, lower_count: null,
   },
   // Properly approved, with a sealed approval behind it.
   approved: {
     _id: 'pl-3', case_id: 'c-869', state: 'approved',
     approval_id: 'ap-1', approved_by: 'u-09',
-    setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+    plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
   },
   // Marked approved but carrying no sealed approval. This is the fault the
   // whole chain exists to catch: it must not be possible to make a set from
@@ -125,7 +125,7 @@ export const PLANS = {
   approvedUnsealed: {
     _id: 'pl-4', case_id: 'c-884', state: 'approved',
     approval_id: null, approved_by: 'u-09',
-    setup_file: 'setup-2', upper_count: 20, lower_count: 20,
+    plan_file_id: 'f-plan-2', upper_count: 20, lower_count: 20,
   },
 };
 

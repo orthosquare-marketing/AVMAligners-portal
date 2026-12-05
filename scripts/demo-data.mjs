@@ -249,6 +249,47 @@ async function tallies(built = null) {
     }
   }
 
+  // A plan that is waiting for approval, or has been approved, names the
+  // film the dentist watched — and that film has to exist, on that plan.
+  //
+  // Added 06-12-2026, immediately after writing exactly this fault: the
+  // sample plans were pointed at `f-plan-<ref>` before anything wrote those
+  // rows, and nothing complained. A dentist opening that plan would have
+  // got a player with nothing in it and no way to tell why.
+  {
+    // Runs in both modes. The first version of this was guarded by
+    // `if (!built)` like the register checks above, which meant it never ran
+    // under --check — and --check is CI, the one place it would have caught
+    // the dangling pointer that prompted it. Deliberately proved by breaking
+    // the film ids and watching nothing complain.
+    const [films, planned] = built
+      ? [
+        (built.files ?? []).filter((f) => f.kind === 'setup'),
+        built.plans.filter((pl) => ['waiting_approval', 'approved', 'superseded'].includes(pl.state)),
+      ]
+      : await Promise.all([
+        ALL_RECORDS.FileRecord.find({ ...mine, kind: 'setup' }, { _id: 1, case_id: 1 }).lean(),
+        ALL_RECORDS.Plan.find(
+          { ...mine, state: { $in: ['waiting_approval', 'approved', 'superseded'] } },
+          { _id: 1, case_ref: 1, plan_file_id: 1, case_id: 1 },
+        ).lean(),
+      ]);
+    const F = by(films);
+    for (const pl of planned) {
+      const who = pl.case_ref ?? String(pl._id);
+      if (!pl.plan_file_id) {
+        wrong.push(`a plan on ${who} went for approval with no 3D plan`);
+        continue;
+      }
+      const film = F.get(String(pl.plan_file_id));
+      if (!film) {
+        wrong.push(`a plan on ${who} names a 3D plan that does not exist`);
+      } else if (String(film.case_id) !== String(pl.case_id)) {
+        wrong.push(`a plan on ${who} names another case's 3D plan`);
+      }
+    }
+  }
+
   // Nobody is born alone. A patient belongs to a chair, and that chair
   // belongs to the same partner the patient does.
   for (const pt of patients) {
@@ -947,6 +988,27 @@ await add(ALL_RECORDS.FileRecord, cases
     ...lived('uploaded', day(78 - i * 3)), ...stamp(day(78 - i * 3)),
   })))));
 
+// The 3D plan itself, one per case that has reached planning. It is a
+// separate pass from the records above because a plan film exists only once
+// a planner has made one, and because the plan record points at this row by
+// id — a plan naming a film that does not exist is the dangling pointer the
+// tally check below now looks for.
+const planFilms = await add(ALL_RECORDS.FileRecord, cases
+  .filter((c) => !['created', 'records_complete'].includes(c.state))
+  .map((c, i) => ({
+    _id: `f-plan-${c.ref}`,
+    kind: 'setup',
+    filename: `treatment-plan-${c.ref}.mp4`,
+    content_type: 'video/mp4',
+    size_bytes: 48_000_000,
+    sha256: `plan${i}`.padStart(64, '0'),
+    case_id: String(c._id),
+    partner_id: c.partner_id,
+    dentist_id: c.dentist_id,
+    state: 'uploaded',
+    ...lived('uploaded', day(70 - i * 3)), ...stamp(day(70 - i * 3)),
+  })));
+
 const past = (state) => !['created', 'records_complete'].includes(state);
 const planned = cases.filter((c) => past(c.state));
 
@@ -963,7 +1025,9 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
     case_id: String(c._id),
     case_ref: c.ref,
     planner_id: whoIs('planner', 'demo-planner'),
-    setup_file: `setup-${c.ref}.zip`,
+    // The 3D plan, as an uploaded file rather than a typed name. The sample
+    // files are written further down; this points at the one for this case.
+    plan_file_id: `f-plan-${c.ref}`,
     upper_count: 14 + (i % 10),
     lower_count: 12 + (i % 8),
     approval_id: null,            // filled below, from the register row
@@ -1554,7 +1618,7 @@ console.log(`
 // this is the seed judging itself on the rows it would have written — which
 // is the cheapest moment to find out that a case and its dentist sit on
 // different partners, and the reason it runs in CI on every change.
-const outOfStep = await tallies({ partners, dentists, patients, cases, plans });
+const outOfStep = await tallies({ partners, dentists, patients, cases, plans, files: planFilms });
 
 await mongoose.disconnect();
 if (outOfStep) process.exit(1);

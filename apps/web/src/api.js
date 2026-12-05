@@ -148,6 +148,27 @@ export function uploadFile(path, file, onProgress) {
  * to move the bytes to object storage with signed links when files outgrow
  * the database.
  */
+/**
+ * The same bytes, as an object URL to play in the page rather than save.
+ *
+ * A treatment plan is watched, not downloaded — the dentist plays it with
+ * the patient sitting in front of them. The file route needs the bearer
+ * token, so a plain <video src> cannot reach it; this fetches once and hands
+ * back a URL the player can use. The caller revokes it when the page closes,
+ * or the blob stays in memory for the life of the tab.
+ */
+export async function fileObjectUrl(path) {
+  const res = await fetch(`${BASE}${path}`, {
+    headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {},
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'That file could not be fetched.');
+  }
+  const blob = await res.blob();
+  return { url: URL.createObjectURL(blob), type: blob.type };
+}
+
 export async function downloadFile(path, filename) {
   const go = async (retry) => {
     const res = await fetch(`${BASE}${path}`, {

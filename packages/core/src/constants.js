@@ -899,11 +899,22 @@ export const FILE_KINDS = {
     note: 'Clinical video. The largest thing the portal accepts, by far.',
   },
   setup: {
-    name: 'Treatment setup',
+    name: '3D treatment plan',
     of: 'plan',
-    max_bytes: 150 * 1024 * 1024,
-    mime: ['model/stl', 'application/sla', 'application/octet-stream', 'application/zip', 'application/pdf'],
-    note: 'What the planner produced and the dentist is asked to approve.',
+    // Video added 06-12-2026. This kind already meant "what the planner
+    // produced and the dentist is asked to approve", but allowed only
+    // models and PDFs — and a dentist does not approve a plan by opening an
+    // STL. They watch it, and they show it to the patient in the chair. So
+    // the film is the primary thing and the model travels alongside it.
+    //
+    // Not a second kind beside this one: two file kinds meaning the same
+    // thing is the second copy that drifts, and somebody would eventually
+    // upload to one while the guard read the other.
+    max_bytes: 250 * 1024 * 1024,
+    mime: ['video/mp4', 'video/quicktime', 'video/webm',
+           'model/stl', 'application/sla', 'application/octet-stream',
+           'application/zip', 'application/pdf'],
+    note: 'What the dentist watches, and shows the patient. Video, or the 3D model itself.',
   },
   pack_photo: {
     name: 'Pack photograph',

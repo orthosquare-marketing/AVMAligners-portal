@@ -25,7 +25,7 @@
 
 import React, { useEffect, useState } from 'react';
 
-import { get, post } from '../api.js';
+import { get, post, downloadFile, fileObjectUrl } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
 import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
@@ -33,7 +33,7 @@ import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.j
 /** A plan cannot be sent for approval without these. */
 const needed = (p) => {
   const short = [];
-  if (!p?.setup_file) short.push('col.setup');
+  if (!p?.plan_file_id) short.push('col.setup');
   if (p?.upper_count == null || p?.lower_count == null) short.push('ui.trayCounts');
   return short;
 };
@@ -92,7 +92,7 @@ export function Plans({ me }) {
               <td>{state(p.state)}</td>
               <td className="num">{counts(p)}</td>
               <td>
-                {p.setup_file
+                {p.plan_file_id
                   ? <span className="state">{t('ui.onRecord')}</span>
                   : <span className="muted">{t('ui.notYet')}</span>}
               </td>
@@ -140,6 +140,79 @@ export function Plans({ me }) {
  * for approval. Each step says what it is waiting for, so a planner can see
  * why the next one is not available yet without pressing anything.
  */
+
+/**
+ * The 3D plan, played in the page.
+ *
+ * This is the screen the whole case turns on. The dentist watches the plan,
+ * shows it to the patient in the chair, and seals or refuses it here —
+ * rather than being asked to approve a file name, which is what the portal
+ * asked for until 06-12-2026.
+ *
+ * The file route wants the bearer token, so a plain <video src> cannot
+ * reach it. The bytes are fetched once into an object URL and the URL is
+ * revoked when the panel closes, or the blob would sit in memory for the
+ * life of the tab.
+ */
+function PlanFilm({ plan }) {
+  const [film, setFilm] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let url = null;
+    let gone = false;
+    if (!plan?.plan_file_id) { setFilm(null); return undefined; }
+    setLoading(true);
+    fileObjectUrl(`/files/${plan.plan_file_id}/content`)
+      .then((got) => {
+        if (gone) { URL.revokeObjectURL(got.url); return; }
+        url = got.url;
+        setFilm(got);
+      })
+      .catch((e) => !gone && setRefusal(e.message))
+      .finally(() => !gone && setLoading(false));
+    return () => {
+      gone = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [plan?.plan_file_id]);
+
+  if (!plan?.plan_file_id) {
+    return <p className="hint">{t('ui.noPlanFilmYet')}</p>;
+  }
+
+  return (
+    <div className="film">
+      {loading && <p className="hint">{t('ui.fetchingPlan')}</p>}
+
+      {film?.type?.startsWith('video/') && (
+        // Controls and nothing else: no autoplay, because this is played
+        // deliberately in front of a patient, not when a page happens to open.
+        <video src={film.url} controls preload="metadata" style={{ width: '100%', borderRadius: 8 }}>
+          {t('ui.videoNotSupported')}
+        </video>
+      )}
+
+      {film && !film.type?.startsWith('video/') && (
+        <p className="hint">{t('ui.planIsAModel')}</p>
+      )}
+
+      <div className="row mt">
+        <button
+          type="button"
+          className="plain"
+          onClick={() => downloadFile(`/files/${plan.plan_file_id}/content`, `${plan.case_ref ?? 'plan'}.file`)}
+        >
+          {t('ui.downloadPlan')}
+        </button>
+      </div>
+
+      <Refusal>{refusal}</Refusal>
+    </div>
+  );
+}
+
 function OnePlan({ plan, mayWork, onChanged, onClose }) {
   const [p, setP] = useState(plan);
   const [refusal, setRefusal] = useState(null);
@@ -200,8 +273,13 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
         )
         : (
           <>
+            <PlanFilm plan={p} />
+
             <dl className="facts">
-              <div><dt>{t('col.setup')}</dt><dd>{p?.setup_file ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div>
+                <dt>{t('col.setup')}</dt>
+                <dd>{p?.plan_file_id ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd>
+              </div>
               <div><dt>{t('ui.trayCounts')}</dt><dd>{counts(p)}</dd></div>
               <div><dt>{t('col.ipr')}</dt><dd>{p?.ipr_chart ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
               <div><dt>{t('col.staging')}</dt><dd>{p?.staging ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
@@ -277,7 +355,7 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
 /** The setup, the chart, the staging and the counts. */
 function EditPlan({ plan, busy, onSave, onCancel }) {
   const [form, setForm] = useState({
-    setup_file: plan?.setup_file ?? '',
+
     upper_count: plan?.upper_count ?? '',
     lower_count: plan?.lower_count ?? '',
     ipr: plan?.ipr_chart ? JSON.stringify(plan.ipr_chart) : '',
@@ -297,7 +375,7 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
       onSubmit={(e) => {
         e.preventDefault();
         onSave({
-          setup_file: form.setup_file.trim() || null,
+
           upper_count: form.upper_count === '' ? null : Number(form.upper_count),
           lower_count: form.lower_count === '' ? null : Number(form.lower_count),
           ipr_chart: asJson(form.ipr),
@@ -305,10 +383,6 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
         });
       }}
     >
-      <Field label={t('col.setup')} htmlFor="pl-setup" hint={t('ui.setupHint')}>
-        <input id="pl-setup" value={form.setup_file} onChange={set('setup_file')} />
-      </Field>
-
       <div className="formrow">
         <Field label={t('col.upper')} htmlFor="pl-upper">
           <input id="pl-upper" type="number" min="0" max="120" value={form.upper_count} onChange={set('upper_count')} />
@@ -373,7 +447,7 @@ export function Approval({ me }) {
             <td className="ref">{p.case_ref ?? '—'}</td>
             <td className="num">{p.version ?? 1}</td>
             <td className="num">{counts(p)}</td>
-            <td>{p.setup_file ?? <span className="muted">{t('ui.notYet')}</span>}</td>
+            <td>{p.plan_file_id ? t("ui.onRecord") : <span className="muted">{t("ui.notYet")}</span>}</td>
             <td>{p.state_changed_at ? formatDate(p.state_changed_at) : '—'}</td>
             <td>
               <button
@@ -477,7 +551,10 @@ function ApprovePlan({ plan, mayApprove, onChanged, onClose }) {
           sealed, so this list is the approval. */}
       <h3>{t('ui.whatIsApproved')}</h3>
       <dl className="facts">
-        <div><dt>{t('col.setup')}</dt><dd>{plan?.setup_file ?? '—'}</dd></div>
+        <div>
+          <dt>{t('col.setup')}</dt>
+          <dd>{plan?.plan_file_id ? t('ui.onRecord') : '—'}</dd>
+        </div>
         <div><dt>{t('col.upper')}</dt><dd>{plan?.upper_count ?? '—'}</dd></div>
         <div><dt>{t('col.lower')}</dt><dd>{plan?.lower_count ?? '—'}</dd></div>
         <div><dt>{t('col.ipr')}</dt><dd>{plan?.ipr_chart ? t('ui.onRecord') : '—'}</dd></div>
