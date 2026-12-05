@@ -46,7 +46,7 @@ test('the menu is built from the spine, so no screen is offered that would be re
     mgmt.menu.length, MODULES.length - OUT_OF_PHASE.modules.length,
     'Management reads everything in this phase',
   );
-  assert.ok(mgmt.logins.length === 21);
+  assert.ok(mgmt.logins.length === LOGINS.length);
   for (const held of OUT_OF_PHASE.modules) {
     assert.ok(!mgmt.menu.some((m) => m.key === held), `${held} is not in phase 1`);
   }

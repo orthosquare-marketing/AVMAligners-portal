@@ -9,9 +9,16 @@ import { USERS } from './fixtures.js';
 
 // --- the shape of the spine itself -----------------------------------------
 
-test('twenty-one logins, each key its own', () => {
-  assert.equal(LOGINS.length, 21);
-  assert.equal(new Set(LOGIN_KEYS).size, 21);
+test('every login has a key of its own, and a row in the grid', () => {
+  // The count is not written here. It was 18, then 21, then 22, and a test
+  // edited every time the business grows is a test people edit without
+  // reading. What matters is that no two logins share a key and that none of
+  // them is missing from the grid — a login with no row has no access at all
+  // and the screen it signs in to is empty.
+  assert.equal(new Set(LOGIN_KEYS).size, LOGINS.length);
+  for (const login of LOGINS) {
+    assert.ok(ACCESS_GRID[login.key], `${login.key} has no row in the access grid`);
+  }
 });
 
 test('clinic staff and patients still have no login', () => {
