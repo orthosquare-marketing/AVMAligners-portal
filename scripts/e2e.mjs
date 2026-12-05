@@ -123,7 +123,7 @@ const partner = await call('POST', '/partners', {
   body: {
     name: `E2E Partner ${tag}`, type: 'distributor',
     territory: `e2e-${tag}`, city: 'Mumbai',
-    gstin: '27ZZZZZ0000Z1Z5', agreement: 'e2e', nda: 'e2e',
+    gstin: '27ZZZZZ0000Z1Z5',
   },
 });
 check('a partner account is created', partner.status === 201, partner.data);
@@ -141,24 +141,32 @@ await call('POST', `/partners/${partnerRef}/review`, { token, body: { note: 'e2e
 const unproposed = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
 check('a reviewed onboarding cannot go live unproposed', unproposed.status === 409, unproposed.data);
 
-const proposed = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'proposed' } });
-check('a reviewed and complete onboarding is proposed', proposed.status === 200, proposed.data);
+// 05-12-2026. The go-live guard counts signed papers now, not two text
+// fields that the create form filled in — so this account, which has a GSTIN
+// and a review and nothing signed, is exactly the case that used to slip
+// through. The refusal has to name the papers, not just say no.
+const noPapers = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'proposed' } });
+check('an onboarding with no signed papers is refused',
+  noPapers.status === 409, noPapers.data);
+check('and the refusal names the papers, not the fields',
+  /signed agreement/.test(JSON.stringify(noPapers.data))
+  && /signed nda/.test(JSON.stringify(noPapers.data)), noPapers.data);
 
-const frozen = await call('POST', `/partners/${partnerRef}`, { token, body: { city: 'Thane' } });
-check('a proposal is not edited while it sits with Admin', frozen.status === 409, frozen.data);
+// Getting past that refusal means really signing the papers, which is
+// Leegality's and needs this deployment's keys. There is deliberately no
+// back door to put a signed paper on an account: a route that existed only
+// so a test could skip the signing would be the same hole this change was
+// made to close. So when there are no keys, the walk says so and stops
+// there — the sandbox path is covered by the unit tests end to end.
+skip('taking an account live', 'signing needs Leegality keys, and there is no way round it');
 
-const back = await call('POST', `/partners/${partnerRef}/state`, {
-  token, body: { to: 'in_onboarding', reason: 'the GSTIN does not match the agreement' },
-});
-check('Admin sends a proposal back with a reason', back.status === 200, back.data);
-check('and the reason is kept on the record',
-  /GSTIN does not match/.test(String(back.data.state_reason)), back.data.state_reason);
+// A correction while the account is still being assembled needs no reason;
+// the same correction once it is live does, and carries the name of whoever
+// made it. This is what used to be refused outright.
+const corrected = await call('POST', `/partners/${partnerRef}`, { token, body: { city: 'Thane' } });
+check('an onboarding is corrected without ceremony', corrected.status === 200, corrected.data);
 
-const again = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'proposed' } });
-check('it is proposed again once it has come back', again.status === 200, again.data);
 
-const live2 = await call('POST', `/partners/${partnerRef}/state`, { token, body: { to: 'live' } });
-check('a proposed onboarding goes live', live2.status === 200, live2.data);
 
 // The documents guard, against a real database. An onboarding with nothing
 // on file is the ordinary case — a sales member opens the account before the
@@ -182,22 +190,37 @@ check('a reviewed onboarding with no papers is not proposed',
 
 const filled = await call('POST', `/partners/${bareRef}`, {
   token,
-  body: { gstin: '27YYYYY0000Y1Z5', agreement: 'e2e-ag', nda: 'e2e-nda', city: 'Pune' },
+  body: { gstin: '27YYYYY0000Y1Z5', city: 'Pune' },
 });
 check('an onboarding is corrected in place', filled.status === 200, filled.data);
 
-const bareProposed = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'proposed' } });
-check('once the papers are on the record it is proposed', bareProposed.status === 200, bareProposed.data);
-const bareLive2 = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'live' } });
-check('and then it goes live', bareLive2.status === 200, bareLive2.data);
+const stillBare = await call('POST', `/partners/${bareRef}/state`, { token, body: { to: 'proposed' } });
+check('a GSTIN on its own is still not a signed paper',
+  stillBare.status === 409 && /signed agreement/.test(JSON.stringify(stillBare.data)),
+  stillBare.data);
 
-// And the door it went through closes behind it: a live account's terms are
-// not edited here, whatever the access grid says about the area.
-const lateEdit = await call('POST', `/partners/${bareRef}`, {
-  token, body: { gstin: '27ZZZZZ9999Z9Z9' },
+// The terms keep their own door, and the money fields are refused here in
+// words that say which door to use rather than being quietly dropped.
+const wrongDoor = await call('POST', `/partners/${bareRef}`, {
+  token, body: { credit_limit_paise: 50000000, reason: 'raising the limit' },
 });
-check('a live account is not edited through the onboarding door',
-  lateEdit.status === 409, lateEdit.data);
+check('the terms are not changed through the onboarding door',
+  wrongDoor.status === 403 && wrongDoor.data?.code === 'FROZEN', wrongDoor.data);
+
+// And the credit trail is evidence: nobody edits who sourced the account.
+const trail = await call('POST', `/partners/${bareRef}`, {
+  token, body: { sourced_desk: 'bizdev', reason: 'moving the credit across' },
+});
+check('the credit trail is not edited by anybody',
+  trail.status === 403 && trail.data?.code === 'FROZEN', trail.data);
+
+// The stage is counted from the account, never stored beside it.
+const read = await call('GET', `/partners/${bareRef}`, { token });
+check('the account says which stage it has reached',
+  typeof read.data?.stage === 'string', read.data);
+check('and what is still outstanding, in words',
+  Array.isArray(read.data?.outstanding)
+  && read.data.outstanding.some((x) => /signed agreement/.test(x)), read.data);
 
 const partnerId = partner.data._id;
 

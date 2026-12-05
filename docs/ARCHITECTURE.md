@@ -44,7 +44,7 @@ characters, one per area, in the order above. `F` full, `W` write, `R` read,
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
-**Lifecycles** (17) — the states a record may be in, the moves between them,
+**Lifecycles** (19) — the states a record may be in, the moves between them,
 the roles that may make each move, and the guards each move must pass.
 
 Two further pieces sit beside them: `scope.js`, which says which records a
@@ -362,6 +362,53 @@ check is a single thing to forget. The approval itself is a register row with
 the approver's name, their registration number, and a fingerprint of exactly
 what they approved.
 
+## One tray is a record
+
+A case links to a print order and a print order to a batch. Below the batch,
+until 05-12-2026, the trail stopped. The aligner itself — the thing the
+factory makes, scans at every station, passes or rejects and packs into a box
+— existed only as a number range on its parents (`set_from`/`set_to`) and a
+free-text `set_id` string on two register rows. Those rows *require* a
+`set_id`, and there was nothing to check it against: the sample data invented
+`BT-0129-S1` from the batch's own reference, and the register, which is
+evidence, kept it.
+
+So `sets`. One row per tray, named the way the floor says it:
+`AVM-2026-0884-U07` is upper seven of case AVM-2026-0884. Not a sequence of
+its own — the name is derived from the case, the arch and the stage, so it
+cannot be handed out twice, it can be read aloud like every other reference
+here, and it is what gets marked on the tray, which means the thing in a
+technician's hand and the thing on the screen carry the same name.
+
+The rows appear when the print order is raised: the order says "upper 4 to
+18" and the fifteen trays come into existence, planned and unmade. From that
+moment "how many sets does this order cover" is counted rather than kept, so
+`sets_made` — a stored count of rows that did not exist — is gone.
+
+A set's life is `planned → printed → checked → packed`, with `rejected` from
+either of the middle two, and a rejected set going back to `printed` when it
+is remade. A remake is the same tray number for the same patient, so it is
+the same record coming round again rather than a new one, and a second print
+order for trays that already exist picks them up instead of duplicating
+them. That is what makes "how often do we remake upper seven" a question with
+an answer.
+
+A station scan and a quality result now name a set that exists and belongs to
+the order the batch is working; a tray from another order is refused. Both
+registers also keep `set_ref`, because a register row is read years later by
+somebody holding only the paper, and the readable name means something where
+a database id does not.
+
+The two smaller faults from the same audit went with it. A print order could
+name case A and case B's plan — the plan is now checked against the case. A
+batch accepted a `case_id` in the request that overrode the one its order
+carried, so it could claim work on a case no order named — the case comes
+from the order and from nowhere else.
+
+A set carries no partner and no dentist, deliberately, for the same reason a
+print order carries neither: the floor is told which case it is making, not
+whose money is behind it.
+
 ## The prescription
 
 A sheet, not a sentence. It was one free-text box until 05-12-2026, and a
@@ -495,6 +542,38 @@ money). A partner reads its own block and cannot add to it, which is the
 point. A `consumed` row cannot be keyed in by hand at all: a debit with no
 case behind it is a figure nobody can explain to the partner who paid for it.
 
+## Empanelment in stages
+
+Onboarding is not one form. `packages/core/src/rules/onboarding.js` holds the
+stages — preliminary, terms, papers, signing, review, live — and `stageOf`
+works out which one an account has reached by reading the account. There is
+no stage field: nothing to set, nothing to drift, and a correction moves the
+stage by itself. `outstanding` says what is still missing, in words, so the
+screen can show why the next step is not available instead of leaving
+somebody to guess.
+
+Editing used to be refused outright the moment an account left
+`in_onboarding` — "its terms change through Accounts, not here" — which was
+true of the terms and of nothing else. A legal name could not be corrected, a
+GSTIN arriving after registration could not be recorded, a redrawn territory
+could not be applied, for the life of the account.
+
+Now each field has an owner. The desk that won the account keeps its details
+right: name, city, GSTIN. The Sales Program Head decides what the account
+*is*: type, territory, white label, brand profile, default supply type.
+Accounts keeps the terms, through `/terms`, which has required a reason and
+written before and after since it was built — that route is the pattern the
+rest follows. A change to a live account says why, and the trail names who
+made it, so a correction by a head is never read later as the work of the
+person below them.
+
+Two things only are permanent: the reference, because it is the name people
+say aloud, and the credit trail — `sourced_by`, `sourced_desk`,
+`credit_desks` — because credit that moves when somebody changes desks is
+credit nobody can be paid on. Sending a money field or a credit field through
+the onboarding door is refused in words that name the right door, rather than
+being dropped by the validator and answered 200.
+
 ## Signing a paper (Leegality)
 
 Live in phase 1, because onboarding (M05/M08) is. `packages/api/src/leegality.js`
@@ -502,9 +581,15 @@ is the seam, the same four-methods-two-implementations shape as the rest.
 
 It exists for the two papers an account cannot go live without. `agreement`
 and `nda` were strings on the partner record, and `documents_complete`
-passed the moment somebody typed into them. Afterwards those fields hold the
-id of a signed PDF in the file store, with an audit trail behind it, and the
-guard passes on evidence.
+passed the moment somebody typed into them — the word "yes" in each took an
+account live with nothing signed. Then those fields held the id of a signed
+PDF, which was better but still a copy: one fact in two places, with the
+guard reading the copy.
+
+Since 05-12-2026 the fields are gone. A paper is an `esigns` row with
+`state: 'signed'` and a `file_id` behind it, and `documents_complete` counts
+those rows. Same rule as a case's records and a box's pack photograph: where
+a fact can be counted from the rows that exist, count it.
 
 - `POST /api/partners/:ref/esign` — send a draft out. The draft is a
   `partner_doc` PDF already uploaded against that partner, named by file id
@@ -589,11 +674,16 @@ beginning `rzp_live_` is accepted.
 
 `SETTINGS` in the spine holds what has been decided: money in paise, dates
 shown as DD-MM-YYYY, the region is India, scans kept 180 days, a ticket
-reopens within 7 days, an approval needs the password re-entered.
+reopens within 7 days, an approval needs the password re-entered, and —
+decided 05-12-2026 — the channel partner bears Leegality's per-document
+charge at empanelment. That last one is a setting rather than a line in the
+signing flow because who bears a cost is a commercial decision, and the day
+it changes should be a settings change and not a rewrite.
 
-`UNDECIDED` names 7 numbers nobody has set: the default credit limit, the
+`UNDECIDED` names 8 numbers nobody has set: the default credit limit, the
 sales head's discount limit, payment terms, the quality sample rate, the
-overdue grace period, the courier claim window and the lot expiry warning.
+overdue grace period, the courier claim window, the lot expiry warning and
+what Leegality actually charges per document.
 Where one of these is needed the portal says it has not been decided rather
 than inventing a value — see the courier claim route for the pattern.
 

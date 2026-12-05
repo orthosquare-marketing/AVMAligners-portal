@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { creditOf } from '@avm/core';
+import { creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 import { MOST_WE_SEND } from '../leegality.js';
@@ -33,6 +33,9 @@ const validate = (schema) => (req, res, next) => {
   next();
 };
 
+/** The terms, which have their own door at /terms. */
+const MONEY_FIELDS = ['credit_limit_paise', 'payment_terms_days', 'price_list_id'];
+
 const newPartner = z.object({
   name: z.string().min(2),
   type: z.enum(['distributor', 'channel_partner', 'oem']),
@@ -40,8 +43,10 @@ const newPartner = z.object({
   territory: z.string().min(1),
   city: z.string().optional(),
   gstin: z.string().nullish(),
-  agreement: z.string().nullish(),
-  nda: z.string().nullish(),
+  // `agreement` and `nda` were free-text boxes here, and the go-live guard
+  // read them — so typing the word "yes" into each took an account live with
+  // nothing signed. The papers are PDFs uploaded against the account and sent
+  // through /esign; what counts is the signed row that comes back.
   brand_profile: z.string().nullish(),
   supply_type_default: z.enum(['full', 'phased']).default('full'),
   // The lead this account came out of, where it came out of one. Naming it
@@ -50,9 +55,17 @@ const newPartner = z.object({
   from_lead: z.string().nullish(),
 });
 
-// What may be changed, and by whom, is decided by the access grid. What may
-// never be changed here is the state: that is the /state route alone.
-const editPartner = newPartner.partial().omit({ type: true });
+// What may be changed, and by whom, is decided in rules/onboarding.js. What
+// may never be changed here is the state: that is the /state route alone.
+//
+// `type` is back. It was omitted outright, which meant a distributor that
+// became an OEM partner could never be recorded as one — and with the partner
+// types narrowing to channel partner and OEM partner, that was about to bite.
+// It is a Sales Program Head's field now, with a reason, like the others that
+// change what an account is rather than correcting its details.
+const editPartner = newPartner.partial().extend({
+  reason: z.string().min(5).optional(),
+});
 
 /**
  * A signed paper, collected and filed.
@@ -115,12 +128,12 @@ async function collectSigned(req, { documentId, signerName }) {
     ? { ...e, state: 'signed', signed_at: now, signed_by_name: signerName ?? null, file_id: fileId }
     : e));
 
-  // The paper itself. `documents_complete` has always read these two fields;
-  // what changes is what is in them — the id of a signed PDF with an audit
-  // trail behind it, rather than whatever somebody typed.
+  // The row is the paper. There used to be a field beside it holding the
+  // same file id, written here so that `documents_complete` could read it —
+  // one fact in two places, and the guard checking the copy. The guard
+  // counts the signed rows now, so the copy is gone.
   await req.db.update('partners', { _id: partner._id }, {
     esigns,
-    [row.paper]: fileId,
     updated_at: now,
     updated_by: 'leegality',
   });
@@ -188,9 +201,26 @@ export function partnerRoutes() {
     authorize('partners', 'read'),
     list({ filterable: ['state', 'type', 'territory'], oneOf: ['state'], sort: { name: 1 } }));
 
+  /**
+   * One account, with the stage it has reached and what is outstanding.
+   *
+   * Both are counted from the account itself rather than stored beside it,
+   * so there is no stage field to set, none to drift, and a correction moves
+   * the stage by itself.
+   */
   r.get('/:ref',
     authorize('partners', 'read'),
-    get());
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+        res.json({
+          ...req.redact(found),
+          stage: stageOf(found),
+          outstanding: outstanding(found),
+        });
+      } catch (e) { next(e); }
+    });
 
   /**
    * Onboarding an account.
@@ -227,27 +257,62 @@ export function partnerRoutes() {
 
   r.post('/:ref',
     authorize('partners', 'update'),
+    // Before the body is validated, because zod drops a field it does not
+    // know about — and a credit limit sent here would have been silently
+    // discarded and answered 200, which reads as "done" to whoever sent it.
+    // A refusal that says which door to use is worth more than a shrug.
+    (req, res, next) => {
+      const frozen = Object.keys(req.body ?? {}).filter((k) => FROZEN_FIELDS.includes(k));
+      if (!frozen.length) return next();
+      const money = frozen.filter((k) => MONEY_FIELDS.includes(k));
+      return res.status(403).json({
+        code: 'FROZEN',
+        error: money.length
+          ? `${money.join(', ')} change through Accounts, on this account's terms.`
+          : 'Who sourced this account, and what has been signed on it, are evidence. They are not edited.',
+      });
+    },
     validate(editPartner),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
         if (!found) return notYours(res);
 
-        // A live account's commercial terms are not edited through the same
-        // door as an onboarding draft. Credit limits and price lists move
-        // through Accounts and Admin, in the money area.
-        if (found.state !== 'in_onboarding') {
-          return res.status(409).json({
-            error: 'This account is live. Its terms change through Accounts, not here.',
-            code: 'WRONG_STATE',
-          });
+        // This used to refuse every edit the moment the account left
+        // onboarding, with "its terms change through Accounts, not here."
+        // That sentence was only ever true of the terms. It also meant a
+        // legal name could not be corrected, a GSTIN that arrived after
+        // registration could not be recorded, and a redrawn territory could
+        // not be applied — for the life of the account.
+        //
+        // So the question is no longer "what state is this in" but "who owns
+        // this field, and did they say why". Money keeps its own door.
+        const { reason, ...patch } = req.body;
+
+        // Only what is actually changing. Sending a whole form back
+        // unchanged should not need a Program Head or a reason.
+        const changing = Object.keys(patch).filter(
+          (k) => JSON.stringify(patch[k]) !== JSON.stringify(found[k]),
+        );
+        if (!changing.length) return res.json(req.redact(found));
+
+        const may = mayEdit(req.user, changing, found, reason);
+        if (!may.ok) {
+          return res.status(may.code === 'NEEDS_REASON' ? 400 : 403)
+            .json({ error: may.reason, code: may.code });
         }
 
         const updated = await req.db.update('partners', { _id: found._id }, {
-          ...req.body, updated_at: new Date(), updated_by: req.user.id,
+          ...patch, updated_at: new Date(), updated_by: req.user.id,
         });
+
+        // Before and after of the changed fields only, with the reason and
+        // who did it. The point of this trail is that a correction made by a
+        // head is never read later as the work of the person below them.
         await req.audit('partner.update', 'partner', found.ref, {
-          before: found, after: updated,
+          before: Object.fromEntries(changing.map((k) => [k, found[k] ?? null])),
+          after: Object.fromEntries(changing.map((k) => [k, updated[k] ?? null])),
+          reason: reason ?? null,
         });
         res.json(req.redact(updated));
       } catch (e) { next(e); }
@@ -436,9 +501,16 @@ export function partnerRoutes() {
     validate(z.object({
       credit_limit_rupees: z.number().int().min(0).optional(),
       payment_terms_days: z.number().int().min(0).max(365).optional(),
+      // The account's own price list. It sat on the partner record with no
+      // route anywhere that wrote it, so it could only ever be null — a dead
+      // field that looked like a working one. It belongs here, with the rest
+      // of what the account is charged.
+      price_list_ref: z.string().min(1).nullish(),
       reason: z.string().min(5),
     }).refine(
-      (v) => v.credit_limit_rupees !== undefined || v.payment_terms_days !== undefined,
+      (v) => v.credit_limit_rupees !== undefined
+        || v.payment_terms_days !== undefined
+        || v.price_list_ref !== undefined,
       { message: 'Say which term is changing.' },
     )),
     async (req, res, next) => {
@@ -454,6 +526,25 @@ export function partnerRoutes() {
         if (req.body.payment_terms_days !== undefined) {
           patch.payment_terms_days = req.body.payment_terms_days;
         }
+        if (req.body.price_list_ref !== undefined) {
+          if (req.body.price_list_ref === null) {
+            patch.price_list_id = null;
+          } else {
+            // Named by its own name, not by a database id: this is a term
+            // somebody reads aloud on a call with the partner.
+            const pl = await req.db.findOne('price_lists', {
+              name: req.body.price_list_ref,
+            });
+            if (!pl) return res.status(400).json({ error: 'No such price list.' });
+            if (pl.state !== 'live') {
+              return res.status(409).json({
+                error: `Price list ${pl.name} is ${pl.state}. An account is not put on a list that is not in force.`,
+                code: 'WRONG_STATE',
+              });
+            }
+            patch.price_list_id = String(pl._id);
+          }
+        }
         await req.db.update('partners', { _id: found._id }, patch);
 
         // Before and after both, with the reason. A credit limit that moved
@@ -462,10 +553,13 @@ export function partnerRoutes() {
           before: {
             credit_limit_paise: found.credit_limit_paise ?? 0,
             payment_terms_days: found.payment_terms_days ?? null,
+            price_list_id: found.price_list_id ?? null,
           },
           after: {
             credit_limit_paise: patch.credit_limit_paise ?? found.credit_limit_paise ?? 0,
             payment_terms_days: patch.payment_terms_days ?? found.payment_terms_days ?? null,
+            price_list_id: patch.price_list_id !== undefined
+              ? patch.price_list_id : (found.price_list_id ?? null),
           },
           reason: req.body.reason,
         });
@@ -507,6 +601,223 @@ export function partnerRoutes() {
     authorizeMove('partners'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     changeState({ entity: 'partner' }));
+
+  // --- the brand a white-label partner is known by -------------------------
+  //
+  // Who does what here, and why it falls this way. The kit is built on our
+  // side — the access grid gives a channel partner Read in the partners
+  // area, so the assets are entered by whoever is handling the account. What
+  // is the partner's, and could not be anybody else's, is the signing off:
+  // the proof and the printed sample are approved by them, through the
+  // lifecycle, because they are what their customers will judge them by.
+  //
+  // If a partner is ever to upload its own artwork, that is a row in the
+  // access grid and a decision, not a line of code here.
+
+  /** The kit in force, and the ones it replaced. */
+  r.get('/:ref/brand',
+    authorize('partners', 'read'),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        const { rows } = await req.db.find('brand_kits',
+          req.scopedFor('brand_kits', { partner_id: String(partner._id) }),
+          { sort: { version: -1 }, limit: 50 });
+        res.json({
+          white_label: Boolean(partner.white_label),
+          current: rows.find((k) => k.state !== 'superseded') ?? null,
+          history: rows,
+        });
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * A new version of the kit.
+   *
+   * Never an edit of an approved one: boxes were printed from that, and a
+   * logo changed underneath them would make every one of those boxes
+   * unexplainable. The version number is one past the highest there has
+   * ever been, including superseded ones, so a version number is never
+   * reused.
+   */
+  r.post('/:ref/brand',
+    authorize('partners', 'update'),
+    validate(z.object({
+      brand_name: z.string().min(2).max(120),
+      support_contact: z.string().min(5).max(120).nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        if (!partner.white_label) {
+          return res.status(409).json({
+            error: 'This is not a white-label account. Its boxes carry our brand.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const { rows } = await req.db.find('brand_kits',
+          req.scopedFor('brand_kits', { partner_id: String(partner._id) }),
+          { sort: { version: -1 }, limit: 1 });
+        const open = rows.find((k) => !['approved', 'superseded'].includes(k.state));
+        if (open) {
+          return res.status(409).json({
+            error: `Version ${open.version} is still being worked on.`,
+            code: 'ALREADY_OPEN',
+          });
+        }
+
+        req.body.version = (rows[0]?.version ?? 0) + 1;
+        return create({
+          entity: 'brand_kit',
+          refKind: null,
+          scopeField: null,
+          collection: 'brand_kits',
+          fixed: { partner_id: String(partner._id) },
+        })(req, res, next);
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * The assets, onto a draft.
+   *
+   * Each file is checked to be this partner's own and of the right kind —
+   * a logo that is not vector, or artwork that is somebody else's upload,
+   * is refused here rather than at the press.
+   */
+  r.post('/:ref/brand/:version',
+    authorize('partners', 'update'),
+    validate(z.object({
+      brand_name: z.string().min(2).max(120).optional(),
+      support_contact: z.string().min(5).max(120).nullish(),
+      logo_file_id: z.string().nullish(),
+      dieline_file_id: z.string().nullish(),
+      artwork_file_id: z.string().nullish(),
+      proof_file_id: z.string().nullish(),
+      sample_photo_file_id: z.string().nullish(),
+      prepress_note: z.string().max(2000).nullish(),
+      logo_reversed_file_id: z.string().nullish(),
+      logo_min_mm: z.number().min(1).max(500).nullish(),
+      logo_clear_space_mm: z.number().min(0).max(100).nullish(),
+      logo_prohibited: z.string().max(500).nullish(),
+      approver_name: z.string().min(2).max(120).nullish(),
+      approver_contact: z.string().min(5).max(120).nullish(),
+      // A declaration, not a date. Sending `true` records who said it and
+      // when, from the portal's own clock — the same shape as every other
+      // declaration here. A caller cannot backdate one.
+      rights_declared: z.literal(true).optional(),
+      colours: z.array(z.object({
+        name: z.string().min(1).max(60),
+        pantone: z.string().max(40).nullish(),
+        cmyk: z.string().max(40).nullish(),
+      })).max(12).optional(),
+      text_lines: z.array(z.string().max(200)).max(12).optional(),
+    })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        const kit = await req.db.findOne('brand_kits', req.scopedFor('brand_kits', {
+          partner_id: String(partner._id), version: Number(req.params.version),
+        }));
+        if (!kit) return notYours(res);
+        if (['approved', 'superseded'].includes(kit.state)) {
+          return res.status(409).json({
+            error: 'An approved kit is not edited. Start a new version.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        // Every file named has to be this partner's, and of the kind the
+        // field is for. The kinds themselves — vector only for a logo, and
+        // so on — are in the spine, and the upload refused anything else
+        // long before here.
+        const KIND = {
+          logo_file_id: 'brand_logo',
+          logo_reversed_file_id: 'brand_logo',
+          artwork_file_id: 'brand_artwork',
+          proof_file_id: 'brand_proof',
+          sample_photo_file_id: 'brand_proof',
+          dieline_file_id: 'dieline',
+        };
+        for (const [field, kind] of Object.entries(KIND)) {
+          const id = req.body[field];
+          if (!id) continue;
+          const file = await req.db.findOne('files', {
+            _id: id, partner_id: String(partner._id), kind,
+          });
+          if (!file) {
+            return res.status(400).json({
+              error: `That file is not this account's ${FILE_KINDS[kind].name.toLowerCase()}.`,
+            });
+          }
+        }
+
+        const { rights_declared: declared, ...patch } = req.body;
+        if (declared) {
+          patch.rights_declared_by = req.user.id;
+          patch.rights_declared_at = new Date();
+        }
+
+        const updated = await req.db.update('brand_kits', { _id: kit._id }, {
+          ...patch, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit('brand_kit.update', 'brand_kit', `${partner.ref} v${kit.version}`, {
+          before: kit, after: updated,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * The gates. Each one is a move, and the lifecycle decides who may make it
+   * — which is how the partner comes to approve its own proof and sample
+   * without holding Write in this area.
+   */
+  r.post('/:ref/brand/:version/state',
+    authorizeMove('partners'),
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        const kit = await req.db.findOne('brand_kits', req.scopedFor('brand_kits', {
+          partner_id: String(partner._id), version: Number(req.params.version),
+        }));
+        if (!kit) return notYours(res);
+
+        const out = move('brand_kit', kit, req.body.to, req.user, { reason: req.body.reason });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const patch = { ...out.patch, updated_at: new Date(), updated_by: req.user.id };
+        if (req.body.to === 'draft') patch.rejected_reason = req.body.reason ?? null;
+        if (req.body.to === 'approved') {
+          patch.approved_at = new Date();
+          patch.approved_by = req.user.id;
+        }
+        const updated = await req.db.update('brand_kits', { _id: kit._id }, patch);
+
+        // Approving this one retires the last. One kit is in force at a
+        // time, and a box records which version printed it.
+        if (req.body.to === 'approved') {
+          await req.db.updateMany('brand_kits', {
+            partner_id: String(partner._id),
+            state: 'approved',
+            version: { $ne: kit.version },
+          }, { state: 'superseded', updated_at: new Date(), updated_by: req.user.id });
+        }
+
+        await req.audit(out.audit.action, 'brand_kit', `${partner.ref} v${kit.version}`, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
 
   return r;
 }

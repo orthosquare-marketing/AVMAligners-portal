@@ -189,7 +189,15 @@ test('every lifecycle move can be made by the roles it names', () => {
   // else: a dentist and a scan file sit behind the case books, a payment
   // behind the invoice. They are named here because MODULE_COLLECTION has
   // one collection per module and cannot say so itself.
-  const ALSO = { dentist: 'cases', scan_file: 'cases', payment: 'money' };
+  // A set has no module of its own: one tray is shown under the print order
+  // that covers it, on the production screens, which is where anybody asking
+  // about it is already standing.
+  // A brand kit hangs off the partner account and is shown with it, on the
+  // partner screens — there is no module of its own for a logo.
+  const ALSO = {
+    dentist: 'cases', scan_file: 'cases', payment: 'money',
+    set: 'production', brand_kit: 'partners',
+  };
   const areaOfCollection = (collection) => {
     const key = Object.keys(MODULE_COLLECTION).find((k) => MODULE_COLLECTION[k] === collection);
     return key ? MODULES.find((m) => m.key === key)?.area : null;

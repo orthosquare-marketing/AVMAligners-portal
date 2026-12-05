@@ -105,6 +105,9 @@ test('an undecided setting is null, never a quiet default', () => {
     'overdue_grace_days',
     'payment_terms_days',
     'quality_sample_rate',
+    // D08. The channel partner bears Leegality's per-document charge, so a
+    // guessed rate here would be a number we were charging somebody.
+    'signing_fee_paise',
   ]);
   for (const k of UNDECIDED) assert.equal(SETTINGS[k], null);
 });

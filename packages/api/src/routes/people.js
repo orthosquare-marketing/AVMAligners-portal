@@ -284,6 +284,11 @@ export function dentistRoutes() {
 // --- patients -------------------------------------------------------------
 
 const newPatient = z.object({
+  // Whose chair. Sent by a partner adding a patient on a dentist's behalf;
+  // ignored when a dentist adds one themselves, because their own record
+  // already answers it and a clinician should not be able to file a patient
+  // against somebody else's chair by typing an id.
+  dentist_id: z.string().min(1).optional(),
   patient_code: z.string().min(1),
   patient_name: z.string().min(2),
   date_of_birth: z.coerce.date().optional(),
@@ -353,7 +358,53 @@ export function patientRoutes() {
         });
       }
       req.body.consent_at = new Date();
-      return create({ entity: 'patient', refKind: 'patient', scopeField: 'partner_id' })(req, res, next);
+
+      // Whose chair this patient is admitted to.
+      //
+      // A dentist adding their own patient needs no id: their login carries
+      // the chair. A partner adding one on a dentist's behalf has to name
+      // the dentist, and the lookup is scoped to the partner, so naming
+      // another partner's dentist finds nothing rather than being refused —
+      // the same answer as for any record that is not yours.
+      //
+      // The partner then comes from the dentist's record, not from the
+      // token. It is the same value either way for a partner login, and it
+      // is the only value available for a dentist login, who has no partner
+      // on their token and should not be asked to type one.
+      let chair = null;
+      if (req.user.dentist_id) {
+        chair = await req.db.findOne('dentists', { _id: req.user.dentist_id });
+        if (!chair) {
+          return res.status(400).json({
+            error: 'This login is not attached to a dentist record, so it cannot add a patient.',
+          });
+        }
+      } else {
+        const given = req.body.dentist_id;
+        if (!given) {
+          return res.status(400).json({
+            error: 'Name the treating dentist. A patient belongs to a chair, not to an account.',
+          });
+        }
+        chair = await req.db.findOne('dentists', req.scopedFor('dentists', {
+          $or: [{ _id: given }, { ref: given }],
+        }));
+        if (!chair) return notYours(res);
+      }
+      if (chair.state !== 'active') {
+        return res.status(409).json({
+          error: 'This dentist is not active, so no patient can be admitted to their chair.',
+          code: 'WRONG_STATE',
+        });
+      }
+      delete req.body.dentist_id;
+
+      return create({
+        entity: 'patient',
+        refKind: 'patient',
+        scopeField: null,
+        fixed: { dentist_id: String(chair._id), partner_id: chair.partner_id },
+      })(req, res, next);
     });
 
   // An erasure is not a clinical edit, so it is not authorised as one.

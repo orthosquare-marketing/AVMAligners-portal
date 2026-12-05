@@ -662,6 +662,61 @@ export const LIFECYCLES = {
     ],
   },
 
+  // A white-label partner's brand kit: what goes on their box and their
+  // tray, and the gates it passes before anything is printed.
+  //
+  // The gates are the packaging trade's, not ours. A prepress check with a
+  // written report, then a digital proof, then a physical sample printed on
+  // production material, then written sign-off. Each one catches a different
+  // class of fault, and the reason they are all here is that the alternative
+  // is a print run nobody can use and an argument about who pays for it.
+  //
+  // A kit is versioned rather than edited: a partner changes its logo, and
+  // the boxes printed last month were printed from the old one. Approving a
+  // new version supersedes the last.
+  brand_kit: {
+    start: 'draft',
+    states: ['draft', 'prepress', 'proof', 'sample', 'approved', 'superseded'],
+    moves: [
+      { from: ['draft'], to: 'prepress', by: ['partner', 'admin', 'sales_program_head'], needs: ['brand_assets_present'] },
+      // Ours to judge: the check is on our prepress, and its report is what
+      // the partner is given to fix.
+      { from: ['prepress'], to: 'proof', by: ['admin', 'sales_program_head'], needs: ['prepress_passed'] },
+      { from: ['prepress'], to: 'draft', by: ['admin', 'sales_program_head'], needs: ['reason_given'] },
+      // The partner approves what it will be judged by.
+      { from: ['proof'], to: 'sample', by: ['partner', 'admin'], needs: ['brand_proof_present'] },
+      { from: ['proof'], to: 'draft', by: ['partner', 'admin'], needs: ['reason_given'] },
+      { from: ['sample'], to: 'approved', by: ['partner', 'admin'], needs: ['sample_approved'] },
+      { from: ['sample'], to: 'draft', by: ['partner', 'admin'], needs: ['reason_given'] },
+      { from: ['approved'], to: 'superseded', by: ['admin', 'sales_program_head'], needs: ['reason_given'] },
+    ],
+  },
+
+  // An aligner set: one tray, for one arch, at one stage of one case.
+  //
+  // Added 05-12-2026. The factory made these, scanned them at every station
+  // and passed or rejected them, and the portal had no record of one — a set
+  // was a number range on its parents and a free-text string on two register
+  // rows. So nothing could answer which order a set belonged to, or whether
+  // every set in an order had been scanned.
+  //
+  // A rejected set that is remade comes back round to `printed` rather than
+  // becoming a new row: it is the same tray number for the same patient, and
+  // keeping it as one record is what makes "how often do we remake upper
+  // seven" a question with an answer.
+  set: {
+    start: 'planned',
+    states: ['planned', 'printed', 'checked', 'packed', 'rejected'],
+    moves: [
+      { from: ['planned'], to: 'printed', by: ['operator', 'production_head', 'factory_head'] },
+      { from: ['printed'], to: 'checked', by: ['quality', 'factory_head'] },
+      { from: ['printed', 'checked'], to: 'rejected', by: ['quality', 'factory_head'], needs: ['reason_given'] },
+      // The remake. Same set, round again.
+      { from: ['rejected'], to: 'printed', by: ['operator', 'production_head', 'factory_head'], needs: ['reason_given'] },
+      { from: ['checked'], to: 'packed', by: ['dispatch', 'factory_head'] },
+    ],
+  },
+
   batch: {
     start: 'open',
     states: ['open', 'printing', 'through_stations', 'checked', 'closed', 'held'],
@@ -871,6 +926,45 @@ export const FILE_KINDS = {
     mime: ['application/pdf', 'image/jpeg', 'image/png'],
     note: 'Onboarding papers: agreement, registration, tax.',
   },
+
+  // --- white label ---------------------------------------------------------
+  //
+  // A white-label partner's brand goes on the box and on the tray, and these
+  // three kinds are what it is built from. The types are narrow on purpose,
+  // and they come from the packaging trade's own standards rather than from
+  // us: a logo that arrives as a JPEG cannot be printed at any size, and
+  // finding that out at the press is a reprint somebody pays for.
+  brand_logo: {
+    name: 'Brand logo',
+    of: 'brand_kit',
+    max_bytes: 20 * 1024 * 1024,
+    // Vector only. A raster logo has one size and the box has several.
+    mime: ['application/postscript', 'application/illustrator', 'application/pdf',
+           'image/svg+xml', 'application/eps', 'image/x-eps'],
+    note: 'Vector only — .ai, .eps, .pdf or .svg. A JPEG cannot be printed at box size.',
+  },
+  brand_artwork: {
+    name: 'Box artwork',
+    of: 'brand_kit',
+    max_bytes: 60 * 1024 * 1024,
+    mime: ['application/postscript', 'application/illustrator', 'application/pdf',
+           'application/eps', 'image/x-eps'],
+    note: 'The artwork placed on our dieline, print-ready: CMYK, 3–5 mm bleed, fonts outlined.',
+  },
+  brand_proof: {
+    name: 'Proof',
+    of: 'brand_kit',
+    max_bytes: 30 * 1024 * 1024,
+    mime: ['application/pdf', 'image/jpeg', 'image/png'],
+    note: 'The digital proof, and the photograph of the printed sample.',
+  },
+  dieline: {
+    name: 'Dieline',
+    of: 'brand_kit',
+    max_bytes: 20 * 1024 * 1024,
+    mime: ['application/postscript', 'application/illustrator', 'application/pdf'],
+    note: 'Ours, issued to the partner. Cut, fold, bleed and safe-zone lines, and never rescaled.',
+  },
 };
 
 export const FILE_KIND_KEYS = Object.keys(FILE_KINDS);
@@ -936,6 +1030,12 @@ export const SETTINGS = {
   scan_archive_days: 30,
   ticket_reopen_days: 7,
   approval_needs_password: true,
+  // Leegality charges per document on the basic plan. Decided 05-12-2026:
+  // the channel partner bears it, at empanelment, and pays through a
+  // Razorpay link before the papers go out. Held as a setting rather than
+  // written into the flow, because who bears a cost is a commercial
+  // decision and the day it changes should be a settings change.
+  signing_fee_borne_by: 'partner',   // 'partner' | 'us'
 
   // Not decided — see docs/handover/11-decisions-log.md
   credit_limit_default: null,       // D01
@@ -945,6 +1045,10 @@ export const SETTINGS = {
   overdue_grace_days: null,         // D05
   courier_claim_window_days: null,  // D06
   lot_expiry_warning_days: null,    // D07
+  // What Leegality actually charges per document. Null until the plan's
+  // rate is confirmed: with the partner bearing it, a guessed number is a
+  // number we would be charging somebody.
+  signing_fee_paise: null,          // D08
 };
 
 export const UNDECIDED = Object.entries(SETTINGS)
@@ -977,7 +1081,26 @@ export const REFS = {
   // partner's block is a thing that belongs to a financial year in
   // conversation, and nobody reads these aloud without one.
   aligner_credit: { prefix: 'AC', shape: 'AC-YYYY-NNNNN',  width: 5 },
+  // A set is not allocated a number of its own. Its name is its case, its
+  // arch and its stage — AVM-2026-0884-U07 is "upper seven of case
+  // AVM-2026-0884". Deterministic, so it cannot be handed out twice;
+  // readable aloud, which is the rule for every reference here; and it is
+  // what gets marked on the tray, so the thing in a technician's hand and
+  // the thing on the screen carry the same name. `setRef` builds it.
+  set:          { prefix: '',     shape: 'AVM-YYYY-NNNN-A00', width: 2, derived: true },
 };
+
+/**
+ * The name of one tray: its case, its arch, its stage.
+ *
+ * @param {string} caseRef   AVM-2026-0884
+ * @param {'upper'|'lower'} arch
+ * @param {number} number    the stage, 1-based
+ */
+export function setRef(caseRef, arch, number) {
+  const side = arch === 'lower' ? 'L' : 'U';
+  return `${caseRef}-${side}${String(number).padStart(2, '0')}`;
+}
 
 // ---------------------------------------------------------------------------
 // 9. Lookups

@@ -180,7 +180,7 @@ test('a case is created with a reference the portal allocates', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
+    body: { patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
   });
   assert.equal(status, 201);
   assert.match(body.ref, /^AVM-\d{4}-\d{4}$/);
@@ -192,7 +192,7 @@ test('a partner_id in the body is ignored — it comes from the session', async 
   const { body } = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
     body: {
-      patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       declaration: true,
       partner_id: 'p-northline',          // somebody filing against another partner
     },
@@ -213,7 +213,7 @@ test('a case is not raised without the dentist affirming it', async () => {
 
   const bare = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', supply_type: 'full', product: 'aligner' },
+    body: { patient_id: 'pt-1', supply_type: 'full', product: 'aligner' },
   });
   assert.equal(bare.status, 400);
   assert.match(bare.body.error, /correct and the patient has consented/i);
@@ -221,7 +221,7 @@ test('a case is not raised without the dentist affirming it', async () => {
   const made = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
     body: {
-      patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true,
+      patient_id: 'pt-1', supply_type: 'full', product: 'aligner', declaration: true,
     },
   });
   assert.equal(made.status, 201);
@@ -240,7 +240,7 @@ test('a visiting consultant says where the patient was seen', async () => {
   const made = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
     body: {
-      patient_id: 'pt-9', supply_type: 'full', product: 'aligner', declaration: true,
+      patient_id: 'pt-1', supply_type: 'full', product: 'aligner', declaration: true,
       place_of_treatment: 'Sunrise Dental, Bengaluru',
     },
   });
@@ -254,7 +254,7 @@ test('a state in the body is ignored — the lifecycle decides', async () => {
   const { body } = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
     body: {
-      patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       declaration: true,
       state: 'approved',                  // skipping straight past planning
     },
@@ -266,7 +266,7 @@ test('two cases created in the same second get different references', async () =
   const { app } = portal();
   const mk = () => call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-x', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
+    body: { patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
   });
   const [a, b] = await Promise.all([mk(), mk()]);
   assert.notEqual(a.body.ref, b.body.ref);
@@ -276,7 +276,7 @@ test('a body that is not right is refused in plain words', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'POST', '/api/cases', {
     as: 'dentist',
-    body: { patient_id: 'pt-9', supply_type: 'sideways' },
+    body: { patient_id: 'pt-1', supply_type: 'sideways' },
   });
   assert.equal(status, 400);
   assert.equal(body.error, 'Some of that is not right.');
@@ -289,7 +289,7 @@ test('Management may read a case and may not create one', async () => {
   assert.equal((await call(app, 'GET', '/api/cases', { as: 'management' })).status, 200);
   const r = await call(app, 'POST', '/api/cases', {
     as: 'management',
-    body: { patient_id: 'pt-9', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
+    body: { patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner', declaration: true },
   });
   assert.equal(r.status, 403);
   assert.match(r.body.error, /may only read cases/);
@@ -441,4 +441,89 @@ test('there is no route that writes to the audit trail', async () => {
     as: 'super', body: { action: 'invented', entity: 'case' },
   });
   assert.ok(r.status === 404 || r.status === 405);
+});
+
+// --- the chain: a record is not born alone --------------------------------
+//
+// Added 05-12-2026 after an audit found that a patient belonged to a partner
+// and to no clinician, and that a case took its patient id on trust. Both
+// were invisible: every test passed, because nothing asked.
+
+test('a case cannot name a patient who does not exist', async () => {
+  const { app } = portal();
+  const { status } = await call(app, 'POST', '/api/cases', {
+    as: 'dentist',
+    body: { patient_id: 'pt-nobody', supply_type: 'full', product: 'aligner', declaration: true },
+  });
+  assert.equal(status, 404);
+});
+
+test('a case cannot name a patient on another dentist\'s chair', async () => {
+  const { app } = portal();
+  // pt-3 is Northline's, on d-9's chair. The signed-in dentist is d-1.
+  const { status } = await call(app, 'POST', '/api/cases', {
+    as: 'dentist',
+    body: { patient_id: 'pt-3', supply_type: 'full', product: 'aligner', declaration: true },
+  });
+  // Not 403: saying "not yours" would confirm the patient exists.
+  assert.equal(status, 404);
+});
+
+test('a patient a dentist adds is admitted to their own chair', async () => {
+  const { app, store } = portal();
+  const { status, body } = await call(app, 'POST', '/api/patients', {
+    as: 'dentist',
+    body: {
+      patient_code: 'CO-777', patient_name: 'Sample Patient Z',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(status, 201);
+  const row = store._data.patients.find((p) => p.ref === body.ref);
+  assert.equal(row.dentist_id, 'd-1');
+  assert.equal(row.partner_id, 'p-coastal');     // from the chair, not the token
+});
+
+test('a partner adding a patient has to name one of its own dentists', async () => {
+  const { app } = portal();
+  const none = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      patient_code: 'CO-778', patient_name: 'Sample Patient Y',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(none.status, 400);
+  assert.match(none.body.error, /Name the treating dentist/);
+
+  // Another partner's dentist is not refused, it is not found.
+  const theirs = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-9', patient_code: 'CO-779', patient_name: 'Sample Patient X',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(theirs.status, 404);
+});
+
+test('every patient in the sample harness has a chair', async () => {
+  const { store } = portal();
+  for (const p of store._data.patients) {
+    assert.ok(p.dentist_id, `${p.ref} has no dentist`);
+    const chair = store._data.dentists.find((d) => d._id === p.dentist_id);
+    assert.ok(chair, `${p.ref} names a dentist that does not exist`);
+    assert.equal(chair.partner_id, p.partner_id,
+      `${p.ref} and its dentist disagree about the partner`);
+  }
+});
+
+test('every case agrees with its patient about the chair and the partner', async () => {
+  const { store } = portal();
+  for (const c of store._data.cases) {
+    const p = store._data.patients.find((x) => x._id === c.patient_id);
+    assert.ok(p, `${c.ref} names a patient that does not exist`);
+    assert.equal(p.dentist_id, c.dentist_id, `${c.ref} and its patient disagree about the dentist`);
+    assert.equal(p.partner_id, c.partner_id, `${c.ref} and its patient disagree about the partner`);
+  }
 });

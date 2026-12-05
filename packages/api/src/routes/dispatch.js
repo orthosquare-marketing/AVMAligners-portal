@@ -45,6 +45,26 @@ export function boxRoutes() {
         const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
         if (!theCase) return res.status(400).json({ error: 'No such case.' });
 
+        // On a white-label account the box carries the partner's brand, so
+        // it records which version of their kit it was printed from. The
+        // version, not a copy of the artwork: a reprint six months later
+        // would otherwise quietly use the current kit, and nobody could say
+        // which boxes carry the old logo.
+        const owner = await req.db.findOne('partners', { _id: theCase.partner_id });
+        let kitVersion = null;
+        if (owner?.white_label) {
+          const kit = await req.db.findOne('brand_kits', {
+            partner_id: String(owner._id), state: 'approved',
+          });
+          if (!kit) {
+            return res.status(409).json({
+              error: 'This is a white-label account with no approved brand kit. A box is not packed in a brand nobody has signed off.',
+              code: 'GUARD',
+            });
+          }
+          kitVersion = kit.version;
+        }
+
         const seq = await req.db.nextSeq(seqKey('box'));
         const now = new Date();
 
@@ -52,6 +72,7 @@ export function boxRoutes() {
           ref: makeRef('box', seq),
           partner_id: theCase.partner_id,
           case_id: String(theCase._id),
+          brand_kit_version: kitVersion,
           set_from: req.body.set_from,
           set_to: req.body.set_to,
           packaging_type: req.body.packaging_type,

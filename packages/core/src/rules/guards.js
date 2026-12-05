@@ -56,13 +56,86 @@ export const GUARDS = {
       ? allow()
       : g('The sales head has not reviewed this onboarding.'),
 
+  // Counted from the papers that were actually signed, not from two text
+  // boxes beside them.
+  //
+  // Until 05-12-2026 this read `agreement` and `nda` — free text typed into
+  // the create form — so typing the word "yes" into each took an account
+  // live with nothing signed. The portal already held the real thing all
+  // along: one `esigns` row per paper per attempt, carrying Leegality's
+  // document handle, who sent it, when it was signed and the file id of the
+  // signed PDF. The guard simply was not looking at it.
+  //
+  // Same rule as a case's records and a box's pack photograph: where a fact
+  // can be counted from the rows that exist, count it. A label beside the
+  // evidence is a second copy, and the day the two disagree is the day an
+  // account goes live on a paper nobody signed.
   documents_complete: (rec) => {
-    const need = ['gstin', 'agreement', 'nda'];
-    const missing = need.filter((k) => !rec?.[k]);
-    return missing.length === 0
+    const signed = (rec?.esigns ?? []).filter((e) => e.state === 'signed' && e.file_id);
+    const gaps = [];
+    if (!rec?.gstin) gaps.push('a GSTIN');
+    for (const paper of ['agreement', 'nda']) {
+      if (!signed.some((e) => e.paper === paper)) gaps.push(`a signed ${paper}`);
+    }
+    return gaps.length === 0
       ? allow()
-      : g(`This account cannot go live without: ${missing.join(', ')}.`);
+      : g(`This account cannot go live without: ${gaps.join(', ')}.`);
   },
+
+  // --- white label ---------------------------------------------------------
+
+  // A kit does not go for checking half-built. Named one by one rather than
+  // "incomplete", because a refusal that says which thing is missing is the
+  // difference between one round trip and five.
+  brand_assets_present: (rec) => {
+    const gaps = [];
+    if (!rec?.brand_name?.trim()) gaps.push('the brand name as it is to be printed');
+    if (!rec?.logo_file_id) gaps.push('the logo, as vector');
+    if (!rec?.artwork_file_id) gaps.push('the box artwork on our dieline');
+    if (!rec?.colours?.length) gaps.push('at least one brand colour');
+    if (!rec?.support_contact?.trim()) gaps.push('the support contact the dentist will see');
+    // A logo in one version only is the commonest thing a printer sends
+    // back: the box is white, the printed panels are not, and adapting
+    // somebody's mark without being asked is not ours to do.
+    if (!rec?.logo_reversed_file_id) gaps.push('a reversed or single-colour logo, for the panels that are not white');
+    // We print this, so somebody has to say it is theirs to print.
+    if (!rec?.rights_declared_at) gaps.push('the confirmation that these marks and fonts are theirs to give');
+    // One named approver. Three people sending different corrections is the
+    // failure that stops a press, not a missing signature.
+    if (!rec?.approver_name?.trim()) gaps.push('the one person who signs off production');
+    return gaps.length === 0
+      ? allow()
+      : g(`This kit cannot go for checking without: ${gaps.join(', ')}.`);
+  },
+
+  // Our prepress check, and the note is the evidence it happened. A pass
+  // with nothing written is somebody clicking through.
+  prepress_passed: (rec) =>
+    rec?.prepress_note?.trim()
+      ? allow()
+      : g('A prepress check is not passed without a written report.'),
+
+  // Not `proof_present`, which is the courier's proof of delivery. Guard
+  // names are one list across the whole portal, and two different proofs
+  // under one name is a consignment's rule quietly deciding whether a box
+  // of aligners can be printed.
+  brand_proof_present: (rec) =>
+    rec?.proof_file_id
+      ? allow()
+      : g('There is no digital proof to send. Upload it before asking for a printed sample.'),
+
+  sample_approved: (rec) =>
+    rec?.sample_photo_file_id
+      ? allow()
+      : g('A printed sample is approved on the sample, not on the proof. Upload the photograph of it.'),
+
+  // Nothing is made in a partner's name without an approved kit. The second
+  // gate for a white-label order: plain boxes somebody has to unpack and
+  // redo is the outcome this prevents.
+  brand_approved: (rec, ctx) =>
+    ctx?.brand_kit?.state === 'approved'
+      ? allow()
+      : g('This is a white-label account with no approved brand kit. Nothing is printed in a brand nobody has signed off.'),
 
   // --- cases and plans -----------------------------------------------------
 

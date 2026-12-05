@@ -94,8 +94,10 @@ export const Partner = model('Partner', 'partners', {
   brand_profile: { type: String, default: null },
   city: { type: String, index: true },
   gstin: { type: String, default: null },
-  agreement: { type: String, default: null },
-  nda: { type: String, default: null },
+  // The papers are not fields. They were two free-text strings, and the
+  // go-live guard read them rather than the `esigns` rows below — so an
+  // account could go live on the word "yes". A paper is a PDF uploaded
+  // against this account and a signed row that came back from Leegality.
   price_list_id: { type: String, default: null },
   credit_limit_paise: paise(),
   payment_terms_days: { type: Number, default: null },   // null until decided
@@ -189,10 +191,16 @@ export const Dentist = model('Dentist', 'dentists', {
 ]);
 
 export const Patient = model('Patient', 'patients', {
-  // The chair this patient is treated in. Carried for scope: the dentist
-  // raises the case now, so they have to be able to add the patient it is
-  // for, and scope is a filter on one collection.
-  dentist_id: { type: String, default: null, index: true },
+  // The chair this patient is treated in.
+  //
+  // Required from 05-12-2026. It was optional, and nothing filled it, which
+  // meant every patient in the portal belonged to a partner and to no
+  // clinician. That is not a tidiness point: a treating dentist's scope on
+  // patients is a filter on this field, so a patient without one is
+  // invisible to the one person who has met them — their cases listed, the
+  // patient behind each case unopenable. A patient is not born in the
+  // system; somebody's chair admits them.
+  dentist_id: { type: String, required: true, index: true },
   ...softState('patient'),
   ...PARTNER_SCOPE,
   ref: { type: String, required: true, unique: true },
@@ -227,6 +235,97 @@ export const Patient = model('Patient', 'patients', {
   erased_at: { type: Date, default: null },
 }, [
   [{ partner_id: 1, patient_code: 1 }, { unique: true }],
+]);
+
+/**
+ * A white-label partner's brand, as it goes on the box and the tray.
+ *
+ * Versioned rather than edited. A partner changes its logo, and the boxes
+ * printed last month were printed from the old one — so approving a new
+ * version supersedes the last, and a box records which version it was
+ * printed from. Without that, a reprint six months later quietly uses the
+ * current kit and nobody can say which boxes carry the old mark.
+ *
+ * The fields are the packaging trade's: a vector logo, Pantone codes beside
+ * the CMYK values, the exact text to be printed, and the artwork placed on
+ * our dieline. The gates it passes are theirs too — see the `brand_kit`
+ * lifecycle in the spine.
+ */
+export const BrandKit = model('BrandKit', 'brand_kits', {
+  ...softState('brand_kit'),
+  ...PARTNER_SCOPE,
+  version: { type: Number, required: true, default: 1 },
+  // The brand name exactly as it is to be printed. Not the account's name:
+  // an account is "Coastal Dental Supplies Pvt Ltd" and the box says
+  // "Coastal Clear".
+  brand_name: { type: String, required: true },
+  // Vector. The guard refuses a kit that has none.
+  logo_file_id: { type: String, default: null },
+  // A second logo for where the first will not read.
+  //
+  // Added after looking at how brands are actually handed to printers: the
+  // commonest thing a supplier has to send back is a logo that exists in
+  // one version only. Our box is white, but the printed areas are not all
+  // white, and a full-colour mark on a dark panel either disappears or has
+  // to be adapted — and adapting somebody's logo without being asked is the
+  // other thing suppliers are told never to do.
+  logo_reversed_file_id: { type: String, default: null },
+  // How small it may go, and how much space it must keep around it. Held as
+  // the partner states them, in millimetres, because they are rules about
+  // their mark and not ours to invent.
+  logo_min_mm: { type: Number, default: null },
+  logo_clear_space_mm: { type: Number, default: null },
+  // What must never be done to it: stretched, recoloured, rotated.
+  logo_prohibited: { type: String, default: null },
+  // The dieline we issued, so the artwork can be checked against the
+  // template it was supposed to be drawn on.
+  dieline_file_id: { type: String, default: null },
+  artwork_file_id: { type: String, default: null },
+  proof_file_id: { type: String, default: null },
+  sample_photo_file_id: { type: String, default: null },
+  // Brand-critical colours. A Pantone code is the only thing that survives a
+  // press; CMYK is what it is approximated by when it has to be.
+  colours: {
+    type: [{
+      _id: false,
+      name: { type: String, required: true },
+      pantone: { type: String, default: null },
+      cmyk: { type: String, default: null },
+    }],
+    default: [],
+  },
+  // The lines printed on the box: address, website, support number, any
+  // regulatory wording. Held as given, because they are printed as given.
+  text_lines: { type: [String], default: [] },
+  // What the dentist sees and rings. Ours never appears on a white-label
+  // account.
+  support_contact: { type: String, default: null },
+  // The partner's confirmation that the marks, fonts and images it has
+  // given us are theirs to give.
+  //
+  // We print this. A logo supplied by a partner that turns out to be
+  // somebody else's is our press run and our name on the box, so the
+  // declaration is kept with who made it and when — the same shape as every
+  // other declaration in this portal.
+  rights_declared_by: { type: String, default: null },
+  rights_declared_at: { type: Date, default: null },
+
+  // The one person who signs off production.
+  //
+  // The failure this prevents is not a missing approval; it is three people
+  // sending different corrections and the press not knowing which is final.
+  // One named approver, given by the partner, and the sign-off is theirs.
+  approver_name: { type: String, default: null },
+  approver_contact: { type: String, default: null },
+
+  // The prepress report, in words the partner can act on.
+  prepress_note: { type: String, default: null },
+  rejected_reason: { type: String, default: null },
+  approved_at: { type: Date, default: null },
+  approved_by: { type: String, default: null },
+}, [
+  [{ partner_id: 1, version: -1 }],
+  [{ partner_id: 1, state: 1 }],
 ]);
 
 // --- leads and sales ------------------------------------------------------
@@ -416,9 +515,54 @@ export const PrintOrder = model('PrintOrder', 'print_orders', {
   type: { type: String, enum: ['new', 'refinement', 'remake'], required: true },
   needed_by: { type: Date, index: true },
   urgency: { type: String, enum: ['normal', 'urgent'], default: 'normal' },
-  sets_made: { type: Number, default: 0 },
+  // `sets_made` was a stored count of rows that did not exist. The rows
+  // exist now, in `sets`, so the figure is counted from them.
 }, [
   [{ state: 1, needed_by: 1 }],                // the production schedule
+]);
+
+/**
+ * One aligner set: one tray, one arch, one stage of one case.
+ *
+ * Added 05-12-2026. The factory made these, scanned them at every station
+ * and passed or rejected them, and the portal had no record of one. A set
+ * was a number range on its parents and a free-text string on two register
+ * rows, so nothing could answer which order a set belonged to, or whether
+ * every set in an order had been scanned, or which box a rejected one went
+ * into.
+ *
+ * The rows come into existence when the print order is raised: the order
+ * says "upper 4 to 18" and the fifteen rows appear, planned and unmade. From
+ * then on "how many sets does this order cover" is counted rather than kept,
+ * which is why `sets_made` is gone from the order.
+ */
+export const AlignerSet = model('AlignerSet', 'sets', {
+  ...softState('set'),
+  // No partner and no dentist on a tray, deliberately, for the same reason
+  // the print order carries neither: the floor is told which case it is
+  // making, not whose money is behind it. The case is the way through to
+  // both for anybody who may see them.
+  ...TRACE,
+  // Its case, its arch and its stage: AVM-2026-0884-U07. Not a sequence of
+  // its own — this is the name the floor says, and the name marked on the
+  // tray, so the thing in a technician's hand and the thing on the screen
+  // match.
+  ref: { type: String, required: true, unique: true },
+  print_order_id: { type: String, required: true, index: true },
+  arch: { type: String, enum: ['upper', 'lower'], required: true },
+  // The stage within the arch. Not unique on its own: upper 7 and lower 7
+  // are two different trays.
+  number: { type: Number, required: true },
+  // How many times this tray has been made. A remake is the same set coming
+  // round again, so the count lives here rather than in a second record that
+  // would have to be tied back to this one.
+  made_count: { type: Number, default: 0 },
+  rejected_reason: { type: String, default: null },
+}, [
+  [{ print_order_id: 1, arch: 1, number: 1 }, { unique: true }],
+  [{ case_id: 1, state: 1 }],                  // the case's trays
+  // No index on batch_id here: TRACE already declares one, and asking
+  // MongoDB to build the same index twice is an error rather than a no-op.
 ]);
 
 export const Batch = model('Batch', 'batches', {
@@ -509,6 +653,11 @@ export const Box = model('Box', 'boxes', {
   set_from: { type: Number, required: true },
   set_to: { type: Number, required: true },
   packaging_type: { type: String, required: true },
+  // Which version of the partner's brand this box was printed from, on a
+  // white-label account. The version and not a copy of the artwork: a
+  // reprint six months later would otherwise quietly use the current kit,
+  // and nobody could say which boxes carry the old logo.
+  brand_kit_version: { type: Number, default: null },
   pack_photo: { type: String, default: null },
   weight_grams: { type: Number, default: null },
   waybill: { type: String, default: null, index: true },
@@ -742,7 +891,7 @@ export const FileRecord = model('FileRecord', 'files', {
 // here is a model no route can reach, and it fails as "No model for files"
 // a long way from the omission.
 export const ALL_RECORDS = {
-  User, Partner, Dentist, Patient, Lead, Case, Plan, PrintOrder, Batch,
+  User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord,

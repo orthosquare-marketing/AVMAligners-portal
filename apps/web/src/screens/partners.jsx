@@ -16,7 +16,7 @@
 
 import React, { useEffect, useState } from 'react';
 
-import { get, post } from '../api.js';
+import { get, post, uploadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
@@ -31,9 +31,306 @@ const typeName = (v) => t(TYPE_KEY[v] ?? '', v ?? '—');
 
 const rupees = (paise) => (paise === MASK ? MASK : formatMoney(paise));
 
-/** The three documents an account cannot go live without. */
-const PAPERS = ['gstin', 'agreement', 'nda'];
-const papersMissing = (p) => PAPERS.filter((k) => !p?.[k]);
+/**
+ * What an account still needs before it can go live, counted the same way
+ * the server counts it: a GSTIN, and a signed agreement and NDA with the
+ * signed PDF behind each. Two text fields used to stand in for the papers
+ * here and in the guard, so a screen could show an account ready to go live
+ * on the strength of a word somebody typed.
+ */
+const signedPaper = (p, paper) => (p?.esigns ?? []).some(
+  (e) => e.paper === paper && e.state === 'signed' && e.file_id,
+);
+const paperOut = (p, paper) => (p?.esigns ?? []).some(
+  (e) => e.paper === paper && e.state === 'sent',
+);
+const papersMissing = (p) => [
+  ...(p?.gstin ? [] : ['gstin']),
+  ...['agreement', 'nda'].filter((paper) => !signedPaper(p, paper)),
+];
+
+
+// ---------------------------------------------------------------------------
+// The brand a white-label partner is known by
+// ---------------------------------------------------------------------------
+//
+// The box is ours and it is white. What goes on it is theirs: the logo, the
+// name as it should be printed, the lines of detail, and the artwork placed
+// on the template we issue. This screen is how that is collected, which is
+// the whole reason it exists — the information has to come from somewhere,
+// and asking for it over email is how a logo arrives as a screenshot.
+//
+// Every refusal here is the server's own sentence. The screen never decides
+// whether something is good enough to print.
+
+const GATES = ['draft', 'prepress', 'proof', 'sample', 'approved'];
+
+/** What is still needed, in the words the guard would use. */
+function stillNeeded(kit) {
+  if (!kit) return [];
+  const left = [];
+  if (!kit.brand_name?.trim()) left.push(t('ui.needBrandName'));
+  if (!kit.logo_file_id) left.push(t('ui.needLogo'));
+  if (!kit.artwork_file_id) left.push(t('ui.needArtwork'));
+  if (!kit.colours?.length) left.push(t('ui.needColour'));
+  if (!kit.support_contact?.trim()) left.push(t('ui.needSupport'));
+  if (!kit.logo_reversed_file_id) left.push(t('ui.needReversedLogo'));
+  if (!kit.rights_declared_at) left.push(t('ui.needRights'));
+  if (!kit.approver_name?.trim()) left.push(t('ui.needApprover'));
+  return left;
+}
+
+function BrandKit({ partner, mayBuild, onChanged }) {
+  const [kit, setKit] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState(null);
+
+  async function load() {
+    try {
+      const out = await get(`/partners/${partner.ref}/brand`);
+      setKit(out.current);
+      setHistory(out.history ?? []);
+      setForm(out.current ? {
+        brand_name: out.current.brand_name ?? '',
+        support_contact: out.current.support_contact ?? '',
+        approver_name: out.current.approver_name ?? '',
+        colour: '',
+        pantone: '',
+        line: '',
+      } : null);
+    } catch (e) { setRefusal(e.message); }
+  }
+
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [partner.ref]);
+
+  const act = async (fn) => {
+    setBusy(true); setRefusal(null);
+    try { await fn(); await load(); onChanged?.(); }
+    catch (e) { setRefusal(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const save = (patch) => act(() => post(`/partners/${partner.ref}/brand/${kit.version}`, patch));
+  const moveTo = (to, reason) => act(
+    () => post(`/partners/${partner.ref}/brand/${kit.version}/state`, { to, reason }),
+  );
+
+  const send = (kind, field) => async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await act(async () => {
+      const up = await uploadFile(
+        `/files?kind=${kind}&of=${encodeURIComponent(partner._id ?? partner.id ?? '')}`,
+        file,
+      );
+      await post(`/partners/${partner.ref}/brand/${kit.version}`, { [field]: up._id });
+    });
+    e.target.value = '';
+  };
+
+  if (!partner.white_label) return null;
+
+  const needed = stillNeeded(kit);
+  const editable = kit && !['approved', 'superseded'].includes(kit.state);
+
+  return (
+    <section className="step mt">
+      <h3>{t('ui.theirBrand')}</h3>
+      <p className="hint">{t('ui.theirBrandExplained')}</p>
+
+      {!kit && mayBuild && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => act(() => post(`/partners/${partner.ref}/brand`, {
+            brand_name: partner.name, support_contact: null,
+          }))}
+        >
+          {t('ui.startBrandKit')}
+        </button>
+      )}
+
+      {kit && (
+        <>
+          <p>
+            {/* `t` takes a fallback, not a substitution — composed here
+                rather than inventing a placeholder the helper cannot fill. */}
+            <strong>{t('col.version')} {kit.version}</strong>
+            {' · '}{state(kit.state)}
+          </p>
+
+          {/* Where it has got to, and what is holding it. A control the
+              server would refuse is disabled with the reason beside it. */}
+          <ol className="gates">
+            {GATES.map((g) => (
+              <li key={g} className={GATES.indexOf(kit.state) >= GATES.indexOf(g) ? 'done' : ''}>
+                {state(g)}
+              </li>
+            ))}
+          </ol>
+
+          {needed.length > 0 && (
+            <p className="hint">{t('ui.stillNeeded')} {needed.join(' · ')}</p>
+          )}
+
+          {editable && mayBuild && form && (
+            <>
+              <Field label={t('ui.brandNameAsPrinted')} htmlFor="bk-name">
+                <input
+                  id="bk-name"
+                  value={form.brand_name}
+                  onChange={(e) => setForm({ ...form, brand_name: e.target.value })}
+                  onBlur={() => form.brand_name.trim() && form.brand_name !== kit.brand_name
+                    && save({ brand_name: form.brand_name.trim() })}
+                />
+              </Field>
+
+              <Field label={t('ui.supportTheDentistSees')} htmlFor="bk-support" hint={t('ui.supportHint')}>
+                <input
+                  id="bk-support"
+                  value={form.support_contact}
+                  onChange={(e) => setForm({ ...form, support_contact: e.target.value })}
+                  onBlur={() => form.support_contact.trim() !== (kit.support_contact ?? '')
+                    && save({ support_contact: form.support_contact.trim() || null })}
+                />
+              </Field>
+
+              <Field label={t('ui.logoVectorOnly')} htmlFor="bk-logo" hint={t('ui.logoHint')}>
+                <input id="bk-logo" type="file" onChange={send('brand_logo', 'logo_file_id')} />
+              </Field>
+
+              <Field label={t('ui.logoReversed')} htmlFor="bk-logo-rev" hint={t('ui.logoReversedHint')}>
+                <input id="bk-logo-rev" type="file" onChange={send('brand_logo', 'logo_reversed_file_id')} />
+              </Field>
+
+              <Field label={t('ui.artworkOnTemplate')} htmlFor="bk-art" hint={t('ui.artworkHint')}>
+                <input id="bk-art" type="file" onChange={send('brand_artwork', 'artwork_file_id')} />
+              </Field>
+
+              <Field label={t('ui.brandColour')} htmlFor="bk-colour" hint={t('ui.pantoneHint')}>
+                <div className="row">
+                  <input
+                    id="bk-colour"
+                    placeholder={t('ui.colourName')}
+                    value={form.colour}
+                    onChange={(e) => setForm({ ...form, colour: e.target.value })}
+                  />
+                  <input
+                    placeholder={t('ui.pantoneCode')}
+                    value={form.pantone}
+                    onChange={(e) => setForm({ ...form, pantone: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !form.colour.trim()}
+                    onClick={() => save({
+                      colours: [...(kit.colours ?? []),
+                        { name: form.colour.trim(), pantone: form.pantone.trim() || null }],
+                    }).then(() => setForm({ ...form, colour: '', pantone: '' }))}
+                  >
+                    {t('ui.add')}
+                  </button>
+                </div>
+              </Field>
+
+              {kit.colours?.length > 0 && (
+                <p className="hint">
+                  {kit.colours.map((c) => `${c.name}${c.pantone ? ` · ${c.pantone}` : ''}`).join(' · ')}
+                </p>
+              )}
+
+              <Field label={t('ui.linesOnTheBox')} htmlFor="bk-line" hint={t('ui.linesHint')}>
+                <div className="row">
+                  <input
+                    id="bk-line"
+                    value={form.line}
+                    onChange={(e) => setForm({ ...form, line: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !form.line.trim()}
+                    onClick={() => save({
+                      text_lines: [...(kit.text_lines ?? []), form.line.trim()],
+                    }).then(() => setForm({ ...form, line: '' }))}
+                  >
+                    {t('ui.add')}
+                  </button>
+                </div>
+              </Field>
+
+              {kit.text_lines?.length > 0 && (
+                <ul className="hint">
+                  {kit.text_lines.map((l) => <li key={l}>{l}</li>)}
+                </ul>
+              )}
+
+              <Field label={t('ui.whoSignsOff')} htmlFor="bk-approver" hint={t('ui.whoSignsOffHint')}>
+                <input
+                  id="bk-approver"
+                  value={form.approver_name ?? ''}
+                  onChange={(e) => setForm({ ...form, approver_name: e.target.value })}
+                  onBlur={() => (form.approver_name ?? '').trim() !== (kit.approver_name ?? '')
+                    && save({ approver_name: (form.approver_name ?? '').trim() || null })}
+                />
+              </Field>
+
+              {/* We print this. Somebody has to say it is theirs to print. */}
+              <div className="field check">
+                <label htmlFor="bk-rights">
+                  <input
+                    id="bk-rights"
+                    type="checkbox"
+                    checked={Boolean(kit.rights_declared_at)}
+                    disabled={busy || Boolean(kit.rights_declared_at)}
+                    onChange={() => save({ rights_declared: true })}
+                  />
+                  {' '}{t('ui.rightsDeclared')}
+                </label>
+              </div>
+            </>
+          )}
+
+          <div className="row mt">
+            {kit.state === 'draft' && (
+              <button
+                type="button"
+                disabled={busy || needed.length > 0}
+                title={needed.length ? needed.join(' · ') : undefined}
+                onClick={() => moveTo('prepress')}
+              >
+                {t('ui.sendForPrepress')}
+              </button>
+            )}
+            {kit.state === 'proof' && (
+              <button type="button" disabled={busy} onClick={() => moveTo('sample')}>
+                {t('ui.approveProof')}
+              </button>
+            )}
+            {kit.state === 'sample' && (
+              <button type="button" disabled={busy} onClick={() => moveTo('approved')}>
+                {t('ui.approveSample')}
+              </button>
+            )}
+          </div>
+
+          {kit.prepress_note && <p className="hint">{kit.prepress_note}</p>}
+          {kit.rejected_reason && <p className="hint">{kit.rejected_reason}</p>}
+
+          {history.length > 1 && (
+            <p className="hint">
+              {t('ui.earlierVersions')} {history.filter((h) => h.version !== kit.version)
+                .map((h) => `v${h.version}`).join(', ')}
+            </p>
+          )}
+        </>
+      )}
+
+      <Refusal>{refusal}</Refusal>
+    </section>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // M05 · Channel partner accounts
@@ -310,11 +607,19 @@ export function Onboarding({ me }) {
   );
 }
 
-/** The fields a new account starts with. Type cannot be changed afterwards. */
+/**
+ * Stage one: enough to have an account to talk about.
+ *
+ * It used to ask for everything at once, including the agreement and the NDA
+ * as text boxes. Empanelment does not happen in one sitting — preliminary
+ * details, then terms discussed, then the papers drawn up, then signed — and
+ * a form that demands all of it on day one is a form people fill with
+ * placeholders. The rest is added at its own stage, by whoever owns it.
+ */
 function AddPartner({ onDone, onCancel }) {
   const [form, setForm] = useState({
     name: '', type: 'channel_partner', white_label: false, territory: '', city: '',
-    gstin: '', agreement: '', nda: '', brand_profile: '', supply_type_default: 'full',
+    gstin: '', brand_profile: '', supply_type_default: 'full',
   });
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState(null);
@@ -354,8 +659,6 @@ function AddPartner({ onDone, onCancel }) {
         territory: form.territory.trim(),
         city: form.city.trim() || undefined,
         gstin: form.gstin.trim() || null,
-        agreement: form.agreement.trim() || null,
-        nda: form.nda.trim() || null,
         brand_profile: form.brand_profile.trim() || null,
         supply_type_default: form.supply_type_default,
         from_lead: fromLead || undefined,
@@ -439,20 +742,16 @@ function AddPartner({ onDone, onCancel }) {
         <p className="hint">{t('ui.whiteLabelExplained')}</p>
       </div>
 
-      {/* The three the account cannot go live without. They can be filled in
-          later — an onboarding is allowed to be incomplete, which is the
-          whole reason the state exists. */}
-      <Field label={t('col.gstin')} htmlFor="p-gstin" hint={t('ui.neededToGoLive')}>
+      {/* The GSTIN often arrives after the account is opened, so it is
+          optional here and correctable for the life of the account. The
+          agreement and the NDA are not fields at all: they are PDFs uploaded
+          against the account and signed through Leegality, at their own
+          stage. */}
+      <Field label={t('col.gstin')} htmlFor="p-gstin" hint={t('ui.gstinLater')}>
         <input id="p-gstin" value={form.gstin} onChange={set('gstin')} />
       </Field>
 
-      <Field label={t('col.agreement')} htmlFor="p-agreement" hint={t('ui.neededToGoLive')}>
-        <input id="p-agreement" value={form.agreement} onChange={set('agreement')} />
-      </Field>
-
-      <Field label={t('col.nda')} htmlFor="p-nda" hint={t('ui.neededToGoLive')}>
-        <input id="p-nda" value={form.nda} onChange={set('nda')} />
-      </Field>
+      <p className="hint">{t('ui.papersComeLater')}</p>
 
       {form.white_label && (
         <Field label={t('col.brand_profile')} htmlFor="p-brand">
@@ -555,8 +854,20 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
               <div><dt>{t('col.city')}</dt><dd>{p?.city ?? '—'}</dd></div>
               <div><dt>{t('col.supply')}</dt><dd>{p?.supply_type_default === 'phased' ? t('ui.phasedSupply') : t('ui.fullSupply')}</dd></div>
               <div><dt>{t('col.gstin')}</dt><dd>{p?.gstin ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
-              <div><dt>{t('col.agreement')}</dt><dd>{p?.agreement ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
-              <div><dt>{t('col.nda')}</dt><dd>{p?.nda ?? <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              {['agreement', 'nda'].map((paper) => (
+                <div key={paper}>
+                  <dt>{t(`col.${paper}`)}</dt>
+                  <dd>
+                    {signedPaper(p, paper)
+                      ? t('ui.paperSigned')
+                      : (
+                        <span className="muted">
+                          {paperOut(p, paper) ? t('ui.paperOut') : t('ui.notYet')}
+                        </span>
+                      )}
+                  </dd>
+                </div>
+              ))}
             </dl>
             {mayEdit && (
               <div className="row">
@@ -567,6 +878,12 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
             )}
           </>
         )}
+
+      {/* The brand, on a white-label account. Shown here rather than on its
+          own screen because it is part of getting the account ready: an
+          account whose boxes cannot be printed is not ready, whatever its
+          papers say. */}
+      <BrandKit partner={p} mayBuild={mayEdit} onChanged={() => onChanged(null)} />
 
       {/* 2 · the review */}
       <div className="step mt">
@@ -678,19 +995,31 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
   );
 }
 
-/** Correcting an onboarding. Everything but the type, which is fixed. */
+/**
+ * Correcting an account, at any point in its life.
+ *
+ * This used to be refused outright the moment the account left onboarding,
+ * which meant a legal name could never be corrected and a GSTIN that arrived
+ * after registration could never be recorded. Now each field has an owner:
+ * the desk keeps the details right, the program head decides what the
+ * account is, and the terms go through Accounts. A change to a live account
+ * says why, and the trail names who made it.
+ */
 function EditOnboarding({ partner, busy, onSave, onCancel }) {
   const [form, setForm] = useState({
     name: partner?.name ?? '',
     territory: partner?.territory ?? '',
     city: partner?.city ?? '',
     gstin: partner?.gstin ?? '',
-    agreement: partner?.agreement ?? '',
-    nda: partner?.nda ?? '',
     brand_profile: partner?.brand_profile ?? '',
     supply_type_default: partner?.supply_type_default ?? 'full',
     white_label: Boolean(partner?.white_label),
+    // Why it is changing. Required once the account is live, because a
+    // correction to something other people are already working from has to
+    // say what it is for.
+    reason: '',
   });
+  const live = partner?.state && partner.state !== 'in_onboarding';
 
   const set = (k) => (e) => setForm({
     ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
@@ -706,11 +1035,10 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
           territory: form.territory.trim(),
           city: form.city.trim() || null,
           gstin: form.gstin.trim() || null,
-          agreement: form.agreement.trim() || null,
-          nda: form.nda.trim() || null,
           brand_profile: form.brand_profile.trim() || null,
           supply_type_default: form.supply_type_default,
           white_label: form.white_label,
+          reason: form.reason.trim() || undefined,
         });
       }}
     >
@@ -740,17 +1068,24 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
         </label>
       </div>
 
+      <Field
+        label={t('ui.whyChanging')}
+        htmlFor="e-reason"
+        hint={live ? t('ui.whyChangingLive') : t('ui.whyChangingDraft')}
+      >
+        <input
+          id="e-reason"
+          required={Boolean(live)}
+          minLength={live ? 5 : 0}
+          value={form.reason}
+          onChange={set('reason')}
+        />
+      </Field>
+
       <Field label={t('col.gstin')} htmlFor="e-gstin">
         <input id="e-gstin" value={form.gstin} onChange={set('gstin')} />
       </Field>
 
-      <Field label={t('col.agreement')} htmlFor="e-agreement">
-        <input id="e-agreement" value={form.agreement} onChange={set('agreement')} />
-      </Field>
-
-      <Field label={t('col.nda')} htmlFor="e-nda">
-        <input id="e-nda" value={form.nda} onChange={set('nda')} />
-      </Field>
 
       {form.white_label && (
         <Field label={t('col.brand_profile')} htmlFor="e-brand">

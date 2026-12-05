@@ -16,6 +16,22 @@ import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { seqKey, REFS } from '../packages/core/src/index.js';
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 
+/** Papers actually signed, which is what the go-live guard counts now. A
+ *  partner with none of these cannot be made live however complete the rest
+ *  of the record looks. */
+const signedPapers = (papers, who = 'u-05') => papers.map((paper) => ({
+  paper,
+  document_id: `doc-${paper}`,
+  state: 'signed',
+  sent_at: new Date('2026-11-20'),
+  sent_by: who,
+  signed_at: new Date('2026-11-22'),
+  signed_by_name: 'Sample Signatory',
+  file_id: `f-${paper}`,
+  sandbox: true,
+}));
+
+
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
 process.env.BCRYPT_COST ??= '8';
 
@@ -96,19 +112,19 @@ const store = memoryStore({
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
       white_label: false, territory: 'south', city: 'Chennai', state: 'live',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
       credit_limit_paise: 50000000, created_at: new Date('2026-10-02'), created_by: 'u-06' },
     { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental', type: 'distributor',
       white_label: false, territory: 'north', city: 'Delhi', state: 'live',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', esigns: signedPapers(['agreement', 'nda']),
       credit_limit_paise: 30000000, created_at: new Date('2026-10-01'), created_by: 'u-06' },
     { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', type: 'channel_partner',
       white_label: true, territory: 'West', city: 'Pune', state: 'in_onboarding',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', esigns: signedPapers(['agreement']),
       credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },
     { _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest', type: 'oem',
       white_label: true, territory: 'West', city: 'Mumbai', state: 'in_onboarding',
-      reviewed_by: null, gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
+      reviewed_by: null, gstin: '27CCCCC0000C1Z5', esigns: signedPapers(['agreement', 'nda']),
       credit_limit_paise: 0, created_at: new Date('2026-11-14'), created_by: 'u-06' },
     // Reviewed, complete, and proposed by the program head: Admin's step.
     // Without one of these in the sample set, the fourth step of the
@@ -116,7 +132,7 @@ const store = memoryStore({
     { _id: 'p-aligno', ref: 'CP-0005', name: 'Aligno Dental Depot', type: 'distributor',
       white_label: false, territory: 'West', city: 'Nashik', state: 'proposed',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-      gstin: '27EEEEE0000E1Z5', agreement: 'ag-5', nda: 'nda-5',
+      gstin: '27EEEEE0000E1Z5', esigns: signedPapers(['agreement', 'nda']),
       state_changed_at: new Date('2026-11-30'), state_changed_by: 'u-20',
       credit_limit_paise: 0, created_at: new Date('2026-11-18'), created_by: 'u-06' },
   ],
@@ -156,7 +172,7 @@ const store = memoryStore({
       patient_name: null, date_of_birth: null, guardian_name: null,
       consent: true, state: 'erased', erased_at: new Date('2026-11-28'),
       created_at: new Date(), created_by: 'u-07' },
-    { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', patient_code: 'NL-001',
+    { _id: 'pt-3', ref: 'PT-000003', partner_id: 'p-northline', dentist_id: 'd-9', patient_code: 'NL-001',
       patient_name: 'Sample Patient C', date_of_birth: new Date('1982-09-03'),
       consent: true, state: 'active', created_at: new Date(), created_by: 'u-08' },
   ],
@@ -317,15 +333,15 @@ const store = memoryStore({
   ],
   files: [],
   quality_results: [
-    { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'S-0041', result: 'reject',
+    { _id: 'q-1', at: new Date('2026-11-28'), set_id: 'set-u1', set_ref: 'AVM-2026-0869-U01', result: 'reject',
       defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
       actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
       created_by: 'u-15', release: '0.1.0-dev' },
-    { _id: 'q-2', at: new Date('2026-11-28'), set_id: 'S-0042', result: 'reject',
+    { _id: 'q-2', at: new Date('2026-11-28'), set_id: 'set-u2', set_ref: 'AVM-2026-0869-U02', result: 'reject',
       defect: 'sharp edge, distal of 16', batch_id: 'bt-1', case_id: 'c-869',
       actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
       created_by: 'u-15', release: '0.1.0-dev' },
-    { _id: 'q-3', at: new Date('2026-11-29'), set_id: 'S-0043', result: 'pass',
+    { _id: 'q-3', at: new Date('2026-11-29'), set_id: 'set-u3', set_ref: 'AVM-2026-0869-U03', result: 'pass',
       batch_id: 'bt-1', case_id: 'c-869',
       actor_id: 'u-15', actor_role: 'quality', actor_name: 'Quality Check',
       created_by: 'u-15', release: '0.1.0-dev' },
@@ -337,7 +353,7 @@ const store = memoryStore({
       created_by: 'u-12', release: '0.1.0-dev' },
   ],
   station_scans: [
-    { _id: 'ss-1', at: new Date('2026-11-28'), set_id: 'S-0041', station: 'trim-1',
+    { _id: 'ss-1', at: new Date('2026-11-28'), set_id: 'set-u1', set_ref: 'AVM-2026-0869-U01', station: 'trim-1',
       machine_id: 'm-t1', machine_software_version: '2.1.4',
       work_instruction: 'WI-014', work_instruction_version: '3',
       batch_id: 'bt-1', case_id: 'c-869', lot_ids: ['l-b'],
@@ -360,8 +376,33 @@ const store = memoryStore({
   ],
   print_orders: [
     { _id: 'po-a', case_id: 'c-869', plan_id: 'pl-3', arch: 'both', set_from: 1, set_to: 18,
-      type: 'new', urgency: 'normal', sets_made: 0, state: 'scheduled',
+      type: 'new', urgency: 'normal', state: 'scheduled',
       needed_by: new Date('2026-12-04'), created_at: new Date(), created_by: 'u-13' },
+  ],
+  // The trays that order covers. The scans and quality results below name
+  // these: `set_id` used to be a free string pointing at nothing.
+  sets: ['upper', 'lower'].flatMap((arch) => Array.from({ length: 18 }, (_, i) => ({
+    _id: `set-${arch[0]}${i + 1}`,
+    ref: `AVM-2026-0869-${arch === 'upper' ? 'U' : 'L'}${String(i + 1).padStart(2, '0')}`,
+    print_order_id: 'po-a',
+    case_id: 'c-869',
+    plan_id: 'pl-3',
+    arch,
+    number: i + 1,
+    made_count: i < 3 ? 1 : 0,
+    state: i < 3 ? 'printed' : 'planned',
+    created_at: new Date(), created_by: 'u-13',
+  }))),
+  // A white-label account with its brand halfway through, so the screen
+  // has the real thing to show rather than an empty panel.
+  brand_kits: [
+    { _id: 'bk-1', partner_id: 'p-dentique', version: 1, state: 'draft',
+      brand_name: 'Dentique Clear',
+      support_contact: '+91 90000 11111',
+      logo_file_id: null, artwork_file_id: null,
+      colours: [{ name: 'Coastal blue', pantone: '2935 C' }],
+      text_lines: ['Dentique Clear, Pune 411001', 'care@dentiqueclear.example'],
+      created_at: new Date(), created_by: 'u-05' },
   ],
   goods_receipts: [],
   boxes: [

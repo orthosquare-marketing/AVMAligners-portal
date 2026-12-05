@@ -66,21 +66,48 @@ export function qualityRoutes() {
         const batch = await req.db.findOne('batches', { _id: req.body.batch_id });
         if (!batch) return res.status(400).json({ error: 'No such batch.' });
 
+        // The tray being judged has to exist, and has to be on the order
+        // this batch is working. A result is permanent evidence: a pass
+        // recorded against a set nobody can find is worse than no result.
+        const tray = await req.db.findOne('sets', {
+          $or: [{ _id: req.body.set_id }, { ref: req.body.set_id }],
+        });
+        if (!tray) return res.status(400).json({ error: 'No such set.' });
+        if (String(tray.print_order_id) !== String(batch.print_order_id)) {
+          return res.status(409).json({
+            error: `Set ${tray.ref} belongs to a different print order.`,
+            code: 'GUARD',
+          });
+        }
+
         const written = await req.db.insert('quality_results', {
           at: new Date(),
-          set_id: req.body.set_id,
+          set_id: String(tray._id),
+          set_ref: tray.ref,
           result: req.body.result,
           defect: req.body.defect ?? null,
           reason: req.body.reason ?? null,
           batch_id: String(batch._id),
           case_id: batch.case_id ?? null,
           lot_ids: batch.lot_ids ?? [],
-          set_ids: [req.body.set_id],
+          set_ids: [String(tray._id)],
           actor_id: req.user.id,
           actor_role: req.user.role,
           actor_name: req.user.name,
           created_by: req.user.id,
           release: req.release,
+        });
+
+        // The tray's own state follows its result. A pass makes it checked;
+        // a reject makes it rejected, with the defect named, and a remake
+        // brings this same set round again rather than inventing a new one.
+        await req.db.update('sets', { _id: tray._id }, {
+          state: req.body.result === 'pass' ? 'checked' : 'rejected',
+          rejected_reason: req.body.result === 'pass' ? null : (req.body.defect ?? null),
+          state_changed_at: new Date(),
+          state_changed_by: req.user.id,
+          updated_at: new Date(),
+          updated_by: req.user.id,
         });
 
         // A reject bumps the batch's count. The count is a convenience on the
