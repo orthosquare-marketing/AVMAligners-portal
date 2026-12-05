@@ -40,7 +40,7 @@ cases, approval, production, quality, stock, dispatch, money, support.
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
-**Modules** (25) — what appears in the menu. Each belongs to one area and
+**Modules** (26) — what appears in the menu. Each belongs to one area and
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
@@ -275,7 +275,7 @@ a reason.
 
 ## The registers
 
-12 append-only registers. Nothing edits or deletes a register row, and
+13 append-only registers. Nothing edits or deletes a register row, and
 there is no route that could.
 
 | | |
@@ -292,6 +292,7 @@ there is no route that could.
 | R10 | Receipts |
 | R11 | Document issues |
 | R12 | Release log |
+| R13 | Aligner credit |
 
 They are what the portal answers hard questions from. "Which cases used this
 lot" and "what went into this case" are both answered from the registers
@@ -343,8 +344,9 @@ a price change next month must not alter what an invoice already says.
 | M23 | Statements | money |
 | M24 | Tickets | support |
 | M25 | Controlled documents | quality |
+| M26 | Aligner credit | money |
 
-All twenty-five are built. M03 is a list with nothing to press, because the
+All of them are built. M03 is a list with nothing to press, because the
 audit trail is append-only and that is the point of it.
 
 ## The rule the factory exists to protect
@@ -354,6 +356,70 @@ is checked at the plan, at the print order and at the batch, because a single
 check is a single thing to forget. The approval itself is a register row with
 the approver's name, their registration number, and a fingerprint of exactly
 what they approved.
+
+## The two gates before a tray is made
+
+Decided 05-12-2026. There are two permissions, and they answer different
+questions:
+
+| | who | what it says |
+|---|---|---|
+| the seal | the treating dentist | this treatment is right for this patient |
+| the release | the channel partner | these sets are paid for, make them |
+
+Neither stands in for the other. A dentist cannot commit somebody else's
+money; a channel partner has no business approving a treatment plan. Before
+this, a case went to production on the seal alone, and the factory could make
+forty sets nobody had agreed to buy.
+
+`approved → in_production` therefore needs two guards, `plan_approved` and
+`partner_released`.
+
+## Aligner credit
+
+A partner does not buy cases, it buys aligners. It pays for a block at a rate
+it negotiated — the rate differs per deal and nothing in the code assumes one
+— and draws sets against it. When the block is gone, nothing more is made.
+
+One aligner is one tray for one arch. A set is two trays where both arches
+are treated and one where only one is, so the arithmetic follows the arch and
+not the word "set": a single-arch case billed as if it were two would charge
+the partner double, every case, quietly. `rules/credit.js`.
+
+**The balance is never stored.** It is the sum of the rows in R13, counted
+when somebody asks. A stored balance is a second copy of a figure that
+already exists, and a second copy drifts — a debit written where the balance
+update failed, a correction applied twice, a restore from a backup taken
+between the two writes. The rows are the evidence; the balance is a reading
+of them. Every screen and every refusal shows both.
+
+Rows are never edited and never deleted: R13 is append-only at the model and
+the database user holds no update rights on the register database. A mistake
+is corrected by another row with a reason.
+
+**Releasing is not a state.** A partner releases twenty sets of a forty-set
+plan and the rest two months later, and a state can only be entered once. So
+`POST /api/cases/:ref/release` writes one `consumed` row naming the arch and
+the sets, and that row *is* both the release and the debit. A flag on the
+case plus a debit in the ledger would be two facts, and the day they
+disagreed the factory would be making trays nobody had paid for. The
+`partner_released` guard reads the rows.
+
+Four things are checked, in the order a person would check them: does the
+range make sense, does the plan have those sets, have they gone already, and
+is there enough in the block. The first useful answer wins — telling somebody
+to buy more aligners for a set that was never planned sends them off to spend
+money on nothing.
+
+Not to be confused with `credit_limit_paise`, which is how much unpaid
+invoice the business will carry. Decided 05-12-2026: none, for any
+distributor, however large. Aligner credit is the opposite arrangement —
+money in first, goods drawn down after.
+
+Aligners are sold by Accounts or Admin (`POST /api/aligner-credit`, Full on
+money). A partner reads its own block and cannot add to it, which is the
+point. A `consumed` row cannot be keyed in by hand at all: a debit with no
+case behind it is a figure nobody can explain to the partner who paid for it.
 
 ## Signing a paper (Leegality)
 

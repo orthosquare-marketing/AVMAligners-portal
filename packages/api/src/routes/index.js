@@ -28,6 +28,7 @@ import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './quality.js';
 import { lotRoutes, stockItemRoutes, purchaseRoutes } from './stock.js';
 import { boxRoutes, consignmentRoutes } from './dispatch.js';
 import { invoiceRoutes, paymentRoutes, statementRoutes } from './money.js';
+import { creditRoutes } from './credit.js';
 import { ticketRoutes, documentRoutes } from './support.js';
 
 /**
@@ -70,6 +71,7 @@ export function mountRoutes(app, { session = {} } = {}) {
   app.use('/api/invoices', invoiceRoutes());
   app.use('/api/payments', paymentRoutes());
   app.use('/api/statements', statementRoutes());
+  app.use('/api/aligner-credit', creditRoutes());
   app.use('/api/tickets', ticketRoutes());
   app.use('/api/documents', documentRoutes());
   return app;
@@ -83,5 +85,6 @@ export const MOUNTED = [
   '/api/print-orders', '/api/batches', '/api/machines', '/api/quality',
   '/api/nonconformances', '/api/trace', '/api/lots', '/api/stock',
   '/api/purchase-orders', '/api/boxes', '/api/consignments', '/api/invoices',
-  '/api/payments', '/api/statements', '/api/tickets', '/api/documents',
+  '/api/payments', '/api/statements', '/api/aligner-credit',
+  '/api/tickets', '/api/documents',
 ];

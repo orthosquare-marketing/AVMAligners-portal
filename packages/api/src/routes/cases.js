@@ -12,8 +12,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { hasSoleAuthority } from '@avm/core';
-import { authorize, authorizeMove, withScope, needsModule } from '../middleware.js';
+import {
+  hasSoleAuthority, mayRelease, balanceOf, makeRef, seqKey,
+} from '@avm/core';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 
 const validate = (schema) => (req, res, next) => {
@@ -47,6 +49,12 @@ const newCase = z.object({
 const stateChange = z.object({
   to: z.string().min(1),
   reason: z.string().optional(),
+});
+
+const release = z.object({
+  arch: z.enum(['upper', 'lower', 'both']),
+  set_from: z.number().int().min(1).max(200),
+  set_to: z.number().int().min(1).max(200),
 });
 
 export function caseRoutes() {
@@ -118,9 +126,107 @@ export function caseRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * Releasing sets for production — the channel partner's gate.
+   *
+   * Decided 05-12-2026. There are two permissions before a tray is made, and
+   * they answer different questions. The treating dentist seals the plan:
+   * this treatment is right for this patient. The channel partner releases
+   * sets: these are paid for, make them. Neither can stand in for the other.
+   * A dentist cannot commit somebody else's money, and a partner has no
+   * business approving a treatment plan.
+   *
+   * Why a route of its own and not a state move. A partner releases twenty
+   * sets of a forty-set plan and the rest two months later, so this happens
+   * more than once on a case — and a state can only be entered once. What
+   * the release leaves behind is a row in R13 naming the arch and the sets,
+   * which is also the debit against the block of aligners they bought. One
+   * fact, written once: a flag on the case plus a debit in the ledger would
+   * be two, and the day they disagreed the factory would be making trays
+   * nobody had paid for.
+   *
+   * Authorised on cases, where the partner holds Write. The ledger row it
+   * writes is in the money area, which the partner only reads — the same
+   * shape as the Razorpay webhook writing a receipt. The partner is not
+   * keying a figure into their own account; they are doing a thing on a case
+   * that has a consequence in the ledger, and the route is what knows that.
+   */
+  r.post('/:ref/release',
+    authorize('cases', 'update'),
+    validate(release),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('cases', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        if (found.state !== 'approved' && found.state !== 'in_production') {
+          return res.status(409).json({
+            code: 'WRONG_STATE',
+            error: 'Sets are released once the treating dentist has approved the plan.',
+          });
+        }
+
+        // The approved plan, which says how many sets each arch actually has.
+        const plan = await req.db.findOne('plans', req.scopedFor('plans', {
+          case_id: String(found._id), state: 'approved',
+        }));
+
+        const { rows } = await req.db.find('aligner_credits', req.scopedFor('aligner_credits', {
+          partner_id: String(found.partner_id),
+        }), { limit: 5000 });
+
+        // One call, four checks, in the order a person would make them: does
+        // the range make sense, does the plan have those sets, have they gone
+        // already, is there enough in the block. The route decides none of
+        // it — it fetched what the rules needed and writes what they allowed.
+        const ok = mayRelease({ plan, rows, release: req.body });
+        if (!ok.ok) return res.status(409).json({ code: ok.code, error: ok.reason });
+
+        const now = new Date();
+        const seq = await req.db.nextSeq(seqKey('aligner_credit', now));
+        const creditRef = makeRef('aligner_credit', seq, { date: now });
+
+        const row = await req.db.insert('aligner_credits', {
+          at: now,
+          credit_ref: creditRef,
+          partner_id: String(found.partner_id),
+          kind: 'consumed',
+          aligners: ok.aligners,
+          rate_paise: null,
+          invoice_ref: null,
+          case_ref: found.ref,
+          arch: req.body.arch,
+          set_from: req.body.set_from,
+          set_to: req.body.set_to,
+          reason: null,
+          actor_id: req.user.id,
+          actor_role: req.user.role,
+          actor_name: req.user.name,
+          created_by: req.user.id,
+          release: req.release,
+        });
+
+        await req.audit('case.sets_released', 'case', found.ref, {
+          after: {
+            credit_ref: creditRef,
+            arch: req.body.arch,
+            set_from: req.body.set_from,
+            set_to: req.body.set_to,
+            aligners: ok.aligners,
+          },
+        });
+
+        // The balance after, counted from the rows including the one just
+        // written, so the screen shows what is left without asking again.
+        const left = balanceOf([...rows, row]).balance;
+        res.status(201).json({ row: req.redact(row), aligners: ok.aligners, balance: left });
+      } catch (e) { next(e); }
+    });
+
   // The only way a case changes state. The context function fetches what the
-  // guards need — the plan, and whether quality has passed — because the
-  // guards are pure and the route is the thing that knows how to look.
+  // guards need — the plan, whether quality has passed, and what the partner
+  // has released — because the guards are pure and the route is the thing
+  // that knows how to look.
   r.post('/:ref/state',
     authorizeMove('cases'),
     validate(stateChange),
@@ -142,6 +248,14 @@ export function caseRoutes() {
             state: { $ne: 'expired' },
           }, { limit: 200 })).rows.length
           : 0,
+        // What the channel partner has released against this case. The guard
+        // reads these rather than a flag, so a release and its debit are one
+        // fact rather than two that can disagree.
+        credit_rows: found.partner_id
+          ? (await req.db.find('aligner_credits', {
+            partner_id: String(found.partner_id), case_ref: found.ref,
+          }, { limit: 500 })).rows
+          : [],
       }),
     }));
 

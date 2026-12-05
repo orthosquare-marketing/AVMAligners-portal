@@ -286,6 +286,10 @@ export const MODULES = [
   { key: 'M23', name: 'Statements',               area: 'money',      phase: 4, built: true  },
   { key: 'M24', name: 'Tickets',                  area: 'support',    phase: 4, built: true  },
   { key: 'M25', name: 'Controlled documents',     area: 'quality',    phase: 4, built: true  },
+  // Added 05-12-2026. The partner's block of aligners: what it bought, what
+  // it has spent, what is left. Phase 1, because nothing can be released for
+  // production without it.
+  { key: 'M26', name: 'Aligner credit',           area: 'money',      phase: 1, built: true  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -483,7 +487,18 @@ export const LIFECYCLES = {
       { from: ['created'], to: 'records_complete', by: ['dentist'], needs: ['records_present', 'prescription_present'] },
       { from: ['records_complete'], to: 'in_planning', by: ['planner', 'admin'] },
       { from: ['in_planning'], to: 'approved', by: ['dentist'], needs: ['plan_approved'] },
-      { from: ['approved'], to: 'in_production', by: ['production_head'], needs: ['plan_approved'] },
+      // Two gates, not one. Decided 05-12-2026, from the meeting of the day
+      // before: the dentist's seal says the treatment is sound, and the
+      // channel partner's release says it is paid for. They are different
+      // people answering different questions, and neither answer stands in
+      // for the other — a dentist cannot commit the partner's money, and a
+      // partner cannot approve a treatment plan.
+      //
+      // The release is not a state of its own. It is a row in the aligner
+      // credit register naming the arch and the sets that went, because a
+      // partner releases twenty sets of a forty-set plan and then the rest
+      // later, and a state can only be entered once.
+      { from: ['approved'], to: 'in_production', by: ['production_head'], needs: ['plan_approved', 'partner_released'] },
       { from: ['in_production'], to: 'dispatched', by: ['dispatch'], needs: ['quality_passed'] },
       // The partner handles the delivery, so either of them can say the trays
       // reached the chair; only the dentist can say the treatment is done.
@@ -768,6 +783,10 @@ export const REGISTERS = [
   { key: 'R10', name: 'Receipts',          area: 'money',      holds: 'Money received, matched against invoices.' },
   { key: 'R11', name: 'Document issues',   area: 'quality',    holds: 'Which version of a work instruction was on the floor, and when.' },
   { key: 'R12', name: 'Release log',       area: 'access',     holds: 'Every software version released, per IEC 62304.' },
+  // Added 05-12-2026, with the aligner credit model. A partner buys a block
+  // of aligners and draws sets against it; these rows are both halves of
+  // that, and the balance is their sum rather than a field anybody can edit.
+  { key: 'R13', name: 'Aligner credit',    area: 'money',      holds: 'Aligners bought and aligners spent, per partner.' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -828,6 +847,10 @@ export const REFS = {
   purchase_order: { prefix: 'PO', shape: 'PO-YYYY-NNNN',   width: 4 },
   requisition:  { prefix: 'PR',   shape: 'PR-YYYY-NNNN',   width: 4 },
   consignment:  { prefix: 'CN',   shape: 'CN-NNNNNN',      width: 6 },
+  // A ledger row, bought or spent. The year is in the shape because a
+  // partner's block is a thing that belongs to a financial year in
+  // conversation, and nobody reads these aloud without one.
+  aligner_credit: { prefix: 'AC', shape: 'AC-YYYY-NNNNN',  width: 5 },
 };
 
 // ---------------------------------------------------------------------------

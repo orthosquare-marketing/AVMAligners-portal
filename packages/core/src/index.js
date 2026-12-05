@@ -6,6 +6,7 @@ export * from './rules/scope.js';
 export * from './rules/desk.js';
 export * from './rules/uploads.js';
 export * from './rules/redaction.js';
+export * from './rules/credit.js';
 export * from './rules/guards.js';
 export * from './rules/lifecycle.js';
 export * from './rules/viewas.js';

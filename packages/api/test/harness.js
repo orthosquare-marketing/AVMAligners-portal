@@ -102,9 +102,23 @@ export const SEED = {
     },
   ],
   plans: [
-    { _id: 'pl-3', case_id: 'c-869', state: 'approved', approval_id: 'ap-1', approved_by: 'u-09' },
+    // Set counts, because a release is checked against them: releasing set 41
+    // of a 40-set plan is either a typo or trays no clinician ever sealed.
+    // The partner and the chair are copied onto a plan when it is made, so
+    // that scope — a filter on one collection — can reach it. A plan with
+    // neither is a plan the partner and the dentist both see an empty list
+    // for, which reads as a portal with no plans in it.
+    //
+    // Set counts, because a release is checked against them: releasing set 41
+    // of a 40-set plan is either a typo or trays no clinician ever sealed.
+    { _id: 'pl-3', case_id: 'c-869', case_ref: 'AVM-2026-0869',
+      partner_id: 'p-coastal', dentist_id: 'd-1',
+      state: 'approved', approval_id: 'ap-1', approved_by: 'u-09',
+      upper_count: 40, lower_count: 40 },
     // Marked approved, carrying no sealed approval.
-    { _id: 'pl-9', case_id: 'c-877', state: 'approved', approval_id: null, approved_by: 'u-09' },
+    { _id: 'pl-9', case_id: 'c-877', case_ref: 'AVM-2026-0877',
+      partner_id: 'p-northline', dentist_id: 'd-9',
+      state: 'approved', approval_id: null, approved_by: 'u-09' },
   ],
   // The chairs. A dentist raises the case now, so a portal with no dentist
   // record is a portal where nobody can start one.
@@ -157,6 +171,10 @@ export const SEED = {
   invoice_lines: [],
   receipts: [],
   document_issues: [],
+  // Empty on purpose. A case in the seed sits at `approved` with nothing
+  // released against it, which is the state the second gate exists to hold:
+  // the dentist has sealed the plan and the partner has not paid for a tray.
+  aligner_credits: [],
   boxes: [],
   consignments: [],
   invoices: [],
@@ -187,6 +205,7 @@ export const SEED = {
     { key: 'ticket', next: 100 },
     { key: 'box', next: 100 },
     { key: 'consignment', next: 100 },
+    { key: `aligner_credit:${new Date().getFullYear()}`, next: 100 },
   ],
 };
 

@@ -77,6 +77,10 @@ const FIELD_CLASS = {
   guardian_name: 'patient',
 
   credit_limit_paise: 'commercial',
+  // What a partner agreed to pay per aligner. Its own rate is its own
+  // business and scope shows it nothing else; the factory has no reason to
+  // know what any block cost.
+  rate_paise: 'commercial',
   discount_pct: 'commercial',
   price_list_id: 'commercial',
 };

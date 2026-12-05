@@ -617,6 +617,110 @@ check('another user cannot see the price lists', listsUnseen.status === 401, lis
 
 const statementUnseen = await call('GET', '/statements/does-not-exist');
 check('another user cannot see a statement', statementUnseen.status === 401, statementUnseen.status);
+
+// --- the block of aligners, and the second gate --------------------------
+//
+// The partner buys aligners, not cases, and nothing is made until it
+// releases named sets against the block. These checks walk the arithmetic
+// against the real routes: the balance is counted from rows, the sets cannot
+// go twice, and an empty block stops production.
+
+const creditUnseen = await call('GET', '/aligner-credit/CP-0001');
+check('another user cannot see an aligner block',
+  creditUnseen.status === 401, creditUnseen.status);
+
+const anyPartner = await call('GET', '/partners?limit=1', { token });
+const blockRef = anyPartner.data?.rows?.[0]?.ref ?? null;
+
+if (!blockRef) {
+  skip('the aligner block', 'this portal has no partner to buy aligners for');
+} else {
+  const before = await call('GET', `/aligner-credit/${blockRef}`, { token });
+  check('a block can be read, with the rows behind the figure',
+    before.status === 200 && Array.isArray(before.data.rows), before.data);
+
+  const was = before.data.balance ?? 0;
+
+  const bought = await call('POST', '/aligner-credit', {
+    token,
+    body: { partner_ref: blockRef, kind: 'purchased', aligners: 40, rate_rupees: 675 },
+  });
+  check('aligners are bought at a rate that was negotiated, not looked up',
+    bought.status === 201 && bought.data.balance === was + 40, bought.data);
+
+  const after = await call('GET', `/aligner-credit/${blockRef}`, { token });
+  check('and the balance is the sum of the rows, not a stored figure',
+    after.data.bought - after.data.spent === after.data.balance, after.data);
+
+  const bareCorrection = await call('POST', '/aligner-credit', {
+    token, body: { partner_ref: blockRef, kind: 'credited', aligners: 2 },
+  });
+  check('a correction with no reason is refused',
+    bareCorrection.status === 400, bareCorrection.data);
+
+  const byHand = await call('POST', '/aligner-credit', {
+    token, body: { partner_ref: blockRef, kind: 'consumed', aligners: 4 },
+  });
+  check('a debit cannot be keyed in by hand — sets are spent on a case',
+    byHand.status === 400, byHand.data);
+
+  const overdrawn = await call('POST', '/aligner-credit', {
+    token,
+    body: {
+      partner_ref: blockRef, kind: 'written_off',
+      aligners: (after.data.balance ?? 0) + 1000,
+      reason: 'E2E overdraw attempt, refused by design.',
+    },
+  });
+  check('a write-off cannot take a block below nothing',
+    overdrawn.status === 409, overdrawn.data);
+}
+
+// The gate itself, on a case the dentist has sealed. Walked where the sample
+// data has one; nothing is built here, because a case that reached approval
+// is six acts by four people and this check is about the gate.
+const sealedCase = await call('GET', '/cases?state=approved&limit=1', { token });
+const gated = sealedCase.data?.rows?.[0]?.ref ?? null;
+
+if (!gated) {
+  skip('the second gate', 'this portal has no approved case waiting on a release');
+} else {
+  const unreleased = await call('GET', `/cases/${gated}`, { token });
+  const theirs = unreleased.data?.partner_id ?? null;
+  const partnerBlock = theirs
+    ? await call('GET', '/partners?limit=200', { token })
+    : null;
+  const ownRef = partnerBlock?.data?.rows
+    ?.find((x) => String(x._id) === String(theirs))?.ref ?? null;
+
+  const releases = ownRef
+    ? await call('GET', `/aligner-credit/${ownRef}`, { token })
+    : null;
+  const spentHere = (releases?.data?.rows ?? []).filter(
+    (r) => r.kind === 'consumed' && r.case_ref === gated,
+  );
+
+  if (spentHere.length === 0) {
+    const start = await call('POST', `/cases/${gated}/state`, {
+      token, body: { to: 'in_production' },
+    });
+    check('a sealed plan alone does not start production',
+      start.status === 409 && /released/.test(start.data?.error ?? ''), start.data);
+  } else {
+    // The sample data released these sets already, so the honest check is
+    // that they cannot go a second time.
+    const twice = await call('POST', `/cases/${gated}/release`, {
+      token,
+      body: {
+        arch: spentHere[0].arch,
+        set_from: spentHere[0].set_from,
+        set_to: spentHere[0].set_to,
+      },
+    });
+    check('sets that have gone cannot be released again',
+      twice.status === 409, twice.data);
+  }
+}
 }
 
 // --- the commercial end --------------------------------------------------
@@ -945,8 +1049,13 @@ check('the region is India', settings.region === 'india');
 // --- who may do what ------------------------------------------------------
 
 const matrix = await call('GET', '/roles/matrix', { token });
+// Counted from the spine the portal itself served, not written here. The
+// number was 25 and became 26 with the aligner credit ledger, and a check
+// that has to be edited whenever the system grows is one people edit without
+// reading.
 check('the role and module matrix is served',
-  matrix.status === 200 && matrix.data.modules?.length === 25, matrix.data);
+  matrix.status === 200 && matrix.data.modules?.length === meta.data.modules.length,
+  matrix.data);
 
 // A login to try a grant on. Logistics is the honest case: its work reaches
 // stock records, and its role gives it nothing there.

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { MODULES } from '@avm/core';
 import { portal, call, SEED } from './harness.js';
 
 // A portal with somebody to manage. The planner has no stock access from the
@@ -187,10 +188,10 @@ test('the matrix is served with every role and every module', async () => {
   const { app, store } = portal({ outOfPhase: [], seed: seed() });
   const out = await call(app, 'GET', '/api/roles/matrix', { as: 'super' });
   assert.equal(out.status, 200);
-  assert.equal(out.body.modules.length, 25);
+  assert.equal(out.body.modules.length, MODULES.length);
   assert.ok(out.body.roles.length >= 15);
   for (const row of out.body.roles) {
-    assert.equal(Object.keys(row.modules).length, 25);
+    assert.equal(Object.keys(row.modules).length, MODULES.length);
   }
 });
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MODULES, OUT_OF_PHASE } from '@avm/core';
+import { MODULES, OUT_OF_PHASE, LOGINS, REGISTERS } from '@avm/core';
 import { portal, call, USERS } from './harness.js';
 
 // End to end: a request goes in, a status and a sentence come out. No
@@ -13,9 +13,12 @@ test('GET /api/meta describes the whole system without a session', async () => {
   const { app } = portal();
   const { status, body } = await call(app, 'GET', '/api/meta');
   assert.equal(status, 200);
-  assert.equal(body.logins.length, 21);
-  assert.equal(body.modules.length, 25);
-  assert.equal(body.registers.length, 12);
+  // Counted from the spine, not written here. Every one of these numbers
+  // has been wrong at least once in this file, and a test that is edited
+  // whenever the system grows stops noticing when it shrinks.
+  assert.equal(body.logins.length, LOGINS.length);
+  assert.equal(body.modules.length, MODULES.length);
+  assert.equal(body.registers.length, REGISTERS.length);
   assert.equal(body.product, 'AVMAligners');
   assert.equal(body.brand, 'AVMSmiles');
   assert.deepEqual(body.lifecycles.case.states.slice(0, 3), ['created', 'records_complete', 'in_planning']);
@@ -67,7 +70,7 @@ test('with the phase switch open, everything is there again', async () => {
   // What proves the modules are held back rather than lost.
   const { app } = portal({ outOfPhase: [] });
   const { body } = await call(app, 'GET', '/api/me', { as: 'management' });
-  assert.equal(body.menu.length, 25);
+  assert.equal(body.menu.length, MODULES.length);
   assert.equal((await call(app, 'GET', '/api/price-lists', { as: 'super' })).status, 200);
 });
 
@@ -77,7 +80,7 @@ test('every module in the menu carries what a named gap would need', async () =>
   // sure the menu always carries the name and phase that needs.
   const { app } = portal({ outOfPhase: [] });
   const { body } = await call(app, 'GET', '/api/me', { as: 'management' });
-  assert.equal(body.menu.length, 25);
+  assert.equal(body.menu.length, MODULES.length);
   for (const m of body.menu) {
     assert.ok(m.name?.length > 0, `${m.key} has no name in the menu`);
     assert.ok(Number.isInteger(m.phase), `${m.key} has no phase in the menu`);

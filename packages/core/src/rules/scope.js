@@ -188,6 +188,9 @@ const PARTNER_VISIBLE = [
   'consignments', 'invoices', 'payments', 'tickets', 'price_lists',
   // Its own invoice lines and receipts, so it can read its own statement.
   'invoice_lines', 'receipts', 'tracking_events',
+  // Its own aligner block: what it bought and what it has spent. A partner
+  // that cannot read this cannot tell why a release was refused.
+  'aligner_credits',
 ];
 
 const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files'];
@@ -214,6 +217,8 @@ const MONEY_VISIBLE = [
   // The money registers. An invoice line and a receipt are evidence, and
   // Accounts reads them back to build a statement.
   'invoice_lines', 'receipts',
+  // Accounts sells the blocks of aligners and reads back what is left.
+  'aligner_credits',
 ];
 
 // The audit trail. Only the three roles with 'all' scope reach it, which is

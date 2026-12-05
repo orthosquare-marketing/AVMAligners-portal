@@ -30,6 +30,11 @@ export function useRows(path) {
 
   useEffect(() => {
     let live = true;
+    // A null path means this screen has nothing to ask for yet — a panel only
+    // one role ever sees, or one waiting on something else to be chosen.
+    // Fetching "null" answers 404 and shows that role a refusal for a screen
+    // that was never theirs.
+    if (!path) return undefined;
     get(path)
       .then((out) => live && setState({ rows: out.rows, total: out.total, refusal: null }))
       .catch((err) => live && setState({ rows: [], total: 0, refusal: err.message }));

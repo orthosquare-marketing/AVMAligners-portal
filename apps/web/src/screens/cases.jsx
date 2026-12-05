@@ -563,6 +563,142 @@ function CaseFiles({ caseId, role, onChanged }) {
   );
 }
 
+/**
+ * The channel partner's gate: releasing sets for production.
+ *
+ * Shown to the partner on a case the dentist has sealed, with the block's
+ * balance beside it and the sets already released listed underneath — so the
+ * two questions a partner actually has ("how many have I got left" and "what
+ * have I already sent") are answered where the decision is made rather than
+ * on another screen.
+ *
+ * The button is disabled with the reason beside it when the server would
+ * refuse: an empty block, or no sets named. A control that would be refused
+ * is a control that should not be pressable.
+ */
+function ReleaseSets({ theCase, role, onChanged }) {
+  const [block, setBlock] = useState(null);
+  const [range, setRange] = useState({ arch: 'both', set_from: '', set_to: '' });
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const mine = role === 'partner';
+  const ready = theCase?.state === 'approved' || theCase?.state === 'in_production';
+
+  // Its own account, asked for by name rather than built from an id. Scope
+  // returns exactly one row to a partner — its own — so this is the partner's
+  // reference without the screen ever handling a database id.
+  const accounts = useRows(mine ? '/partners?limit=2' : null);
+  const partnerRef = accounts.rows?.[0]?.ref ?? null;
+
+  useEffect(() => {
+    if (!mine || !ready || !partnerRef) return;
+    let gone = false;
+    get(`/aligner-credit/${partnerRef}`)
+      .then((b) => { if (!gone) setBlock(b); })
+      .catch((err) => { if (!gone) setRefusal(err.message); });
+    return () => { gone = true; };
+  }, [mine, ready, partnerRef, theCase?.state]);
+
+  if (!mine || !ready) return null;
+
+  const from = Number(range.set_from);
+  const to = Number(range.set_to);
+  const sets = from >= 1 && to >= from ? to - from + 1 : 0;
+  const wants = sets * (range.arch === 'both' ? 2 : 1);
+  const left = block?.balance ?? 0;
+  const short = wants > 0 && wants > left;
+
+  // Only this case's releases, out of the whole block.
+  const already = (block?.rows ?? []).filter(
+    (r) => r.kind === 'consumed' && r.case_ref === theCase?.ref,
+  );
+
+  const send = async () => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const out = await post(`/cases/${theCase.ref}/release`, {
+        arch: range.arch, set_from: from, set_to: to,
+      });
+      setRange({ arch: 'both', set_from: '', set_to: '' });
+      setBlock(await get(`/aligner-credit/${partnerRef}`));
+      onChanged(`${t('ui.setsReleased')} ${out.aligners} · ${t('ui.blockFiled')} ${out.balance}`);
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.releaseSets')}</h3>
+      <p className="hint">{t('ui.releaseExplained')}</p>
+
+      <Refusal>{refusal ?? accounts.refusal}</Refusal>
+
+      <dl className="facts">
+        <div><dt>{t('col.leftInBlock')}</dt><dd><b>{left}</b></dd></div>
+        {wants > 0 && (
+          <div><dt>{t('col.aligners')}</dt><dd>{wants}</dd></div>
+        )}
+      </dl>
+
+      <div className="formrow">
+        <Field label={t('col.arch')} htmlFor="rel-arch">
+          <select
+            id="rel-arch"
+            value={range.arch}
+            onChange={(e) => setRange({ ...range, arch: e.target.value })}
+          >
+            <option value="both">{t('ui.arch_both')}</option>
+            <option value="upper">{t('ui.arch_upper')}</option>
+            <option value="lower">{t('ui.arch_lower')}</option>
+          </select>
+        </Field>
+        <Field label={t('col.setFrom')} htmlFor="rel-from">
+          <input
+            id="rel-from" type="number" min="1" value={range.set_from}
+            onChange={(e) => setRange({ ...range, set_from: e.target.value })}
+          />
+        </Field>
+        <Field label={t('col.setTo')} htmlFor="rel-to">
+          <input
+            id="rel-to" type="number" min="1" value={range.set_to}
+            onChange={(e) => setRange({ ...range, set_to: e.target.value })}
+          />
+        </Field>
+      </div>
+
+      <div className="row">
+        <button type="button" disabled={busy || sets < 1 || short} onClick={send}>
+          {t('ui.releaseThem')}
+        </button>
+        {sets < 1 && <span className="hint">{t('ui.nameTheSets')}</span>}
+        {short && (
+          <span className="hint">
+            {t('ui.shortBy')} {wants - left}
+          </span>
+        )}
+      </div>
+
+      {already.length > 0 && (
+        <Table head={[{ label: 'Row' }, { label: 'When' }, { label: 'Sets' }, { label: 'Aligners' }]}>
+          {already.map((r) => (
+            <tr key={r.credit_ref}>
+              <td className="ref">{r.credit_ref}</td>
+              <td>{r.at ? formatDate(r.at) : '—'}</td>
+              <td>{r.set_from}–{r.set_to} · {t(`ui.arch_${r.arch}`, r.arch)}</td>
+              <td className="num">{r.aligners}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
+  );
+}
+
 function OneCase({ theCase, patientName, role, onChanged, onClose }) {
   const [c, setC] = useState(theCase);
   const [refusal, setRefusal] = useState(null);
@@ -613,6 +749,8 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
       </dl>
 
       <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
+
+      <ReleaseSets theCase={c} role={role} onChanged={onChanged} />
 
       {/* What happens next, and who it is waiting on. */}
       <div className="step mt">

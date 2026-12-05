@@ -1,4 +1,4 @@
-// The twelve registers.
+// The registers.
 //
 // These are the collections an ISO 13485 auditor reads. Each is written once
 // and never changed: the hooks refuse it at the model, and the database user
@@ -59,11 +59,16 @@ export const REGISTER_DB = process.env.REGISTER_DB ?? 'avmaligners_registers';
 // database once mongoose has connected.
 export const REGISTER_SCHEMAS = {};
 
-function register(name, collection, fields, { trace = true } = {}) {
+function register(name, collection, fields, { trace = true, indexes = [] } = {}) {
   const schema = new Schema(
     { ...base(), ...(trace ? TRACE : {}), ...fields },
     { collection, versionKey: false, minimize: false },
   );
+
+  // Compound indexes, declared with the register and not added later when a
+  // screen gets slow — the same rule the operational collections follow. A
+  // single field is indexed on the field itself.
+  for (const [spec, opts] of indexes) schema.index(spec, opts ?? {});
 
   appendOnly(schema, collection);
   REGISTER_SCHEMAS[name] = schema;
@@ -88,6 +93,7 @@ export function registersOn(connection) {
     R04: out.QualityResult, R05: out.MaterialIssue, R06: out.GoodsReceipt,
     R07: out.HandOver, R08: out.TrackingEvent, R09: out.InvoiceLine,
     R10: out.Receipt, R11: out.DocumentIssue, R12: out.ReleaseLog,
+    R13: out.AlignerCredit,
   };
 }
 
@@ -299,6 +305,60 @@ export const ReleaseLog = register('ReleaseLog', 'r12_release_log', {
   rollback_of: { type: String, default: null },
 }, { trace: false });
 
+// --- R13 · Aligner credit -------------------------------------------------
+// What a channel partner bought and what it has spent. The balance on the
+// account is the sum of these rows and is stored nowhere, so this register is
+// not a copy of the figure — it is the figure.
+//
+// Why a register rather than an operational collection: a row here is the
+// evidence that a partner paid for a block of aligners, or that twenty sets
+// were drawn against it. An editable balance is an argument waiting to
+// happen, and the one with the money at stake is on the other side of it.
+// A mistake is corrected by another row with a reason, which is what
+// `corrects` and `correction_reason` on the base are for.
+//
+// ISO 13485 7.5.1 · 4.2.5
+
+export const AlignerCredit = register('AlignerCredit', 'r13_aligner_credits', {
+  credit_ref: { type: String, required: true, index: true },
+  partner_id: { type: String, required: true, index: true },
+  // purchased and credited add to the block; consumed and written_off take
+  // from it. The sign belongs to the kind, in rules/credit.js, so it cannot
+  // disagree with a stored sign — there is no stored sign.
+  kind: { type: String, enum: ['purchased', 'consumed', 'credited', 'written_off'], required: true },
+  // Always positive. One aligner is one tray for one arch.
+  aligners: { type: Number, required: true, min: 1 },
+
+  // On a purchase: what the partner agreed to pay per aligner, and the
+  // invoice it was billed on. The rate differs per deal and is copied here
+  // rather than looked up, for the same reason an invoice line copies its
+  // rate — next quarter's negotiation must not rewrite this quarter's block.
+  // Null, not zero, where no rate applies. A consumption has no rate of its
+  // own, and zero would read as aligners given away free — which is a real
+  // thing that happens and must stay tellable from a rate nobody set.
+  rate_paise: paise({
+    default: null,
+    validate: {
+      validator: (v) => v === null || Number.isInteger(v),
+      message: 'Money is held as a whole number of paise.',
+    },
+  }),
+  invoice_ref: { type: String, default: null, index: true },
+
+  // On a consumption: which case, which arch and which sets went. Nothing
+  // else records a release, so these are not a second copy of anything.
+  case_ref: { type: String, default: null, index: true },
+  arch: { type: String, enum: ['upper', 'lower', 'both', null], default: null },
+  set_from: { type: Number, default: null },
+  set_to: { type: Number, default: null },
+
+  // Required by the rules for a credited or a written_off row. Kept for any
+  // kind, because a purchase with a note explaining an odd rate is worth
+  // more than a tidy table.
+  reason: { type: String, default: null },
+  release: { type: String, required: true },
+}, { indexes: [[{ partner_id: 1, at: -1 }], [{ case_ref: 1, kind: 1 }]] });
+
 // ---------------------------------------------------------------------------
 
 export const ALL_REGISTERS = {
@@ -314,6 +374,7 @@ export const ALL_REGISTERS = {
   R10: Receipt,
   R11: DocumentIssue,
   R12: ReleaseLog,
+  R13: AlignerCredit,
 };
 
 /**
@@ -335,8 +396,9 @@ export const REGISTER_COLLECTIONS = {
   invoice_lines: 'R09',
   receipts: 'R10',
   document_issues: 'R11',
+  aligner_credits: 'R13',
 };
 
-/** The spine declares twelve registers. This is the list of them. If the two
+/** The spine declares the registers. This is the list of them. If the two
  *  ever disagree, one of them is a lie — so a test checks. */
 export const REGISTER_KEYS = REGISTERS.map((r) => r.key);
