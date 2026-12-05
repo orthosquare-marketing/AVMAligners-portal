@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { creditOf } from '@avm/core';
+import { creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 import { MOST_WE_SEND } from '../leegality.js';
@@ -33,6 +33,9 @@ const validate = (schema) => (req, res, next) => {
   next();
 };
 
+/** The terms, which have their own door at /terms. */
+const MONEY_FIELDS = ['credit_limit_paise', 'payment_terms_days', 'price_list_id'];
+
 const newPartner = z.object({
   name: z.string().min(2),
   type: z.enum(['distributor', 'channel_partner', 'oem']),
@@ -40,8 +43,10 @@ const newPartner = z.object({
   territory: z.string().min(1),
   city: z.string().optional(),
   gstin: z.string().nullish(),
-  agreement: z.string().nullish(),
-  nda: z.string().nullish(),
+  // `agreement` and `nda` were free-text boxes here, and the go-live guard
+  // read them — so typing the word "yes" into each took an account live with
+  // nothing signed. The papers are PDFs uploaded against the account and sent
+  // through /esign; what counts is the signed row that comes back.
   brand_profile: z.string().nullish(),
   supply_type_default: z.enum(['full', 'phased']).default('full'),
   // The lead this account came out of, where it came out of one. Naming it
@@ -50,9 +55,17 @@ const newPartner = z.object({
   from_lead: z.string().nullish(),
 });
 
-// What may be changed, and by whom, is decided by the access grid. What may
-// never be changed here is the state: that is the /state route alone.
-const editPartner = newPartner.partial().omit({ type: true });
+// What may be changed, and by whom, is decided in rules/onboarding.js. What
+// may never be changed here is the state: that is the /state route alone.
+//
+// `type` is back. It was omitted outright, which meant a distributor that
+// became an OEM partner could never be recorded as one — and with the partner
+// types narrowing to channel partner and OEM partner, that was about to bite.
+// It is a Sales Program Head's field now, with a reason, like the others that
+// change what an account is rather than correcting its details.
+const editPartner = newPartner.partial().extend({
+  reason: z.string().min(5).optional(),
+});
 
 /**
  * A signed paper, collected and filed.
@@ -115,12 +128,12 @@ async function collectSigned(req, { documentId, signerName }) {
     ? { ...e, state: 'signed', signed_at: now, signed_by_name: signerName ?? null, file_id: fileId }
     : e));
 
-  // The paper itself. `documents_complete` has always read these two fields;
-  // what changes is what is in them — the id of a signed PDF with an audit
-  // trail behind it, rather than whatever somebody typed.
+  // The row is the paper. There used to be a field beside it holding the
+  // same file id, written here so that `documents_complete` could read it —
+  // one fact in two places, and the guard checking the copy. The guard
+  // counts the signed rows now, so the copy is gone.
   await req.db.update('partners', { _id: partner._id }, {
     esigns,
-    [row.paper]: fileId,
     updated_at: now,
     updated_by: 'leegality',
   });
@@ -188,9 +201,26 @@ export function partnerRoutes() {
     authorize('partners', 'read'),
     list({ filterable: ['state', 'type', 'territory'], oneOf: ['state'], sort: { name: 1 } }));
 
+  /**
+   * One account, with the stage it has reached and what is outstanding.
+   *
+   * Both are counted from the account itself rather than stored beside it,
+   * so there is no stage field to set, none to drift, and a correction moves
+   * the stage by itself.
+   */
   r.get('/:ref',
     authorize('partners', 'read'),
-    get());
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+        res.json({
+          ...req.redact(found),
+          stage: stageOf(found),
+          outstanding: outstanding(found),
+        });
+      } catch (e) { next(e); }
+    });
 
   /**
    * Onboarding an account.
@@ -227,27 +257,62 @@ export function partnerRoutes() {
 
   r.post('/:ref',
     authorize('partners', 'update'),
+    // Before the body is validated, because zod drops a field it does not
+    // know about — and a credit limit sent here would have been silently
+    // discarded and answered 200, which reads as "done" to whoever sent it.
+    // A refusal that says which door to use is worth more than a shrug.
+    (req, res, next) => {
+      const frozen = Object.keys(req.body ?? {}).filter((k) => FROZEN_FIELDS.includes(k));
+      if (!frozen.length) return next();
+      const money = frozen.filter((k) => MONEY_FIELDS.includes(k));
+      return res.status(403).json({
+        code: 'FROZEN',
+        error: money.length
+          ? `${money.join(', ')} change through Accounts, on this account's terms.`
+          : 'Who sourced this account, and what has been signed on it, are evidence. They are not edited.',
+      });
+    },
     validate(editPartner),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
         if (!found) return notYours(res);
 
-        // A live account's commercial terms are not edited through the same
-        // door as an onboarding draft. Credit limits and price lists move
-        // through Accounts and Admin, in the money area.
-        if (found.state !== 'in_onboarding') {
-          return res.status(409).json({
-            error: 'This account is live. Its terms change through Accounts, not here.',
-            code: 'WRONG_STATE',
-          });
+        // This used to refuse every edit the moment the account left
+        // onboarding, with "its terms change through Accounts, not here."
+        // That sentence was only ever true of the terms. It also meant a
+        // legal name could not be corrected, a GSTIN that arrived after
+        // registration could not be recorded, and a redrawn territory could
+        // not be applied — for the life of the account.
+        //
+        // So the question is no longer "what state is this in" but "who owns
+        // this field, and did they say why". Money keeps its own door.
+        const { reason, ...patch } = req.body;
+
+        // Only what is actually changing. Sending a whole form back
+        // unchanged should not need a Program Head or a reason.
+        const changing = Object.keys(patch).filter(
+          (k) => JSON.stringify(patch[k]) !== JSON.stringify(found[k]),
+        );
+        if (!changing.length) return res.json(req.redact(found));
+
+        const may = mayEdit(req.user, changing, found, reason);
+        if (!may.ok) {
+          return res.status(may.code === 'NEEDS_REASON' ? 400 : 403)
+            .json({ error: may.reason, code: may.code });
         }
 
         const updated = await req.db.update('partners', { _id: found._id }, {
-          ...req.body, updated_at: new Date(), updated_by: req.user.id,
+          ...patch, updated_at: new Date(), updated_by: req.user.id,
         });
+
+        // Before and after of the changed fields only, with the reason and
+        // who did it. The point of this trail is that a correction made by a
+        // head is never read later as the work of the person below them.
         await req.audit('partner.update', 'partner', found.ref, {
-          before: found, after: updated,
+          before: Object.fromEntries(changing.map((k) => [k, found[k] ?? null])),
+          after: Object.fromEntries(changing.map((k) => [k, updated[k] ?? null])),
+          reason: reason ?? null,
         });
         res.json(req.redact(updated));
       } catch (e) { next(e); }
@@ -436,9 +501,16 @@ export function partnerRoutes() {
     validate(z.object({
       credit_limit_rupees: z.number().int().min(0).optional(),
       payment_terms_days: z.number().int().min(0).max(365).optional(),
+      // The account's own price list. It sat on the partner record with no
+      // route anywhere that wrote it, so it could only ever be null — a dead
+      // field that looked like a working one. It belongs here, with the rest
+      // of what the account is charged.
+      price_list_ref: z.string().min(1).nullish(),
       reason: z.string().min(5),
     }).refine(
-      (v) => v.credit_limit_rupees !== undefined || v.payment_terms_days !== undefined,
+      (v) => v.credit_limit_rupees !== undefined
+        || v.payment_terms_days !== undefined
+        || v.price_list_ref !== undefined,
       { message: 'Say which term is changing.' },
     )),
     async (req, res, next) => {
@@ -454,6 +526,25 @@ export function partnerRoutes() {
         if (req.body.payment_terms_days !== undefined) {
           patch.payment_terms_days = req.body.payment_terms_days;
         }
+        if (req.body.price_list_ref !== undefined) {
+          if (req.body.price_list_ref === null) {
+            patch.price_list_id = null;
+          } else {
+            // Named by its own name, not by a database id: this is a term
+            // somebody reads aloud on a call with the partner.
+            const pl = await req.db.findOne('price_lists', {
+              name: req.body.price_list_ref,
+            });
+            if (!pl) return res.status(400).json({ error: 'No such price list.' });
+            if (pl.state !== 'live') {
+              return res.status(409).json({
+                error: `Price list ${pl.name} is ${pl.state}. An account is not put on a list that is not in force.`,
+                code: 'WRONG_STATE',
+              });
+            }
+            patch.price_list_id = String(pl._id);
+          }
+        }
         await req.db.update('partners', { _id: found._id }, patch);
 
         // Before and after both, with the reason. A credit limit that moved
@@ -462,10 +553,13 @@ export function partnerRoutes() {
           before: {
             credit_limit_paise: found.credit_limit_paise ?? 0,
             payment_terms_days: found.payment_terms_days ?? null,
+            price_list_id: found.price_list_id ?? null,
           },
           after: {
             credit_limit_paise: patch.credit_limit_paise ?? found.credit_limit_paise ?? 0,
             payment_terms_days: patch.payment_terms_days ?? found.payment_terms_days ?? null,
+            price_list_id: patch.price_list_id !== undefined
+              ? patch.price_list_id : (found.price_list_id ?? null),
           },
           reason: req.body.reason,
         });

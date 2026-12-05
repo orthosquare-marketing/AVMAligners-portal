@@ -495,6 +495,38 @@ money). A partner reads its own block and cannot add to it, which is the
 point. A `consumed` row cannot be keyed in by hand at all: a debit with no
 case behind it is a figure nobody can explain to the partner who paid for it.
 
+## Empanelment in stages
+
+Onboarding is not one form. `packages/core/src/rules/onboarding.js` holds the
+stages — preliminary, terms, papers, signing, review, live — and `stageOf`
+works out which one an account has reached by reading the account. There is
+no stage field: nothing to set, nothing to drift, and a correction moves the
+stage by itself. `outstanding` says what is still missing, in words, so the
+screen can show why the next step is not available instead of leaving
+somebody to guess.
+
+Editing used to be refused outright the moment an account left
+`in_onboarding` — "its terms change through Accounts, not here" — which was
+true of the terms and of nothing else. A legal name could not be corrected, a
+GSTIN arriving after registration could not be recorded, a redrawn territory
+could not be applied, for the life of the account.
+
+Now each field has an owner. The desk that won the account keeps its details
+right: name, city, GSTIN. The Sales Program Head decides what the account
+*is*: type, territory, white label, brand profile, default supply type.
+Accounts keeps the terms, through `/terms`, which has required a reason and
+written before and after since it was built — that route is the pattern the
+rest follows. A change to a live account says why, and the trail names who
+made it, so a correction by a head is never read later as the work of the
+person below them.
+
+Two things only are permanent: the reference, because it is the name people
+say aloud, and the credit trail — `sourced_by`, `sourced_desk`,
+`credit_desks` — because credit that moves when somebody changes desks is
+credit nobody can be paid on. Sending a money field or a credit field through
+the onboarding door is refused in words that name the right door, rather than
+being dropped by the validator and answered 200.
+
 ## Signing a paper (Leegality)
 
 Live in phase 1, because onboarding (M05/M08) is. `packages/api/src/leegality.js`
@@ -502,9 +534,15 @@ is the seam, the same four-methods-two-implementations shape as the rest.
 
 It exists for the two papers an account cannot go live without. `agreement`
 and `nda` were strings on the partner record, and `documents_complete`
-passed the moment somebody typed into them. Afterwards those fields hold the
-id of a signed PDF in the file store, with an audit trail behind it, and the
-guard passes on evidence.
+passed the moment somebody typed into them — the word "yes" in each took an
+account live with nothing signed. Then those fields held the id of a signed
+PDF, which was better but still a copy: one fact in two places, with the
+guard reading the copy.
+
+Since 05-12-2026 the fields are gone. A paper is an `esigns` row with
+`state: 'signed'` and a `file_id` behind it, and `documents_complete` counts
+those rows. Same rule as a case's records and a box's pack photograph: where
+a fact can be counted from the rows that exist, count it.
 
 - `POST /api/partners/:ref/esign` — send a draft out. The draft is a
   `partner_doc` PDF already uploaded against that partner, named by file id

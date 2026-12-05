@@ -135,7 +135,7 @@ test('a case with nothing uploaded cannot be marked records complete', () => {
 
 test('an onboarding missing its non-disclosure agreement cannot be proposed', () => {
   const r = canMove('partner', PARTNERS.dentique, 'proposed', USERS.programHead);
-  assert.match(r.reason, /cannot go live without: nda/);
+  assert.match(r.reason, /cannot go live without: a signed nda/);
 });
 
 test('an unreviewed onboarding cannot be proposed', () => {
@@ -326,4 +326,60 @@ test('the guards still apply to Super Admin', () => {
   const r = canMove('case', CASES.noRx, 'records_complete', USERS.super, { record_count: 2 });
   assert.ok(!r.ok);
   assert.match(r.reason, /no chief concern/);
+});
+
+// --- empanelment rests on signed papers, not on typed words ---------------
+//
+// Added 05-12-2026. The go-live guard read two free-text fields that the
+// create form filled in, so typing the word "yes" into each took an account
+// live with nothing signed. The portal held the real evidence all along.
+
+test('an account cannot go live on a paper nobody signed', () => {
+  const typed = {
+    state: 'proposed', reviewed_by: 'u-05', gstin: '27AAAAA0000A1Z5',
+    // What the old guard was satisfied by.
+    agreement: 'yes', nda: 'yes', esigns: [],
+  };
+  const r = move('partner', typed, 'live', { role: 'admin', id: 'u-02' });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /a signed agreement/);
+  assert.match(r.reason, /a signed nda/);
+});
+
+test('a paper sent but not signed is not a paper', () => {
+  const out = {
+    state: 'proposed', reviewed_by: 'u-05', gstin: '27AAAAA0000A1Z5',
+    esigns: [
+      { paper: 'agreement', document_id: 'd1', state: 'sent', file_id: null },
+      { paper: 'nda', document_id: 'd2', state: 'signed', file_id: 'f2' },
+    ],
+  };
+  const r = move('partner', out, 'live', { role: 'admin', id: 'u-02' });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /a signed agreement/);
+});
+
+test('a signed row with no file behind it is not a paper either', () => {
+  const hollow = {
+    state: 'proposed', reviewed_by: 'u-05', gstin: '27AAAAA0000A1Z5',
+    esigns: [
+      { paper: 'agreement', document_id: 'd1', state: 'signed', file_id: null },
+      { paper: 'nda', document_id: 'd2', state: 'signed', file_id: 'f2' },
+    ],
+  };
+  const r = move('partner', hollow, 'live', { role: 'admin', id: 'u-02' });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /a signed agreement/);
+});
+
+test('both papers signed, with the files behind them, goes live', () => {
+  const done = {
+    state: 'proposed', reviewed_by: 'u-05', gstin: '27AAAAA0000A1Z5',
+    esigns: [
+      { paper: 'agreement', document_id: 'd1', state: 'signed', file_id: 'f1' },
+      { paper: 'nda', document_id: 'd2', state: 'signed', file_id: 'f2' },
+    ],
+  };
+  const r = move('partner', done, 'live', { role: 'admin', id: 'u-02' });
+  assert.equal(r.ok, true, r.reason);
 });

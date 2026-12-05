@@ -1,4 +1,20 @@
 // Sample data, with faults planted on purpose.
+
+/** Papers actually signed, which is what the go-live guard counts now. A
+ *  partner with none of these cannot be made live however complete the rest
+ *  of the record looks. */
+export const signedPapers = (papers, who = 'u-05') => papers.map((paper) => ({
+  paper,
+  document_id: `doc-${paper}`,
+  state: 'signed',
+  sent_at: new Date('2026-11-20'),
+  sent_by: who,
+  signed_at: new Date('2026-11-22'),
+  signed_by_name: 'Sample Signatory',
+  file_id: `f-${paper}`,
+  sandbox: true,
+}));
+
 //
 // Sample data only — no real patient, clinic or partner data anywhere in this
 // repository. The names here are invented and reused across every screen book
@@ -44,19 +60,19 @@ export const PARTNERS = {
   coastal: {
     _id: 'p-coastal', ref: 'Coastal Dental Supplies', territory: 'south',
     state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-    gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+    gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
   },
   // Reviewed, but the non-disclosure agreement is missing. Cannot go live.
   dentique: {
     _id: 'p-dentique', ref: 'Dentique', territory: 'west',
     state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-    gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+    gstin: '27BBBBB0000B1Z5', esigns: signedPapers(['agreement']),
   },
   // Nobody has reviewed this one at all.
   smilenest: {
     _id: 'p-smilenest', ref: 'SmileNest', territory: 'west',
     state: 'in_onboarding', reviewed_by: null,
-    gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
+    gstin: '27CCCCC0000C1Z5', esigns: signedPapers(['agreement', 'nda']),
   },
 };
 

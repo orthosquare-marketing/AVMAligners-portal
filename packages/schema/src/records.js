@@ -94,8 +94,10 @@ export const Partner = model('Partner', 'partners', {
   brand_profile: { type: String, default: null },
   city: { type: String, index: true },
   gstin: { type: String, default: null },
-  agreement: { type: String, default: null },
-  nda: { type: String, default: null },
+  // The papers are not fields. They were two free-text strings, and the
+  // go-live guard read them rather than the `esigns` rows below — so an
+  // account could go live on the word "yes". A paper is a PDF uploaded
+  // against this account and a signed row that came back from Leegality.
   price_list_id: { type: String, default: null },
   credit_limit_paise: paise(),
   payment_terms_days: { type: Number, default: null },   // null until decided

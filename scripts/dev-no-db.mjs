@@ -16,6 +16,22 @@ import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import { seqKey, REFS } from '../packages/core/src/index.js';
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 
+/** Papers actually signed, which is what the go-live guard counts now. A
+ *  partner with none of these cannot be made live however complete the rest
+ *  of the record looks. */
+const signedPapers = (papers, who = 'u-05') => papers.map((paper) => ({
+  paper,
+  document_id: `doc-${paper}`,
+  state: 'signed',
+  sent_at: new Date('2026-11-20'),
+  sent_by: who,
+  signed_at: new Date('2026-11-22'),
+  signed_by_name: 'Sample Signatory',
+  file_id: `f-${paper}`,
+  sandbox: true,
+}));
+
+
 process.env.JWT_SECRET ??= 'development-only-secret-not-for-anything-real';
 process.env.BCRYPT_COST ??= '8';
 
@@ -96,19 +112,19 @@ const store = memoryStore({
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor',
       white_label: false, territory: 'south', city: 'Chennai', state: 'live',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', agreement: 'ag-1', nda: 'nda-1',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
       credit_limit_paise: 50000000, created_at: new Date('2026-10-02'), created_by: 'u-06' },
     { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental', type: 'distributor',
       white_label: false, territory: 'north', city: 'Delhi', state: 'live',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', agreement: 'ag-4', nda: 'nda-4',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', esigns: signedPapers(['agreement', 'nda']),
       credit_limit_paise: 30000000, created_at: new Date('2026-10-01'), created_by: 'u-06' },
     { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', type: 'channel_partner',
       white_label: true, territory: 'West', city: 'Pune', state: 'in_onboarding',
-      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: null,
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', esigns: signedPapers(['agreement']),
       credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },
     { _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest', type: 'oem',
       white_label: true, territory: 'West', city: 'Mumbai', state: 'in_onboarding',
-      reviewed_by: null, gstin: '27CCCCC0000C1Z5', agreement: 'ag-3', nda: 'nda-3',
+      reviewed_by: null, gstin: '27CCCCC0000C1Z5', esigns: signedPapers(['agreement', 'nda']),
       credit_limit_paise: 0, created_at: new Date('2026-11-14'), created_by: 'u-06' },
     // Reviewed, complete, and proposed by the program head: Admin's step.
     // Without one of these in the sample set, the fourth step of the
@@ -116,7 +132,7 @@ const store = memoryStore({
     { _id: 'p-aligno', ref: 'CP-0005', name: 'Aligno Dental Depot', type: 'distributor',
       white_label: false, territory: 'West', city: 'Nashik', state: 'proposed',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
-      gstin: '27EEEEE0000E1Z5', agreement: 'ag-5', nda: 'nda-5',
+      gstin: '27EEEEE0000E1Z5', esigns: signedPapers(['agreement', 'nda']),
       state_changed_at: new Date('2026-11-30'), state_changed_by: 'u-20',
       credit_limit_paise: 0, created_at: new Date('2026-11-18'), created_by: 'u-06' },
   ],
