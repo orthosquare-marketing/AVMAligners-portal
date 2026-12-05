@@ -684,7 +684,7 @@ export const LIFECYCLES = {
       { from: ['prepress'], to: 'proof', by: ['admin', 'sales_program_head'], needs: ['prepress_passed'] },
       { from: ['prepress'], to: 'draft', by: ['admin', 'sales_program_head'], needs: ['reason_given'] },
       // The partner approves what it will be judged by.
-      { from: ['proof'], to: 'sample', by: ['partner', 'admin'], needs: ['proof_present'] },
+      { from: ['proof'], to: 'sample', by: ['partner', 'admin'], needs: ['brand_proof_present'] },
       { from: ['proof'], to: 'draft', by: ['partner', 'admin'], needs: ['reason_given'] },
       { from: ['sample'], to: 'approved', by: ['partner', 'admin'], needs: ['sample_approved'] },
       { from: ['sample'], to: 'draft', by: ['partner', 'admin'], needs: ['reason_given'] },

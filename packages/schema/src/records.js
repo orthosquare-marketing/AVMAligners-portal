@@ -619,6 +619,11 @@ export const Box = model('Box', 'boxes', {
   set_from: { type: Number, required: true },
   set_to: { type: Number, required: true },
   packaging_type: { type: String, required: true },
+  // Which version of the partner's brand this box was printed from, on a
+  // white-label account. The version and not a copy of the artwork: a
+  // reprint six months later would otherwise quietly use the current kit,
+  // and nobody could say which boxes carry the old logo.
+  brand_kit_version: { type: Number, default: null },
   pack_photo: { type: String, default: null },
   weight_grams: { type: Number, default: null },
   waybill: { type: String, default: null, index: true },

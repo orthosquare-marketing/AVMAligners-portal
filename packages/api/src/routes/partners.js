@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS } from '@avm/core';
+import { creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 import { MOST_WE_SEND } from '../leegality.js';
@@ -601,6 +601,206 @@ export function partnerRoutes() {
     authorizeMove('partners'),
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     changeState({ entity: 'partner' }));
+
+  // --- the brand a white-label partner is known by -------------------------
+  //
+  // Who does what here, and why it falls this way. The kit is built on our
+  // side — the access grid gives a channel partner Read in the partners
+  // area, so the assets are entered by whoever is handling the account. What
+  // is the partner's, and could not be anybody else's, is the signing off:
+  // the proof and the printed sample are approved by them, through the
+  // lifecycle, because they are what their customers will judge them by.
+  //
+  // If a partner is ever to upload its own artwork, that is a row in the
+  // access grid and a decision, not a line of code here.
+
+  /** The kit in force, and the ones it replaced. */
+  r.get('/:ref/brand',
+    authorize('partners', 'read'),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        const { rows } = await req.db.find('brand_kits',
+          req.scopedFor('brand_kits', { partner_id: String(partner._id) }),
+          { sort: { version: -1 }, limit: 50 });
+        res.json({
+          white_label: Boolean(partner.white_label),
+          current: rows.find((k) => k.state !== 'superseded') ?? null,
+          history: rows,
+        });
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * A new version of the kit.
+   *
+   * Never an edit of an approved one: boxes were printed from that, and a
+   * logo changed underneath them would make every one of those boxes
+   * unexplainable. The version number is one past the highest there has
+   * ever been, including superseded ones, so a version number is never
+   * reused.
+   */
+  r.post('/:ref/brand',
+    authorize('partners', 'update'),
+    validate(z.object({
+      brand_name: z.string().min(2).max(120),
+      support_contact: z.string().min(5).max(120).nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        if (!partner.white_label) {
+          return res.status(409).json({
+            error: 'This is not a white-label account. Its boxes carry our brand.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const { rows } = await req.db.find('brand_kits',
+          req.scopedFor('brand_kits', { partner_id: String(partner._id) }),
+          { sort: { version: -1 }, limit: 1 });
+        const open = rows.find((k) => !['approved', 'superseded'].includes(k.state));
+        if (open) {
+          return res.status(409).json({
+            error: `Version ${open.version} is still being worked on.`,
+            code: 'ALREADY_OPEN',
+          });
+        }
+
+        req.body.version = (rows[0]?.version ?? 0) + 1;
+        return create({
+          entity: 'brand_kit',
+          refKind: null,
+          scopeField: null,
+          collection: 'brand_kits',
+          fixed: { partner_id: String(partner._id) },
+        })(req, res, next);
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * The assets, onto a draft.
+   *
+   * Each file is checked to be this partner's own and of the right kind —
+   * a logo that is not vector, or artwork that is somebody else's upload,
+   * is refused here rather than at the press.
+   */
+  r.post('/:ref/brand/:version',
+    authorize('partners', 'update'),
+    validate(z.object({
+      brand_name: z.string().min(2).max(120).optional(),
+      support_contact: z.string().min(5).max(120).nullish(),
+      logo_file_id: z.string().nullish(),
+      dieline_file_id: z.string().nullish(),
+      artwork_file_id: z.string().nullish(),
+      proof_file_id: z.string().nullish(),
+      sample_photo_file_id: z.string().nullish(),
+      prepress_note: z.string().max(2000).nullish(),
+      colours: z.array(z.object({
+        name: z.string().min(1).max(60),
+        pantone: z.string().max(40).nullish(),
+        cmyk: z.string().max(40).nullish(),
+      })).max(12).optional(),
+      text_lines: z.array(z.string().max(200)).max(12).optional(),
+    })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        const kit = await req.db.findOne('brand_kits', req.scopedFor('brand_kits', {
+          partner_id: String(partner._id), version: Number(req.params.version),
+        }));
+        if (!kit) return notYours(res);
+        if (['approved', 'superseded'].includes(kit.state)) {
+          return res.status(409).json({
+            error: 'An approved kit is not edited. Start a new version.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        // Every file named has to be this partner's, and of the kind the
+        // field is for. The kinds themselves — vector only for a logo, and
+        // so on — are in the spine, and the upload refused anything else
+        // long before here.
+        const KIND = {
+          logo_file_id: 'brand_logo',
+          artwork_file_id: 'brand_artwork',
+          proof_file_id: 'brand_proof',
+          sample_photo_file_id: 'brand_proof',
+          dieline_file_id: 'dieline',
+        };
+        for (const [field, kind] of Object.entries(KIND)) {
+          const id = req.body[field];
+          if (!id) continue;
+          const file = await req.db.findOne('files', {
+            _id: id, partner_id: String(partner._id), kind,
+          });
+          if (!file) {
+            return res.status(400).json({
+              error: `That file is not this account's ${FILE_KINDS[kind].name.toLowerCase()}.`,
+            });
+          }
+        }
+
+        const updated = await req.db.update('brand_kits', { _id: kit._id }, {
+          ...req.body, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit('brand_kit.update', 'brand_kit', `${partner.ref} v${kit.version}`, {
+          before: kit, after: updated,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * The gates. Each one is a move, and the lifecycle decides who may make it
+   * — which is how the partner comes to approve its own proof and sample
+   * without holding Write in this area.
+   */
+  r.post('/:ref/brand/:version/state',
+    authorizeMove('partners'),
+    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+        const kit = await req.db.findOne('brand_kits', req.scopedFor('brand_kits', {
+          partner_id: String(partner._id), version: Number(req.params.version),
+        }));
+        if (!kit) return notYours(res);
+
+        const out = move('brand_kit', kit, req.body.to, req.user, { reason: req.body.reason });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const patch = { ...out.patch, updated_at: new Date(), updated_by: req.user.id };
+        if (req.body.to === 'draft') patch.rejected_reason = req.body.reason ?? null;
+        if (req.body.to === 'approved') {
+          patch.approved_at = new Date();
+          patch.approved_by = req.user.id;
+        }
+        const updated = await req.db.update('brand_kits', { _id: kit._id }, patch);
+
+        // Approving this one retires the last. One kit is in force at a
+        // time, and a box records which version printed it.
+        if (req.body.to === 'approved') {
+          await req.db.updateMany('brand_kits', {
+            partner_id: String(partner._id),
+            state: 'approved',
+            version: { $ne: kit.version },
+          }, { state: 'superseded', updated_at: new Date(), updated_by: req.user.id });
+        }
+
+        await req.audit(out.audit.action, 'brand_kit', `${partner.ref} v${kit.version}`, {
+          before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
 
   return r;
 }

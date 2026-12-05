@@ -106,6 +106,15 @@ export const GUARDS = {
       ? allow()
       : g('A prepress check is not passed without a written report.'),
 
+  // Not `proof_present`, which is the courier's proof of delivery. Guard
+  // names are one list across the whole portal, and two different proofs
+  // under one name is a consignment's rule quietly deciding whether a box
+  // of aligners can be printed.
+  brand_proof_present: (rec) =>
+    rec?.proof_file_id
+      ? allow()
+      : g('There is no digital proof to send. Upload it before asking for a printed sample.'),
+
   sample_approved: (rec) =>
     rec?.sample_photo_file_id
       ? allow()

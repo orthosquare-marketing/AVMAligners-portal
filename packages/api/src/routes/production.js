@@ -105,6 +105,24 @@ export function printOrderRoutes() {
         const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
         if (!theCase) return res.status(400).json({ error: 'No such case.' });
 
+        // The second gate on a white-label account. Trays and boxes for one
+        // of these carry the partner's brand, so there has to be a brand to
+        // carry — and an approved one, not a draft somebody is still
+        // arguing about. The alternative is plain boxes that have to be
+        // unpacked and done again.
+        const owner = await req.db.findOne('partners', { _id: theCase.partner_id });
+        if (owner?.white_label) {
+          const kit = await req.db.findOne('brand_kits', {
+            partner_id: String(owner._id), state: 'approved',
+          });
+          if (!kit) {
+            return res.status(409).json({
+              error: 'This is a white-label account with no approved brand kit. Nothing is printed in a brand nobody has signed off.',
+              code: 'GUARD',
+            });
+          }
+        }
+
         return create({
           entity: 'print_order',
           refKind: null,

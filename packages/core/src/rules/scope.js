@@ -189,6 +189,9 @@ const PARTNER_VISIBLE = [
   // Its own aligner block: what it bought and what it has spent. A partner
   // that cannot read this cannot tell why a release was refused.
   'aligner_credits',
+  // Its own brand, on a white-label account. The partner approves the proof
+  // and the printed sample, so it has to be able to read them.
+  'brand_kits',
 ];
 
 const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files'];

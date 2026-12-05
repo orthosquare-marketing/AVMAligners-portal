@@ -63,7 +63,7 @@ export const get = () => async (req, res, next) => {
  * body: a partner_id arriving in a request body is somebody trying to file a
  * record against another partner.
  */
-export const create = ({ entity, refKind, scopeField, initialState, fixed, after }) => async (req, res, next) => {
+export const create = ({ entity, refKind, scopeField, initialState, fixed, after, collection }) => async (req, res, next) => {
   try {
     const now = new Date();
     const doc = { ...req.body };
@@ -108,7 +108,12 @@ export const create = ({ entity, refKind, scopeField, initialState, fixed, after
     doc.updated_at = now;
     doc.updated_by = req.user.id;
 
-    const created = await req.db.insert(req.collection, doc);
+    // Normally the route's own collection, set by withScope. A route that
+    // hangs a second kind of record off its own — a partner's brand kit
+    // under the partner routes — names the other one here, rather than
+    // writing a near-copy of this handler.
+    const into = collection ?? req.collection;
+    const created = await req.db.insert(into, doc);
 
     // Records that come into existence with this one, written before the
     // caller is told the parent exists. A print order's sets are the case:
@@ -123,7 +128,7 @@ export const create = ({ entity, refKind, scopeField, initialState, fixed, after
     // missing rather than doubling it.
     if (after) await after(req, created);
 
-    await req.audit('create', entity ?? req.collection, created.ref ?? created._id, { after: created });
+    await req.audit('create', entity ?? into, created.ref ?? created._id, { after: created });
     res.status(201).json(req.redact(created));
   } catch (e) { next(e); }
 };
