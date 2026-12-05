@@ -326,12 +326,15 @@ test('the case with no prescription is refused, and told why', async () => {
 
 test('a move this role does not make is 403, not 409', async () => {
   const { app } = portal();
+  // The dentist sealed this plan. Releasing it for production is the
+  // partner's act and starting production is the factory's, and neither
+  // becomes the dentist's because they signed the clinical half.
   const { status, body } = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
     as: 'dentist',
-    body: { to: 'in_production' },
+    body: { to: 'released' },
   });
   assert.equal(status, 403);
-  assert.match(body.error, /is for production_head/);
+  assert.match(body.error, /is for partner/);
 });
 
 test('a state the entity never has is refused', async () => {

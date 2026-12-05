@@ -26,6 +26,7 @@
 
 import {
   ACCESS, ACCESS_GRID, AREAS, MODULES, MODULE_COLLECTION, byKey, moduleByKey,
+  NOT_IN_MENU,
 } from '../constants.js';
 import { scopedQuery, isDenied } from './scope.js';
 
@@ -54,6 +55,18 @@ export const areaOf = (moduleKey) => moduleByKey[moduleKey]?.area ?? null;
  * is a question somebody will ask and the answer should not require reading
  * the code.
  */
+/**
+ * Is this module one the role has no use for?
+ *
+ * Its own predicate so that the menu and the routes ask the same question of
+ * the same list. `levelFor` uses it to leave the module out of the menu and
+ * `needsModule` uses it to refuse the routes, which is what keeps a hidden
+ * screen from quietly still working.
+ */
+export function notThisRoles(role, moduleKey) {
+  return (NOT_IN_MENU[role] ?? []).includes(moduleKey);
+}
+
 export function levelFor(user, moduleKey) {
   const area = areaOf(moduleKey);
   if (!area) return { level: ACCESS.NONE, from: 'unknown module' };
@@ -62,6 +75,17 @@ export function levelFor(user, moduleKey) {
 
   const grant = (user?.grants ?? []).find((g) => g.module === moduleKey);
   const fromGrant = grant ? (GRANT_LEVELS[grant.level] ?? ACCESS.NONE) : ACCESS.NONE;
+
+  // Applied after the role and after the grant, and it only subtracts. A
+  // module a role has no use for is gone from the menu and refused by the
+  // API together, so the two can never disagree about what exists.
+  //
+  // An explicit grant is deliberately not a way around it: if somebody
+  // actually needs that screen, the honest fix is to take it off this list
+  // with a reason, not to hand out a grant that contradicts it.
+  if (notThisRoles(user?.role, moduleKey)) {
+    return { level: ACCESS.NONE, from: 'not this role\'s screen' };
+  }
 
   if (fromGrant > fromRole) {
     return { level: fromGrant, from: 'grant', grant };

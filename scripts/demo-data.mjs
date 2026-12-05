@@ -240,7 +240,7 @@ async function tallies(built = null) {
       if (row.kind === 'consumed' && row.case_ref) releasedCases.add(row.case_ref);
     }
     for (const c of cases) {
-      const madeHere = ['in_production', 'dispatched', 'in_treatment', 'closed'];
+      const madeHere = ['released', 'in_production', 'dispatched', 'delivered', 'in_treatment', 'closed'];
       if (madeHere.includes(c.state) && !releasedCases.has(c.ref)) {
         wrong.push(`${name(c)}: it reached ${c.state} with no sets released against it`);
       }
@@ -806,10 +806,15 @@ const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i
 const caseStates = [
   'created', 'created', 'records_complete', 'records_complete',
   'in_planning', 'in_planning', 'in_planning',
-  'approved', 'approved', 'approved',
+  'approved', 'approved',
+  // Waiting on nothing but the factory: the partner has paid for these.
+  'released', 'released',
   'in_production', 'in_production', 'in_production',
   'dispatched', 'dispatched',
-  'in_treatment', 'in_treatment', 'in_treatment',
+  // The box reached the clinic; the patient is not wearing it yet. Two
+  // different facts since 05-12-2026, chased by two different people.
+  'delivered',
+  'in_treatment', 'in_treatment',
   'closed', 'cancelled',
 ];
 
@@ -888,7 +893,7 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
     approval_id: null,            // filled below, from the register row
     approved_by: sealed ? whoIs('dentist', 'demo-orthodontist') : null,
     approved_at: sealed ? at : null,
-    ...lived(sealed ? 'approved' : 'second_review', at), ...stamp(at),
+    ...lived(sealed ? 'approved' : 'waiting_approval', at), ...stamp(at),
   };
 }));
 
@@ -941,7 +946,7 @@ made['r02_approvals'] = sealedPlans.length;
 // account ends up overdrawn.
 
 const releasable = cases.filter(
-  (c) => ['in_production', 'dispatched', 'in_treatment', 'closed'].includes(c.state),
+  (c) => ['released', 'in_production', 'dispatched', 'delivered', 'in_treatment', 'closed'].includes(c.state),
 );
 
 const trays = (plan) => (plan ? (plan.upper_count ?? 0) + (plan.lower_count ?? 0) : 0);
@@ -1029,7 +1034,7 @@ const machines = await add(ALL_RECORDS.Machine, [
   ...lived(i === 0 ? 'running' : 'idle', day(200)), ...stamp(day(200)),
 })));
 
-const inProduction = cases.filter((c) => ['in_production', 'dispatched', 'in_treatment', 'closed'].includes(c.state));
+const inProduction = cases.filter((c) => ['in_production', 'dispatched', 'delivered', 'in_treatment', 'closed'].includes(c.state));
 
 const printOrders = await add(ALL_RECORDS.PrintOrder, inProduction.map((c, i) => {
   const plan = plans.find((p) => p.case_id === String(c._id));
@@ -1165,7 +1170,7 @@ made['r06_goods_receipts'] = lots.length;
 
 // --- dispatch -------------------------------------------------------------
 
-const shipped = cases.filter((c) => ['dispatched', 'in_treatment', 'closed'].includes(c.state));
+const shipped = cases.filter((c) => ['dispatched', 'delivered', 'in_treatment', 'closed'].includes(c.state));
 
 const boxes = await add(ALL_RECORDS.Box, shipped.map((c, i) => {
   const at = new Date(c.created_at.getTime() + 12 * 86400000);

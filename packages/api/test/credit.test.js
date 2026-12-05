@@ -155,12 +155,44 @@ test('a sealed plan alone does not start production', async () => {
   // The dentist has approved; nothing is released. This is the gap the gate
   // exists for, and before 05-12-2026 the factory could walk straight
   // through it.
-  const r = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
+  //
+  // The case sits at `approved`, so the factory's move is refused for the
+  // state it is in — the board says, correctly, that this is waiting on
+  // somebody else. The guard behind it is checked in the next test.
+  const wrongState = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
     as: 'prodHead', body: { to: 'in_production' },
   });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, 'GUARD');
-  assert.match(r.body.error, /has not released any sets/);
+  assert.equal(wrongState.status, 409);
+  assert.equal(wrongState.body.code, 'WRONG_STATE');
+
+  // And the stage itself cannot be entered by saying so. A partner with an
+  // empty block is refused by the guard, not by the state.
+  const byDecree = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
+    as: 'partnerA', body: { to: 'released' },
+  });
+  assert.equal(byDecree.status, 409);
+  assert.equal(byDecree.body.code, 'GUARD');
+  assert.match(byDecree.body.error, /has not released any sets/);
+});
+
+test('the stage cannot get ahead of the ledger', async () => {
+  // The whole reason the release stayed a row and not a flag. Nobody can
+  // put a case into `released` without a consumed row behind it, whatever
+  // their role — so the board and the block cannot tell different stories.
+  const { app } = seeded();
+  await buy(app);
+
+  for (const who of ['partnerA', 'admin', 'super']) {
+    const r = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
+      as: who, body: { to: 'released' },
+    });
+    assert.notEqual(r.status, 200, `${who} moved a case to released with nothing released`);
+  }
+
+  // One real release, and the stage follows by itself.
+  const rel = await releaseSets(app);
+  assert.equal(rel.status, 201);
+  assert.equal(rel.body.state, 'released');
 });
 
 test('the partner releases sets, and then production may start', async () => {
@@ -173,6 +205,9 @@ test('the partner releases sets, and then production may start', async () => {
   assert.equal(rel.body.balance, 460);
   assert.equal(rel.body.row.case_ref, 'AVM-2026-0869');
   assert.equal(rel.body.row.kind, 'consumed');
+
+  // The stage moved with the release, so the factory's move starts there.
+  assert.equal(rel.body.state, 'released');
 
   const go = await call(app, 'POST', '/api/cases/AVM-2026-0869/state', {
     as: 'prodHead', body: { to: 'in_production' },
