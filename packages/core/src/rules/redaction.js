@@ -162,3 +162,22 @@ export function classOf(field) {
 export function isMasked(value) {
   return value === MASK;
 }
+
+/**
+ * Which class a field belongs to for this role, or null if they may read it.
+ *
+ * Added 06-12-2026 for search. A field a role may not read must not be a
+ * field they can search: finding a patient by a name the screen then masks
+ * is the same leak with an extra step, and a quieter one, because nothing
+ * was ever displayed to notice.
+ *
+ * It asks the same tables that do the masking rather than a second list
+ * beside them, so a field can never be unsearchable on one screen and
+ * searchable on another.
+ */
+export function redactableClassOf(role, field) {
+  if (NEVER.includes(field)) return 'never';
+  const cls = FIELD_CLASS[field];
+  if (!cls) return null;
+  return mayRead(role, cls) ? null : cls;
+}

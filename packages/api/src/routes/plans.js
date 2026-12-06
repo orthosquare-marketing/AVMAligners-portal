@@ -73,7 +73,15 @@ export function planRoutes() {
 
   r.get('/',
     authorize('cases', 'read'),
-    list({ filterable: ['state', 'case_id'], sort: { updated_at: 1 } }));
+    list({
+      filterable: ['state', 'case_id'],
+      with: ['case', 'patient', 'dentist'],
+      byRef: {
+        case: { from: 'cases', key: 'case_id' },
+        dentist: { from: 'dentists', key: 'dentist_id' },
+      },
+      sort: { updated_at: 1 },
+    }));
 
   r.get('/:ref',
     authorize('cases', 'read'),

@@ -40,7 +40,7 @@ cases, approval, production, quality, stock, dispatch, money, support.
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
-**Modules** (26) — what appears in the menu. Each belongs to one area and
+**Modules** (27) — what appears in the menu. Each belongs to one area and
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
@@ -327,7 +327,8 @@ a price change next month must not alter what an invoice already says.
 | M01 | Sign-in and users | access |
 | M02 | Roles and permissions | access |
 | M03 | Audit trail | access |
-| M04 | Dentists and patients | cases |
+| M04 | Dentists | cases |
+| M27 | Patients | cases |
 | M05 | Channel partner accounts | partners |
 | M06 | Price lists | money |
 | M07 | Enquiries and leads | leads |

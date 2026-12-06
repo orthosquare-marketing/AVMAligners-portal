@@ -6,8 +6,67 @@
 // stay in the same order everywhere and a reviewer checking a new route only
 // has to look at what is different.
 
-import { move, makeRef, REFS, seqKey, startStateOf } from '@avm/core';
+import {
+  move, makeRef, REFS, seqKey, startStateOf,
+  searchableFor, searchQuery, sortBy, couldBeATypo, SORTABLE,
+} from '@avm/core';
 import { notYours } from './middleware.js';
+
+/**
+ * Where each parent lives, and what to call it on the row.
+ *
+ * One lookup per parent type per page, never one per row: a page of 25 rows
+ * collects the distinct ids, asks once, and attaches the name. A table of 25
+ * rows showing two parents is three reads in total.
+ */
+const PARENTS = {
+  partner:  { from: 'partners',  key: 'partner_id',  as: 'partner',  label: 'name' },
+  dentist:  { from: 'dentists',  key: 'dentist_id',  as: 'dentist',  label: 'name' },
+  patient:  { from: 'patients',  key: 'patient_id',  as: 'patient',  label: 'patient_name', alt: 'patient_code' },
+  case:     { from: 'cases',     key: 'case_id',     as: 'case',     label: 'ref' },
+  order:    { from: 'print_orders', key: 'order_id', as: 'order',    label: 'ref' },
+};
+
+/**
+ * Hang the parent's name and reference on each row.
+ *
+ * Every row shows what it belongs to, so a person reading a table knows what
+ * they are looking at without opening anything: "BT-0129" tells the floor
+ * nothing, "BT-0129 · Sample Patient A" tells them what is in front of them.
+ *
+ * Two rules carried from the rest of the portal. The row carries a name and
+ * a reference a person can read aloud, never a database id. And the parent
+ * goes through the same redaction as everything else, so a role that may not
+ * read a patient's name gets the mask here too rather than a hole in the
+ * one place nobody thought to check.
+ */
+async function attachParents(req, rows, want) {
+  if (!want?.length || !rows.length) return;
+
+  for (const name of want) {
+    const p = PARENTS[name];
+    if (!p) continue;
+
+    const ids = [...new Set(rows.map((r) => r[p.key]).filter(Boolean).map(String))];
+    if (!ids.length) continue;
+
+    // Scoped like any other read. A parent outside the viewer's scope simply
+    // does not come back, and the row shows nothing rather than a name the
+    // viewer was never allowed to see.
+    const { rows: found } = await req.db.find(p.from, req.scopedFor(p.from, { _id: { $in: ids } }),
+      { limit: ids.length });
+    const by = new Map(found.map((f) => [String(f._id), req.redact(f)]));
+
+    for (const row of rows) {
+      const parent = by.get(String(row[p.key]));
+      if (!parent) continue;
+      row[p.as] = {
+        ref: parent.ref ?? null,
+        name: parent[p.label] ?? parent[p.alt] ?? parent.ref ?? null,
+      };
+    }
+  }
+}
 
 /** GET /things — the list, scoped, paged and redacted. */
 export const list = (opts = {}) => async (req, res, next) => {
@@ -35,13 +94,85 @@ export const list = (opts = {}) => async (req, res, next) => {
       filter[key] = given;
     }
 
-    const { rows, total } = await req.db.find(req.collection, req.scoped(filter), {
-      sort: opts.sort ?? { created_at: -1 },
+    // The drill-down. `?partner=CP-0001` rather than `?partner_id=<id>`,
+    // because the address is a thing a person reads aloud, pastes into a
+    // message and bookmarks — and because a database id in a URL is the
+    // same id in front of a person that the rest of the portal refuses to
+    // show. The reference is looked up through scope, so a reference
+    // outside the viewer's world narrows the list to nothing rather than
+    // widening it to somebody else's rows.
+    for (const [param, p] of Object.entries(opts.byRef ?? {})) {
+      const ref = req.query[param];
+      if (!ref) continue;
+      const parent = await req.db.findOne(p.from, req.scopedFor(p.from, { ref: String(ref) }));
+      // A reference that is not this viewer's is an empty table, not a
+      // refusal — the same answer the portal gives everywhere else, and the
+      // one that says nothing about whether the record exists.
+      filter[p.key] = parent ? String(parent._id) : '_no_such_parent';
+    }
+
+    // The search box. One `q` for the whole table: every word must match,
+    // each word anywhere inside any field this role may read. The fields are
+    // filtered by the same rules that mask the columns, so a role can never
+    // search by something the screen would refuse to show it.
+    const fields = searchableFor(req.user?.role, req.collection);
+    const search = searchQuery(req.query.q, fields);
+    const query = search ? { ...filter, ...search } : filter;
+
+    // The column headings. `sort` names a column this table allows and `dir`
+    // which way; anything else falls back, because a sort key is a database
+    // field name and the request does not get to choose those.
+    const sort = sortBy(req.collection, req.query.sort, req.query.dir,
+      opts.sort ?? { created_at: -1 });
+
+    let { rows, total } = await req.db.find(req.collection, req.scoped(query), {
+      sort,
       skip: (page - 1) * limit,
       limit,
     });
 
-    res.json({ rows: rows.map((r) => req.redact(r)), total, page, limit });
+    // Typo tolerance, asked for on 06-12-2026 — but only as a rescue.
+    //
+    // Forgiving a mistake in every search would cost precision in the common
+    // case, where the person spelt it right: `saili` would start returning
+    // "Sailesh" too, and a list that gets vaguer as you type more is worse
+    // than one that finds nothing. So the exact search runs first, and only
+    // when it finds nothing at all does the search run again allowing one
+    // mistake per word. The answer says which of the two the rows came
+    // from, and the screen tells the person — otherwise a near-miss looks
+    // like a hit and somebody acts on the wrong record.
+    let forgave = false;
+    if (search && total === 0 && couldBeATypo(req.query.q)) {
+      const near = searchQuery(req.query.q, fields, { fuzzy: true });
+      const again = await req.db.find(req.collection, req.scoped({ ...filter, ...near }), {
+        sort,
+        skip: (page - 1) * limit,
+        limit,
+      });
+      if (again.total > 0) {
+        ({ rows, total } = again);
+        forgave = true;
+      }
+    }
+
+    const shown = rows.map((r) => req.redact(r));
+    await attachParents(req, shown, opts.with);
+
+    res.json({
+      rows: shown,
+      total,
+      page,
+      limit,
+      // What the screen needs to draw its own controls, rather than keeping
+      // a second copy of these lists in the front end where they would drift
+      // from the ones the server actually enforces.
+      searchable: fields,
+      // True when nothing matched what was typed and these are the near
+      // misses. The screen says so above the table.
+      forgave,
+      sortable: SORTABLE[req.collection] ?? [],
+      sorted: { key: Object.keys(sort)[0], dir: Object.values(sort)[0] === 1 ? 'asc' : 'desc' },
+    });
   } catch (e) { next(e); }
 };
 

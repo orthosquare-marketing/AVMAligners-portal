@@ -20,10 +20,12 @@ import { get, post, setTokens, setSignOutHandler, hasSession, refresh, setViewin
 import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/index.js';
 import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
 import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
+import { JOURNEY } from '@avm/core';
 import { Users, Permissions } from './screens/access.jsx';
 import { Partners, Onboarding } from './screens/partners.jsx';
 import { Plans, Approval } from './screens/plans.jsx';
-import { Cases, People } from './screens/cases.jsx';
+import { Cases } from './screens/cases.jsx';
+import { Dentists, Patients } from './screens/people.jsx';
 import { PrintOrders, Batches, Machines } from './screens/production.jsx';
 import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { Stock, Purchase } from './screens/stock.jsx';
@@ -54,37 +56,43 @@ const Cell = ({ value }) =>
 // ternaries: the chain grew one arm per module and had got long enough to
 // hide a duplicate branch, which is a bug that cannot be seen by reading.
 const BUILT = {
-  M01: (me) => <Users me={me} />,
-  M02: (me) => <Permissions me={me} />,
-  M04: (me) => <People me={me} />,
-  M05: (me) => <Partners me={me} />,
-  M08: (me) => <Onboarding me={me} />,
-  M10: (me) => <Cases me={me} />,
-  M11: (me) => <Plans me={me} />,
-  M12: (me) => <Approval me={me} />,
-  M13: (me) => <PrintOrders me={me} />,
-  M14: (me) => <Batches me={me} />,
-  M15: (me) => <Machines me={me} />,
-  M16: (me) => <QualityCheck me={me} />,
-  M17: (me) => <NonConformance me={me} />,
-  M18: (me) => <Stock me={me} />,
-  M19: (me) => <Purchase me={me} />,
-  M20: (me) => <Boxes me={me} />,
-  M21: (me) => <Consignments me={me} />,
-  M06: (me) => <PriceLists me={me} />,
-  M07: (me) => <Leads me={me} />,
-  M09: (me) => <Territories me={me} />,
-  M24: (me) => <Tickets me={me} />,
-  M22: (me) => <Invoices me={me} />,
-  M23: (me) => <Statements me={me} />,
-  M26: (me) => <AlignerCredit me={me} />,
-  M25: (me) => <Documents me={me} />,
+  M01: (me, nav) => <Users me={me} {...nav} />,
+  M02: (me, nav) => <Permissions me={me} {...nav} />,
+  M04: (me, nav) => <Dentists me={me} {...nav} />,
+  M27: (me, nav) => <Patients me={me} {...nav} />,
+  M05: (me, nav) => <Partners me={me} {...nav} />,
+  M08: (me, nav) => <Onboarding me={me} {...nav} />,
+  M10: (me, nav) => <Cases me={me} {...nav} />,
+  M11: (me, nav) => <Plans me={me} {...nav} />,
+  M12: (me, nav) => <Approval me={me} {...nav} />,
+  M13: (me, nav) => <PrintOrders me={me} {...nav} />,
+  M14: (me, nav) => <Batches me={me} {...nav} />,
+  M15: (me, nav) => <Machines me={me} {...nav} />,
+  M16: (me, nav) => <QualityCheck me={me} {...nav} />,
+  M17: (me, nav) => <NonConformance me={me} {...nav} />,
+  M18: (me, nav) => <Stock me={me} {...nav} />,
+  M19: (me, nav) => <Purchase me={me} {...nav} />,
+  M20: (me, nav) => <Boxes me={me} {...nav} />,
+  M21: (me, nav) => <Consignments me={me} {...nav} />,
+  M06: (me, nav) => <PriceLists me={me} {...nav} />,
+  M07: (me, nav) => <Leads me={me} {...nav} />,
+  M09: (me, nav) => <Territories me={me} {...nav} />,
+  M24: (me, nav) => <Tickets me={me} {...nav} />,
+  M22: (me, nav) => <Invoices me={me} {...nav} />,
+  M23: (me, nav) => <Statements me={me} {...nav} />,
+  M26: (me, nav) => <AlignerCredit me={me} {...nav} />,
+  M25: (me, nav) => <Documents me={me} {...nav} />,
 };
 
 export default function App() {
   const [me, setMe] = useState(null);
   const [booting, setBooting] = useState(true);
   const [screen, setScreen] = useState(null);
+  // What a screen was opened *with*. The drill-down needs it: opening the
+  // dentists from a partner's row is the dentists screen plus that partner.
+  // Kept beside the screen rather than inside it, so going somewhere else
+  // and coming back does not bring an old filter with it.
+  const [opened, setOpened] = useState(null);
 
   // Language and appearance are chosen before anybody signs in, because the
   // sign-in screen is the first thing a person reads and it should already
@@ -166,7 +174,8 @@ export default function App() {
       key={`${language}:${me.viewing_as?.role ?? 'self'}`}
       me={me}
       screen={screen}
-      onScreen={setScreen}
+      opened={opened}
+      onScreen={(m, args = null) => { setScreen(m); setOpened(args); }}
       onSignOut={signOut}
       onViewAs={viewAsRole}
       settings={settings}
@@ -442,7 +451,7 @@ function ViewAsPicker({ onViewAs }) {
   );
 }
 
-function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
+function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, settings }) {
   // On a phone the menu is a drawer. Twenty-five modules in a column is a
   // fine way to find things on a desk and a wall of text on a handset, where
   // the screen has to belong to the work and not to the list of work.
@@ -453,7 +462,11 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
   // "क्वालिटी" both find the same row.
   const [query, setQuery] = useState('');
 
-  // The menu is grouped by area, in the spine's own order.
+  // The menu is grouped by area, and the groups read in the order the work
+  // actually flows — an enquiry, a partner, their dentists and patients,
+  // the case, the plan, the approval, the factory, dispatch, the money.
+  // Not the order of AREAS, which is the order of the letters in an access
+  // grid row and exists for a different reason entirely.
   const groups = useMemo(() => {
     const look = query.trim().toLowerCase();
     const out = [];
@@ -465,7 +478,12 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
       if (!g) { g = { area: m.area, items: [] }; out.push(g); }
       g.items.push(m);
     }
-    return out;
+    // An area the journey has not heard of still appears, at the end,
+    // rather than vanishing from the menu of whoever can reach it.
+    return out.sort((a, b) => {
+      const ai = JOURNEY.indexOf(a.area); const bi = JOURNEY.indexOf(b.area);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
   }, [me.menu, query]);
 
   // No screen chosen means home, as of 03-12-2026. It used to mean "the
@@ -475,6 +493,22 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
 
   // Picking something is the end of using the menu, so it closes itself.
   const go = (m) => { onScreen(m); setMenuOpen(false); };
+
+  /**
+   * The way from one table into another: the dentists of this partner, the
+   * patients of this dentist, the cases of this patient.
+   *
+   * It carries a reference and never a database id — the chip says it in
+   * words and the person may read it aloud — and it goes through the menu
+   * the viewer actually has, so a drill-down can never open a screen that
+   * role was not given.
+   */
+  const drill = useCallback((key, args) => {
+    const target = me.menu.find((m) => m.key === key);
+    if (!target) return;
+    onScreen(target, args);
+    setMenuOpen(false);
+  }, [me.menu, onScreen]);
 
   return (
     <div className={`shell${menuOpen ? ' menu-open' : ''}${me.viewing_as ? ' viewing' : ''}`}>
@@ -569,9 +603,10 @@ function Shell({ me, screen, onScreen, onSignOut, onViewAs, settings }) {
         <div className="page">
           {!current ? <Home me={me} onScreen={onScreen} />
             : !current.built ? <Gap module={current} />
-              : BUILT[current.key] ? BUILT[current.key](me)
+              : BUILT[current.key] ? BUILT[current.key](me, { opened, drill })
                 : SCREENS[current.key]
-                  ? React.createElement(SCREENS[current.key], { me, module: current })
+                  ? React.createElement(SCREENS[current.key],
+                    { me, module: current, opened, drill })
                   : <NoScreen module={current} />}
         </div>
       </main>

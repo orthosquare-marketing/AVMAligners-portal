@@ -19,7 +19,10 @@ import React, { useEffect, useState } from 'react';
 import { get, post, uploadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
-import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import {
+  Done, Field, FilterChip, MASK, Opened, Pager, Refusal, Search, Table,
+  state, useBrowse, useRows,
+} from '../common.jsx';
 
 const TYPE_KEY = {
   distributor: 'ui.distributor',
@@ -336,8 +339,12 @@ function BrandKit({ partner, mayBuild, onChanged }) {
 // M05 · Channel partner accounts
 // ---------------------------------------------------------------------------
 
-export function Partners({ me }) {
-  const { rows, total, refusal, reload } = useRows('/partners?limit=100');
+export function Partners({ me, opened, drill }) {
+  // Opened from a dentist's row, the chip names the one account and the
+  // search still works inside it.
+  const only = opened?.partner ?? null;
+  const browse = useBrowse('/partners', { filters: { q: undefined }, sort: 'name', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [managing, setManaging] = useState(null);
   const [note, setNote] = useState(null);
 
@@ -350,6 +357,9 @@ export function Partners({ me }) {
   // it counts towards the line pointing at the onboarding screen.
   const notLiveYet = ['in_onboarding', 'proposed'];
   const onboarding = rows?.filter((p) => notLiveYet.includes(p.state)).length ?? 0;
+  const canSeeDentists = Boolean(me?.menu?.find((m) => m.key === 'M04'));
+  // Arrived from a dentist's row: one account, named in the chip above.
+  const shown = only ? (rows ?? []).filter((p) => p.ref === only.ref) : rows;
 
   return (
     <>
@@ -364,6 +374,20 @@ export function Partners({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <FilterChip
+        label={t('col.channel_partner')}
+        value={only?.name}
+        onClear={() => drill?.('M05', null)}
+      />
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchPartnersOn')}
+      />
+
       {!mine && onboarding > 0 && (
         <p className="hint">
           {onboarding} {onboarding === 1 ? t('ui.stillOnboarding') : t('ui.stillOnboardingMany')}
@@ -372,12 +396,23 @@ export function Partners({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
-          { label: 'Territory' }, { label: 'State' },
-          { label: 'Credit limit', num: true }, { label: 'Action' },
-        ]}>
-          {rows?.map((p) => (
+        <Table
+          browse={browse}
+          empty={rows && shown.length === 0
+            ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
+            : null}
+          head={[
+            { label: 'Code', key: 'ref' },
+            { label: 'Name', key: 'name' },
+            { label: 'Type', key: 'type' },
+            { label: 'Territory' },
+            { label: 'Dentists' },
+            { label: 'State', key: 'state' },
+            { label: 'Credit limit', num: true },
+            { label: 'Action' },
+          ]}
+        >
+          {shown?.map((p) => (
             <tr key={p.ref}>
               <td className="ref">{p.ref}</td>
               <td>
@@ -386,6 +421,19 @@ export function Partners({ me }) {
               </td>
               <td>{typeName(p.type)}</td>
               <td>{words(p.territory)}</td>
+              {/* The way down the chain. The dentists screen opens filtered
+                  to this account, with its name in a chip and one click to
+                  take the filter off. */}
+              <td>
+                {canSeeDentists ? (
+                  <button
+                    type="button" className="link"
+                    onClick={() => drill?.('M04', { partner: { ref: p.ref, name: p.name } })}
+                  >
+                    {t('ui.seeDentists')}
+                  </button>
+                ) : <span className="muted">—</span>}
+              </td>
               <td>{state(p.state)}</td>
               <td className="num">{rupees(p.credit_limit_paise)}</td>
               <td>
@@ -404,7 +452,7 @@ export function Partners({ me }) {
         </Table>
       </div>
 
-      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.nothingYet')}</div>}
+      <Pager browse={browse} />
 
       {managing && (
         <ManageAccount
@@ -511,7 +559,10 @@ export function Onboarding({ me }) {
   // concerned — it has simply stopped being editable and is waiting on Admin.
   // Dropping it off this screen the moment it was proposed would mean nobody
   // could see what they were waiting for.
-  const { rows, refusal, reload } = useRows('/partners?state=in_onboarding,proposed&limit=100');
+  const browse = useBrowse('/partners', {
+    filters: { state: 'in_onboarding,proposed' }, sort: 'name', dir: 'asc',
+  });
+  const { rows, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -526,6 +577,14 @@ export function Onboarding({ me }) {
 
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchPartnersOn')}
+      />
 
       {mayAdd && !adding && (
         <div className="row mt">
@@ -543,15 +602,30 @@ export function Onboarding({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Code' }, { label: 'Name' }, { label: 'Type' },
-          { label: 'Territory' }, { label: 'State' }, { label: 'Papers' },
-          { label: 'Reviewed' }, { label: 'Action' },
-        ]}>
-          {/* Proposed first: it is the one waiting on somebody. */}
-          {rows?.slice().sort((a, b) => (
-            (b.state === 'proposed') - (a.state === 'proposed')
-          )).map((p) => {
+        <Table
+          browse={browse}
+          empty={rows && rows.length === 0
+            ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
+            : null}
+          head={[
+            { label: 'Code', key: 'ref' },
+            { label: 'Name', key: 'name' },
+            { label: 'Type', key: 'type' },
+            { label: 'Territory' },
+            { label: 'State', key: 'state' },
+            { label: 'Papers' },
+            { label: 'Reviewed' },
+            { label: 'Action' },
+          ]}
+        >
+          {/* Proposed first: it is the one waiting on somebody — unless the
+              person has asked for an order of their own, in which case that
+              is what they get. */}
+          {(browse.order?.key
+            ? (rows ?? [])
+            : (rows ?? []).slice().sort((a, b) => (
+              (b.state === 'proposed') - (a.state === 'proposed')
+            ))).map((p) => {
             const short = papersMissing(p);
             return (
               <tr key={p.ref}>

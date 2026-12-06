@@ -1411,3 +1411,165 @@ button.small { padding: 5px 10px; font-size: 13px; }
   .timeline li { gap: 2px; }
   .timeline .when { flex: 1 0 100%; font-size: 0.9rem; }
 }
+
+/* ---------------------------------------------------------------------------
+ * Finding one row among a thousand (06-12-2026)
+ *
+ * The search box, the sorting headings, the drill-down chip and the pager.
+ * Built once here so every table in the portal behaves the same way: a
+ * person who learns one list has learned all of them.
+ */
+
+.search { margin: 0 0 14px; }
+
+.searchbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 30rem;
+  padding: 0 10px 0 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.searchbox:focus-within {
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--indigo) 18%, transparent);
+}
+
+.searchbox input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 10px 12px;
+  color: var(--ink);
+  font: inherit;
+}
+
+.searchbox input:focus { outline: none; }
+.searchbox input::-webkit-search-cancel-button { display: none; }
+
+/* The "/" hint. A keyboard affordance, so it is hidden where there is no
+   keyboard rather than sitting there as decoration. */
+.searchbox kbd {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+  font-family: inherit;
+}
+
+@media (hover: none) { .searchbox kbd { display: none; } }
+
+/* The drill-down filter, in words, with a way out. */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  background: var(--surface-lift);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.9rem;
+}
+
+.chip b { font-weight: 600; color: var(--ink-faint); }
+
+.chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-faint);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chip button:hover { background: var(--line); color: var(--ink); }
+
+/* A heading that sorts. It is a button, so it reaches the keyboard and says
+   what it is to a screen reader; it only looks like a heading. */
+th.sortable { padding: 0; }
+
+th.sortable button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+th.num.sortable button { justify-content: flex-end; }
+/* The heading already sits on --surface-lift, so hovering has to be a tint
+   of the accent rather than that same token — which was invisible, and in
+   the dark scheme read as a solid block with the text still dark on it. */
+th.sortable button:hover { color: var(--indigo); background: var(--indigo-pale); }
+th.sortable button:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+th.sorted button { color: var(--indigo); }
+
+.arrows { font-size: 0.7em; opacity: 0.35; }
+th.sorted .arrows { opacity: 1; }
+
+/* A link inside a table cell: the way into the parent. Looks like a link,
+   behaves like a button, because it changes the page rather than going to a
+   new address. */
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--indigo);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.link:hover { text-decoration: underline; }
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.pager button {
+  min-width: 36px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.pager .hint { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* Said inside the table rather than above it, so an empty result looks like
+   an answer and not like a table that failed to load. */
+.nomatch { margin: 0; padding: 22px 14px; color: var(--ink-faint); text-align: center; }
+
+@media (max-width: 560px) {
+  .searchbox { max-width: none; }
+  .pager { justify-content: space-between; }
+}

@@ -385,6 +385,181 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- finding one row among a thousand -------------------------------------
+// The search box, the sorting headings and the drill-down. All three are the
+// difference between a portal with a thousand partners in it and a portal
+// nobody can use.
+
+{
+  const all = await call('GET', '/dentists?limit=100', { token });
+  const rows = all.status === 200 ? (all.data.rows ?? []) : [];
+  const one = rows.find((d) => d.name && d.name.length > 6);
+
+  if (!one) {
+    skip('a dentist can be found by part of a name', 'no dentist here to search for');
+  } else {
+    // A word from the middle of the name, lower-cased — which is how
+    // somebody actually types when they half-remember a name.
+    const word = one.name.split(/\s+/).filter((w) => w.length > 3).pop() ?? one.name;
+    const part = word.slice(1, 5).toLowerCase();
+
+    const hit = await call('GET', `/dentists?q=${encodeURIComponent(part)}`, { token });
+    check(`part of a name finds the dentist ("${part}")`,
+      hit.status === 200 && (hit.data.rows ?? []).some((d) => d._id === one._id),
+      hit.data?.rows?.map((d) => d.name));
+
+    // Both words, in the wrong order.
+    const words = one.name.split(/\s+/).filter((w) => w.length > 2);
+    if (words.length >= 2) {
+      const backwards = `${words[words.length - 1]} ${words[0]}`;
+      const rev = await call('GET', `/dentists?q=${encodeURIComponent(backwards)}`, { token });
+      check('word order does not matter',
+        rev.status === 200 && (rev.data.rows ?? []).some((d) => d._id === one._id),
+        backwards);
+    }
+
+    // Typo tolerance, asked for on 06-12-2026. A rescue, not the normal
+    // behaviour: it runs only when the exact search found nothing, and the
+    // answer says so, because a near miss that looks like a hit is how
+    // somebody acts on the wrong record.
+    // One word, long enough to forgive a mistake in, with no digits — a
+    // reference is never forgiven. Dropping a letter from the middle of it
+    // gives a search that cannot match as a substring, which is the whole
+    // point: without that the check passes on an exact hit and proves
+    // nothing.
+    const longWord = rows
+      .flatMap((d) => String(d.name ?? '').split(/[^A-Za-z]+/))
+      .filter((w) => w.length >= 6)
+      .sort((a, b) => b.length - a.length)[0];
+
+    if (!longWord) {
+      skip('a dropped letter still finds the dentist', 'no name here has a long enough word');
+    } else {
+      const owner = rows.find((d) => String(d.name ?? '').includes(longWord));
+      const dropped = longWord.slice(0, 3) + longWord.slice(4);
+      const typo = await call('GET', `/dentists?q=${encodeURIComponent(dropped)}`, { token });
+      check(`a dropped letter still finds the dentist ("${dropped}" for "${longWord}")`,
+        typo.status === 200 && (typo.data.rows ?? []).some((d) => d._id === owner._id),
+        typo.data?.rows?.map((d) => d.name));
+      check('and the answer admits it was a near miss, not a match',
+        typo.data?.forgave === true, typo.data?.forgave);
+    }
+
+    // Spelt right, the search stays exact — otherwise every search gets
+    // vaguer the more you type, which is worse than finding nothing.
+    const exact = await call('GET', `/dentists?q=${encodeURIComponent(one.name)}`, { token });
+    check('a name spelt correctly is not treated as a near miss',
+      exact.status === 200 && exact.data.forgave === false, exact.data?.forgave);
+
+    // A reference is an identifier. One edit away is a different person.
+    const wrongRef = await call('GET', `/dentists?q=${encodeURIComponent('DR-99991')}`, { token });
+    check('a mistyped reference finds nothing rather than somebody else',
+      wrongRef.status === 200 && (wrongRef.data.rows ?? []).length === 0,
+      wrongRef.data?.rows?.map((d) => d.ref));
+
+    const none = await call('GET', '/dentists?q=zzzznotathing', { token });
+    check('a search that matches nothing is an empty list, not an error',
+      none.status === 200 && (none.data.rows ?? []).length === 0, none.status);
+
+    // Typed into the box by somebody pasting, or by somebody curious.
+    const nasty = await call('GET', `/dentists?q=${encodeURIComponent('.*')}`, { token });
+    check('a regular expression in the search box is treated as text',
+      nasty.status === 200 && (nasty.data.rows ?? []).length === 0,
+      nasty.data?.total);
+  }
+
+  // Sorting.
+  const up = await call('GET', '/dentists?sort=name&dir=asc&limit=50', { token });
+  const down = await call('GET', '/dentists?sort=name&dir=desc&limit=50', { token });
+  const names = (r) => (r.data.rows ?? []).map((d) => d.name);
+  check('a column sorts both ways',
+    up.status === 200 && down.status === 200
+    && JSON.stringify(names(up)) === JSON.stringify([...names(down)].reverse()),
+    { up: names(up).slice(0, 3), down: names(down).slice(0, 3) });
+
+  check('the list says which columns sort, so the screen cannot invent one',
+    Array.isArray(up.data.sortable) && up.data.sortable.includes('name'),
+    up.data.sortable);
+
+  // A sort key the table does not allow is ignored rather than obeyed.
+  const evil = await call('GET', '/dentists?sort=password_hash&dir=asc', { token });
+  check('a sort key the table does not allow is ignored',
+    evil.status === 200 && evil.data.sorted?.key !== 'password_hash',
+    evil.data?.sorted);
+
+  // The parent on every row, and the drill-down that uses it.
+  // On a portal with no sample data there is nothing to carry a parent, so
+  // these skip rather than fail. A check that fires on an empty portal is
+  // reporting the portal's emptiness, not its behaviour — and a red CI run
+  // that everybody learns to ignore is worse than no check at all.
+  // A dentist whose partner this viewer can actually read. Picking one by
+  // `partner_id` alone was not enough: an id can name a record that is gone
+  // or out of scope, and then the parent is rightly absent and the check
+  // fails for being right.
+  const partnerList = await call('GET', '/partners?limit=100', { token });
+  const known = new Set((partnerList.data?.rows ?? []).map((p) => String(p._id)));
+  const withParent = (all.data.rows ?? []).find((d) => known.has(String(d.partner_id)));
+  if (!withParent) {
+    skip('a dentist row carries the channel partner it belongs to',
+      'no dentist here belongs to a partner this viewer can read');
+  } else {
+    check('a dentist row carries the channel partner it belongs to',
+      Boolean(withParent.partner?.name) && Boolean(withParent.partner?.ref),
+      withParent.partner);
+    check('the parent is a name and a reference, never a database id',
+      !/^[0-9a-f]{24}$/.test(String(withParent.partner?.name ?? '')),
+      withParent.partner);
+  }
+
+  if (withParent?.partner?.ref) {
+    const ref = withParent.partner.ref;
+    const drilled = await call('GET', `/dentists?partner=${encodeURIComponent(ref)}`, { token });
+    const got = drilled.data.rows ?? [];
+    check(`the drill-down narrows to one partner (${ref})`,
+      drilled.status === 200 && got.length > 0
+      && got.every((d) => d.partner?.ref === ref),
+      got.map((d) => d.partner?.ref));
+    check('and it is narrower than the whole list',
+      got.length <= rows.length, `${got.length} of ${rows.length}`);
+  }
+
+  // The filter narrows; it can never widen.
+  const nosuch = await call('GET', '/dentists?partner=CP-9999', { token });
+  check('a drill-down on a parent that is not yours shows nothing, not everything',
+    nosuch.status === 200 && (nosuch.data.rows ?? []).length === 0,
+    nosuch.data?.total);
+
+  // Patients are their own page now, and carry their dentist.
+  const patients = await call('GET', '/patients?limit=50', { token });
+  const withDentist = (patients.data?.rows ?? []).find((p) => p.dentist_id);
+  if (!withDentist) {
+    skip('a patient row carries the dentist whose chair it is', 'no patients here');
+  } else {
+    check('a patient row carries the dentist whose chair it is',
+      patients.status === 200 && Boolean(withDentist.dentist?.name),
+      withDentist.dentist);
+  }
+
+  if (withDentist?.dentist) {
+    const dref = withDentist.dentist.ref;
+    const theirs = await call('GET', `/patients?dentist=${encodeURIComponent(dref)}`, { token });
+    check(`patients narrow to one dentist (${dref})`,
+      theirs.status === 200 && (theirs.data.rows ?? []).every((p) => p.dentist?.ref === dref),
+      (theirs.data?.rows ?? []).map((p) => p.dentist?.ref));
+  }
+
+  // And a case carries both, which is what makes the chain walkable.
+  const cases = await call('GET', '/cases?limit=50', { token });
+  const aCase = (cases.data?.rows ?? []).find((c) => c.patient_id || c.dentist_id);
+  if (!aCase) {
+    skip('a case row carries its patient and its dentist', 'no cases here');
+  } else {
+    check('a case row carries its patient and its dentist',
+      cases.status === 200 && Boolean(aCase.patient?.name || aCase.dentist?.name),
+      { patient: aCase.patient, dentist: aCase.dentist });
+  }
+}
+
 // --- the case history a dentist reads -------------------------------------
 // Assembled from rows rather than stored, so the thing worth checking is
 // that the assembly agrees with the case it describes — and that a line
