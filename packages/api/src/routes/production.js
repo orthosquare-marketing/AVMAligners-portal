@@ -13,7 +13,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, seqKey, setRef } from '@avm/core';
+import { move, makeRef, seqKey, setRef, isWhiteLabel } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, create } from '../handlers.js';
 
@@ -116,7 +116,7 @@ export function printOrderRoutes() {
         // arguing about. The alternative is plain boxes that have to be
         // unpacked and done again.
         const owner = await req.db.findOne('partners', { _id: theCase.partner_id });
-        if (owner?.white_label) {
+        if (isWhiteLabel(owner)) {
           const kit = await req.db.findOne('brand_kits', {
             partner_id: String(owner._id), state: 'approved',
           });

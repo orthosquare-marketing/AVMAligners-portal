@@ -176,7 +176,7 @@ check('an onboarding is corrected without ceremony', corrected.status === 200, c
 const bare = await call('POST', '/partners', {
   token,
   body: {
-    name: `E2E Bare ${tag}`, type: 'channel_partner',
+    name: `E2E Bare ${tag}`, type: 'distributor',
     territory: `e2e-${tag}`, city: 'Pune',
   },
 });
@@ -1027,7 +1027,7 @@ if (!liveModule('M22')) {
 const priceList = await call('POST', '/price-lists', {
   token,
   body: {
-    name: `E2E list ${tag}`, customer_type: 'channel_partner', supply_type: 'full',
+    name: `E2E list ${tag}`, customer_type: 'distributor', supply_type: 'full',
     in_force_from: '2026-01-01',
     rates: [{ product: `e2e-${tag}`, rupees: 12000 }],
   },
@@ -1358,7 +1358,7 @@ if (!inboundId || !bdHeadToken) {
   const raised = await call('POST', '/partners', {
     token: bdToken,
     body: {
-      name: `E2E BD Account ${tag}`, type: 'channel_partner',
+      name: `E2E BD Account ${tag}`, type: 'distributor',
       territory: 'West', city: 'Nagpur', from_lead: inboundId,
     },
   });

@@ -16,6 +16,7 @@ import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
+  PARTNER_TYPES, BOX_LEVELS,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -96,11 +97,32 @@ export const Partner = model('Partner', 'partners', {
   ...TERRITORY_SCOPE,
   ref: { type: String, required: true, unique: true },
   name: { type: String, required: true },
-  // Distributor, channel partner and OEM partner are the same thing under
-  // three names. Branded or white label is a setting on the account, not a
-  // different kind of account.
-  type: { type: String, enum: ['distributor', 'channel_partner', 'oem'], required: true },
-  white_label: { type: Boolean, default: false },
+  // Two kinds, settled with Gaurav on 06-12-2026. A **distributor** sells
+  // our aligners under our brand; an **OEM** sells them under theirs, which
+  // is what white label means here.
+  //
+  // This used to read `distributor | channel_partner | oem`, on the belief —
+  // written in the comment that was here — that the three were one thing
+  // under three names, with white label a setting beside them. They are not.
+  // "Channel partner" is the umbrella the other two sit under, so offering
+  // it as a third choice meant anybody picking it had said nothing; and
+  // `white_label` as its own boolean put one fact in two places that could
+  // disagree, which is exactly what `isWhiteLabel` in rules/onboarding.js
+  // now answers off the type instead.
+  type: { type: String, enum: PARTNER_TYPES, required: true },
+
+  // How much of an OEM's own brand goes on the box. Gaurav's three ways:
+  // `plain` is a plain white box and needs no brand kit at all; `printed` is
+  // that box with their details on it, which needs their name, their lines
+  // and a support contact; `custom` is their own artwork and goes through
+  // the full packaging chain. Null on a distributor, who gets our brand.
+  //
+  // Branding is a property of the standard box alone — a pouch and a starter
+  // kit go out plain for everybody — so this field is the partner's *level*
+  // and `boxBranding(partner, packagingType)` is what any particular box
+  // actually gets.
+  box_level: { type: String, enum: BOX_LEVELS, default: null },
+
   brand_profile: { type: String, default: null },
   city: { type: String, index: true },
   gstin: { type: String, default: null },

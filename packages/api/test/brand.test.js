@@ -19,16 +19,16 @@ const seed = () => portal({
     // account, so here they are.
     partners: [
       { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-        type: 'distributor', white_label: true, territory: 'South',
+        type: 'oem', box_level: 'custom', territory: 'South',
         city: 'Chennai', gstin: '33AAAAA0000A1Z5', state: 'live',
         created_at: new Date('2026-11-01'), created_by: 'u-05' },
       { _id: 'p-northline', ref: 'CP-0003', name: 'Northline Dental',
-        type: 'channel_partner', white_label: true, territory: 'North',
+        type: 'oem', box_level: 'custom', territory: 'North',
         city: 'Delhi', gstin: '07DDDDD0000D1Z5', state: 'live',
         created_at: new Date('2026-11-01'), created_by: 'u-05' },
       // Not white label: its boxes carry our brand.
       { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique Clinics',
-        type: 'channel_partner', white_label: false, territory: 'West',
+        type: 'distributor', territory: 'West',
         city: 'Pune', gstin: '27BBBBB0000B1Z5', state: 'live',
         created_at: new Date('2026-11-01'), created_by: 'u-05' },
     ],
@@ -226,7 +226,7 @@ test('a white-label order is not raised without an approved brand', async () => 
       ...SEED,
       partners: [
         { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-          type: 'distributor', white_label: true, territory: 'South',
+          type: 'oem', box_level: 'custom', territory: 'South',
           city: 'Chennai', gstin: '33AAAAA0000A1Z5', state: 'live',
           created_at: new Date('2026-11-01'), created_by: 'u-05' },
       ],
@@ -260,7 +260,7 @@ test('an approved brand lets the order through, and the box records the version'
       ...SEED,
       partners: [
         { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-          type: 'distributor', white_label: true, territory: 'South',
+          type: 'oem', box_level: 'custom', territory: 'South',
           city: 'Chennai', gstin: '33AAAAA0000A1Z5', state: 'live',
           created_at: new Date('2026-11-01'), created_by: 'u-05' },
       ],

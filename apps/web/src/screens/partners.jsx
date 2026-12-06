@@ -17,6 +17,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { get, post, uploadFile } from '../api.js';
+import { isWhiteLabel } from '@avm/core';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import {
@@ -26,7 +27,6 @@ import {
 
 const TYPE_KEY = {
   distributor: 'ui.distributor',
-  channel_partner: 'ui.channelPartner',
   oem: 'ui.oemPartner',
 };
 
@@ -133,7 +133,7 @@ function BrandKit({ partner, mayBuild, onChanged }) {
     e.target.value = '';
   };
 
-  if (!partner.white_label) return null;
+  if (!isWhiteLabel(partner)) return null;
 
   const needed = stillNeeded(kit);
   const editable = kit && !['approved', 'superseded'].includes(kit.state);
@@ -417,7 +417,11 @@ export function Partners({ me, opened, drill }) {
               <td className="ref">{p.ref}</td>
               <td>
                 {p.name}
-                {p.white_label && <span className="phase" style={{ marginLeft: 8 }}>{t('ui.whiteLabel')}</span>}
+                {isWhiteLabel(p) && (
+                  <span className="phase" style={{ marginLeft: 8 }}>
+                    {p.box_level ? t(`ui.box${p.box_level[0].toUpperCase()}${p.box_level.slice(1)}`) : t('ui.whiteLabel')}
+                  </span>
+                )}
               </td>
               <td>{typeName(p.type)}</td>
               <td>{words(p.territory)}</td>
@@ -692,7 +696,7 @@ export function Onboarding({ me }) {
  */
 function AddPartner({ onDone, onCancel }) {
   const [form, setForm] = useState({
-    name: '', type: 'channel_partner', white_label: false, territory: '', city: '',
+    name: '', type: 'distributor', box_level: '', territory: '', city: '',
     gstin: '', brand_profile: '', supply_type_default: 'full',
   });
   const [busy, setBusy] = useState(false);
@@ -729,7 +733,9 @@ function AddPartner({ onDone, onCancel }) {
       const out = await post('/partners', {
         name: form.name.trim(),
         type: form.type,
-        white_label: form.white_label,
+        // Only an OEM carries a level; sending one for a distributor is
+        // refused at the door, which is the point of the pair being one fact.
+        box_level: form.type === 'oem' ? form.box_level : null,
         territory: form.territory.trim(),
         city: form.city.trim() || undefined,
         gstin: form.gstin.trim() || null,
@@ -788,7 +794,6 @@ function AddPartner({ onDone, onCancel }) {
       <Field label={t('col.type')} htmlFor="p-type" hint={t('ui.typeIsFixed')}>
         <select id="p-type" value={form.type} onChange={set('type')}>
           <option value="distributor">{t('ui.distributor')}</option>
-          <option value="channel_partner">{t('ui.channelPartner')}</option>
           <option value="oem">{t('ui.oemPartner')}</option>
         </select>
       </Field>
@@ -808,13 +813,20 @@ function AddPartner({ onDone, onCancel }) {
         </select>
       </Field>
 
-      <div className="field check">
-        <label htmlFor="p-white">
-          <input id="p-white" type="checkbox" checked={form.white_label} onChange={set('white_label')} />
-          {' '}{t('ui.whiteLabelAccount')}
-        </label>
-        <p className="hint">{t('ui.whiteLabelExplained')}</p>
-      </div>
+      {/* White label is not a tick beside the type — it *is* the OEM type.
+          So the only thing left to ask is which of the three ways their box
+          is branded, and it is asked only of an OEM. A distributor gets our
+          brand on the box and has no level at all. */}
+      {form.type === 'oem' && (
+        <Field label={t('col.boxLevel')} htmlFor="p-box" hint={t('ui.boxLevelExplained')}>
+          <select id="p-box" required value={form.box_level} onChange={set('box_level')}>
+            <option value="">{t('ui.chooseOne')}</option>
+            <option value="plain">{t('ui.boxPlain')}</option>
+            <option value="printed">{t('ui.boxPrinted')}</option>
+            <option value="custom">{t('ui.boxCustom')}</option>
+          </select>
+        </Field>
+      )}
 
       {/* The GSTIN often arrives after the account is opened, so it is
           optional here and correctable for the life of the account. The
@@ -827,7 +839,7 @@ function AddPartner({ onDone, onCancel }) {
 
       <p className="hint">{t('ui.papersComeLater')}</p>
 
-      {form.white_label && (
+      {form.type === 'oem' && (
         <Field label={t('col.brand_profile')} htmlFor="p-brand">
           <input id="p-brand" value={form.brand_profile} onChange={set('brand_profile')} />
         </Field>
@@ -1087,7 +1099,7 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
     gstin: partner?.gstin ?? '',
     brand_profile: partner?.brand_profile ?? '',
     supply_type_default: partner?.supply_type_default ?? 'full',
-    white_label: Boolean(partner?.white_label),
+    box_level: partner?.box_level ?? '',
     // Why it is changing. Required once the account is live, because a
     // correction to something other people are already working from has to
     // say what it is for.
@@ -1111,7 +1123,9 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
           gstin: form.gstin.trim() || null,
           brand_profile: form.brand_profile.trim() || null,
           supply_type_default: form.supply_type_default,
-          white_label: form.white_label,
+          // Only an OEM carries a level; sending one for a distributor is
+        // refused at the door, which is the point of the pair being one fact.
+        box_level: form.type === 'oem' ? form.box_level : null,
           reason: form.reason.trim() || undefined,
         });
       }}
@@ -1135,12 +1149,16 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
         </select>
       </Field>
 
-      <div className="field check">
-        <label htmlFor="e-white">
-          <input id="e-white" type="checkbox" checked={form.white_label} onChange={set('white_label')} />
-          {' '}{t('ui.whiteLabelAccount')}
-        </label>
-      </div>
+      {form.type === 'oem' && (
+        <Field label={t('col.boxLevel')} htmlFor="e-box" hint={t('ui.boxLevelExplained')}>
+          <select id="e-box" required value={form.box_level} onChange={set('box_level')}>
+            <option value="">{t('ui.chooseOne')}</option>
+            <option value="plain">{t('ui.boxPlain')}</option>
+            <option value="printed">{t('ui.boxPrinted')}</option>
+            <option value="custom">{t('ui.boxCustom')}</option>
+          </select>
+        </Field>
+      )}
 
       <Field
         label={t('ui.whyChanging')}
@@ -1161,7 +1179,7 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
       </Field>
 
 
-      {form.white_label && (
+      {form.type === 'oem' && (
         <Field label={t('col.brand_profile')} htmlFor="e-brand">
           <input id="e-brand" value={form.brand_profile} onChange={set('brand_profile')} />
         </Field>

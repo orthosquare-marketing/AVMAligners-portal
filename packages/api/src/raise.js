@@ -112,7 +112,7 @@ async function isWhiteLabel(db, person) {
   if (!partnerId) return false;
 
   const partner = await db.findOne('partners', { _id: String(partnerId) });
-  return Boolean(partner?.white_label);
+  return isWhiteLabel(partner);
 }
 
 /**

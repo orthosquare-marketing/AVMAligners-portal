@@ -100,7 +100,7 @@ test('rupees typed by a person become paise once, at the edge', async () => {
   const { status, body } = await call(app, 'POST', '/api/price-lists', {
     as: 'accounts',
     body: {
-      name: 'Channel partner full 2027-01', customer_type: 'channel_partner',
+      name: 'Channel partner full 2027-01', customer_type: 'distributor',
       supply_type: 'full', in_force_from: '2027-01-01',
       rates: [{ product: 'aligner', rupees: 21500 }, { product: 'retainer', rupees: 3250 }],
     },
@@ -355,7 +355,7 @@ test('Business Development closes a lead itself and raises the account', async (
   const account = await call(app, 'POST', '/api/partners', {
     as: 'bizdev',
     body: {
-      name: 'Bright Dental', type: 'channel_partner', territory: 'west',
+      name: 'Bright Dental', type: 'distributor', territory: 'west',
       city: 'Surat', from_lead: 'l-2',
     },
   });

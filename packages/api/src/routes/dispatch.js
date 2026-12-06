@@ -9,7 +9,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
+import { move, makeRef, SETTINGS, seqKey, isWhiteLabel } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -57,7 +57,7 @@ export function boxRoutes() {
         // which boxes carry the old logo.
         const owner = await req.db.findOne('partners', { _id: theCase.partner_id });
         let kitVersion = null;
-        if (owner?.white_label) {
+        if (isWhiteLabel(owner)) {
           const kit = await req.db.findOne('brand_kits', {
             partner_id: String(owner._id), state: 'approved',
           });
