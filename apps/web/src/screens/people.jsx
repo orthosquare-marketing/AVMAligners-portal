@@ -15,12 +15,12 @@
 // plan, and it is walkable in both directions: down through the counts, up
 // through the parent column.
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
-import { post } from '../api.js';
+import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { STATES, PRACTICE_TYPES } from '@avm/core';
+import { STATES, PRACTICE_TYPES, ENGAGEMENT_KINDS, engagementsOf } from '@avm/core';
 import {
   Done, Field, FilterChip, Pager, Parent, Refusal, Search, Table,
   state, useBrowse,
@@ -82,6 +82,22 @@ export function Dentists({ me, opened, drill }) {
   const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M04')?.level ?? 0;
   const mayWork = held >= 2 && Boolean(me?.me?.partner_id);
+
+  // The viewer's own account, and only for one question: when it trades both
+  // ways, a new chair has to say which way it is supplied, because nothing
+  // else can — the chair decides the brand on the box. Fetched rather than
+  // read off `me`, which carries who somebody is and not what their account
+  // sells. Where the account trades one way the chair inherits it and this
+  // is never asked.
+  const [mineAccount, setMineAccount] = useState(null);
+  useEffect(() => {
+    if (!me?.me?.partner_id) return undefined;
+    let alive = true;
+    get('/partners?limit=1')
+      .then((out) => { if (alive) setMineAccount((out.rows ?? [])[0] ?? null); })
+      .catch(() => { if (alive) setMineAccount(null); });
+    return () => { alive = false; };
+  }, [me?.me?.partner_id]);
   const mayApprove = role === 'admin' || role === 'super_admin';
   const mayEscalate = role === 'sales_program_head';
   const canSeePatients = Boolean(me?.menu?.find((m) => m.key === 'M27'));
@@ -128,6 +144,7 @@ export function Dentists({ me, opened, drill }) {
         <AddDentist
           busy={busy}
           lists={me?.lists}
+          account={mineAccount}
           onSave={(body) => act(() => post('/dentists', body), t('ui.dentistAdded'))
             .then(() => setAdding(false))}
           onCancel={() => setAdding(false)}
@@ -394,13 +411,19 @@ export function Patients({ me, opened, drill }) {
   );
 }
 
-function AddDentist({ busy, lists, onSave, onCancel }) {
+function AddDentist({ busy, lists, account, onSave, onCancel }) {
   const [form, setForm] = useState({
     name: '', registration_number: '', state_council: '', practice_type: 'own_clinic',
     mobile: '', email: '', clinic: '', clinic_address: '', clinic_gstin: '',
     qualification: '', years_of_practice: '', city: '', clinic_state: '',
-    pin_code: '', consent: false,
+    pin_code: '', consent: false, engagement: '',
   });
+
+  // Asked only where the account holds both ways. One way, and the chair
+  // inherits it: a second copy of a fact the account already states is a
+  // field that can drift, and a chair out of step with its partner prints
+  // the wrong brand on a box.
+  const bothWays = engagementsOf(account).length > 1;
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   // A visiting consultant has no clinic of their own, so the clinic stops
@@ -413,6 +436,7 @@ function AddDentist({ busy, lists, onSave, onCancel }) {
     && form.mobile.trim().length >= 6
     && form.email.trim().length >= 5
     && (visiting || form.clinic.trim().length > 1)
+    && (!bothWays || ENGAGEMENT_KINDS.includes(form.engagement))
     && form.consent;
 
   return (
@@ -436,6 +460,7 @@ function AddDentist({ busy, lists, onSave, onCancel }) {
           city: form.city.trim() || undefined,
           clinic_state: form.clinic_state || undefined,
           pin_code: form.pin_code.trim() || undefined,
+          engagement: bothWays ? form.engagement : undefined,
           consent: form.consent,
         });
       }}
@@ -458,6 +483,16 @@ function AddDentist({ busy, lists, onSave, onCancel }) {
           <input id="d-council" required value={form.state_council} onChange={set('state_council')} />
         </Field>
       </div>
+
+      {bothWays && (
+        <Field label={t('ui.howSupplied')} htmlFor="d-way" hint={t('ui.howSuppliedExplained')}>
+          <select id="d-way" required value={form.engagement} onChange={set('engagement')}>
+            <option value="">{t('ui.chooseOne')}</option>
+            <option value="distributor">{t('ui.distributor')}</option>
+            <option value="oem">{t('ui.oemPartner')}</option>
+          </select>
+        </Field>
+      )}
 
       <Field label={t('ui.howTheyPractise')} htmlFor="d-practice">
         <select id="d-practice" value={form.practice_type} onChange={set('practice_type')}>

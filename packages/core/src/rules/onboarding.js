@@ -24,6 +24,7 @@
 // changes desks is credit nobody can be paid on.
 
 import { byKey } from '../constants.js';
+import { isWhiteLabel, boxBranding, needsBrandKit } from './engagements.js';
 
 /** The stages, in the order they happen. */
 export const STAGES = ['preliminary', 'terms', 'papers', 'signing', 'review', 'live'];
@@ -143,7 +144,7 @@ export function outstanding(partner) {
 export const DESK_FIELDS = ['name', 'city', 'gstin'];
 
 export const PROGRAM_HEAD_FIELDS = [
-  'type', 'territory', 'box_level', 'brand_profile', 'supply_type_default',
+  'engagements', 'territory', 'brand_profile', 'supply_type_default',
 ];
 
 /** Fields nothing may ever change, whatever the role. */
@@ -235,58 +236,13 @@ export function mayEdit(user, fields, partner, reason) {
 
 import { BOX_LEVELS, BRANDABLE_PACKAGING } from '../constants.js';
 
-/**
- * Is this an account we stay out of the picture on?
- *
- * One question, one answer, read off the type. Everything that used to ask
- * `partner.white_label` asks this instead.
- */
-export const isWhiteLabel = (partner) => partner?.type === 'oem';
+// `isWhiteLabel`, `boxBranding` and `needsBrandKit` moved to
+// rules/engagements.js on 06-12-2026, when one account became able to trade
+// both ways. They used to read a single `type` off the partner; they now
+// need the chair as well, because an account that is both a distributor and
+// an OEM has no single answer. `kitNeeds` stays here: what a kit must
+// contain is a property of the box way, not of who is asking.
 
-/**
- * How much of the partner's brand goes on this particular box.
- *
- * Takes the packaging type as well as the partner, because branding is a
- * property of the standard box alone: a pouch and a starter kit go out plain
- * for everybody. Returns one of:
- *
- * - `ours`    — our brand on it. Every distributor box, always.
- * - `plain`   — nothing printed. An OEM on `plain`, and every OEM pouch and
- *               kit whatever their level.
- * - `printed` — the partner's details printed on our white box.
- * - `custom`  — the partner's own artwork.
- */
-export function boxBranding(partner, packagingType = 'standard') {
-  if (!isWhiteLabel(partner)) return 'ours';
-  if (!BRANDABLE_PACKAGING.includes(packagingType)) return 'plain';
-
-  const level = partner?.box_level;
-  return BOX_LEVELS.includes(level) ? level : 'plain';
-}
-
-/**
- * Does this box need an approved brand kit before it can be made?
- *
- * The gate production holds. It used to be "white label needs a kit", which
- * under the three levels would block a plain-box partner for ever and hold
- * up every pouch an OEM ever ordered.
- *
- * `plain` needs nothing. `printed` and `custom` both need an approved kit —
- * the kit is just much smaller for `printed`, which `kitNeeds` below says.
- */
-export const needsBrandKit = (partner, packagingType = 'standard') =>
-  ['printed', 'custom'].includes(boxBranding(partner, packagingType));
-
-/**
- * What an approved kit has to contain at this level, and what it may skip.
- *
- * The packaging trade's chain — dieline, artwork, prepress, digital proof,
- * physical sample, written sign-off — exists because artwork is what gets
- * expensively wrong. A printed box has no artwork: it is our dieline, our
- * white board, and the partner's words set in our type. Putting it through
- * four approval gates would be theatre, and theatre is what makes people
- * route around a process.
- */
 export function kitNeeds(level) {
   if (level === 'custom') {
     return {

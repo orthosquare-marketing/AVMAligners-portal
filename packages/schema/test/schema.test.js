@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { REGISTERS, LIFECYCLES } from '@avm/core';
 import { ALL_REGISTERS, REGISTER_KEYS, AuditEvent, Approval, Receipt, InvoiceLine } from '../src/registers.js';
-import { ALL_RECORDS, Case, Invoice, User, Partner, Machine, Batch } from '../src/records.js';
+import { ALL_RECORDS, Case, Invoice, User, Partner, Dentist, Machine, Batch } from '../src/records.js';
 import { AppendOnlyError, STAMP, TRACE, softState } from '../src/common.js';
 
 // These run with no database. Mongoose middleware fires before the driver is
@@ -277,28 +277,41 @@ test('a machine records its software version', () => {
   assert.ok(Machine.schema.path('calibration_due').options.index);
 });
 
-test('there are two kinds of channel partner, and white label is not a third field', () => {
-  // Corrected with Gaurav on 06-12-2026. This test used to assert the
-  // opposite — three types with white label as a boolean beside them — on
-  // the belief that distributor, channel partner and OEM were one thing
-  // under three names. They are not: a distributor sells under our brand,
-  // an OEM sells under theirs, and "channel partner" is the umbrella both
-  // sit under, so offering it as a choice meant picking it said nothing.
-  assert.deepEqual(Partner.schema.path('type').enumValues, ['distributor', 'oem']);
+test('an account holds ways of trading, not a kind of its own', () => {
+  // Corrected three times in one day, which is the measure of how wrong the
+  // first version was. It asserted three types with white label a boolean
+  // beside them; then two types, one per account; and finally — Gaurav,
+  // 06-12-2026 — that these are not kinds of account at all. They are ways
+  // of trading, and one firm can hold both: our distributor, selling under
+  // our brand, and an OEM selling the same aligners under its own.
+  const engagements = Partner.schema.path('engagements');
+  assert.ok(engagements, 'an account has no engagements');
 
-  // And white label is read off the type rather than stored again beside
-  // it. Two fields for one fact can disagree, and the one that was reading
-  // the copy is the rule deciding whether a white-label partner's dentist
-  // may be sent a message from our own WhatsApp sender.
-  assert.equal(Partner.schema.path('white_label'), undefined);
+  const kind = engagements.schema.path('kind');
+  assert.deepEqual(kind.enumValues, ['distributor', 'oem']);
 
-  // The three ways an OEM's box can be branded.
+  // The three ways an OEM's box can be branded, on the engagement rather
+  // than on the account — an account trading both ways has one box level
+  // for its OEM line and none for its distributor line, and a field on the
+  // account could not say that.
   assert.deepEqual(
-    Partner.schema.path('box_level').enumValues,
+    engagements.schema.path('box_level').enumValues.filter(Boolean),
     ['plain', 'printed', 'custom'],
   );
-  assert.equal(
-    Partner.schema.path('box_level').defaultValue, null,
-    'a distributor has no level: our brand goes on their box',
-  );
+
+  // And the fields this replaced are gone, not merely unused. A copy left
+  // on the record is a copy somebody reads.
+  assert.equal(Partner.schema.path('type'), undefined);
+  assert.equal(Partner.schema.path('box_level'), undefined);
+  assert.equal(Partner.schema.path('white_label'), undefined);
+});
+
+test('a chair says which way its account supplies it', () => {
+  // Only needed where the account trades both ways, which is why it is
+  // nullable: a stored copy of the only way a partner trades is a copy that
+  // can drift from it.
+  const engagement = Dentist.schema.path('engagement');
+  assert.ok(engagement, 'a dentist cannot say which way it is supplied');
+  assert.deepEqual(engagement.enumValues.filter(Boolean), ['distributor', 'oem']);
+  assert.equal(engagement.defaultValue, null);
 });

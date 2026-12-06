@@ -24,7 +24,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, PRACTICE_TYPES, CONSENT_METHODS, STATES } from '@avm/core';
+import {
+  move, PRACTICE_TYPES, CONSENT_METHODS, STATES, ENGAGEMENT_KINDS, dentistEngagementIsSound,
+} from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
@@ -66,6 +68,10 @@ const newDentist = z.object({
   // (06-12-2026), so this is not a nicety — a courier will not book without
   // it. From the spine's list, because a courier matches on the string.
   clinic_state: z.enum(STATES).optional(),
+  // Which of the partner's engagements this chair sits under. Needed only
+  // where the account trades both ways; the route checks that against the
+  // account rather than taking it on trust.
+  engagement: z.enum(ENGAGEMENT_KINDS).nullish(),
   pin_code: pinCode.optional(),
   consent: z.boolean().default(false),
 });
@@ -162,6 +168,17 @@ export function dentistRoutes() {
           error: 'Name the clinic. A dentist who has none is a visiting consultant — say so instead.',
         });
       }
+      // Which way this chair is supplied, held against the account that
+      // owns it. An account trading both ways needs each chair to say; one
+      // trading a single way needs nothing, and a chair claiming a way its
+      // account does not hold is a case that would stop at production
+      // asking for a brand kit nobody was ever going to make.
+      const owner = await req.db.findOne('partners', { _id: req.user.partner_id });
+      const sound = dentistEngagementIsSound(owner, req.body);
+      if (!sound.ok) {
+        return res.status(400).json({ error: sound.reason, code: sound.code });
+      }
+
       return create({ entity: 'dentist', refKind: 'dentist', scopeField: 'partner_id' })(req, res, next);
     });
 

@@ -26,7 +26,7 @@ const seed = () => portal({
     partners: [
       {
         _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-        type: 'distributor', territory: 'south', city: 'Chennai',
+        engagements: [{ kind: 'distributor' }], territory: 'south', city: 'Chennai',
         state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
         credit_limit_paise: 50000000,
@@ -35,7 +35,7 @@ const seed = () => portal({
       {
         // Reviewed, but the non-disclosure agreement is missing.
         _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique',
-        type: 'oem', box_level: 'custom', territory: 'west', city: 'Pune',
+        engagements: [{ kind: 'oem', box_level: 'custom' }], territory: 'west', city: 'Pune',
         state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '27BBBBB0000B1Z5', esigns: signedPapers(['agreement']),
         created_at: new Date('2026-11-12'), created_by: 'u-06', owner_id: 'u-06',
@@ -43,14 +43,14 @@ const seed = () => portal({
       {
         // Nobody has reviewed this one.
         _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest',
-        type: 'oem', box_level: 'custom', territory: 'west', city: 'Mumbai',
+        engagements: [{ kind: 'oem', box_level: 'custom' }], territory: 'west', city: 'Mumbai',
         state: 'in_onboarding', reviewed_by: null,
         gstin: '27CCCCC0000C1Z5', esigns: signedPapers(['agreement', 'nda']),
         created_at: new Date('2026-11-14'), created_by: 'u-06', owner_id: 'u-06',
       },
       {
         _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
-        type: 'distributor', territory: 'north', city: 'Delhi',
+        engagements: [{ kind: 'distributor' }], territory: 'north', city: 'Delhi',
         state: 'live', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '07DDDDD0000D1Z5', esigns: signedPapers(['agreement', 'nda']),
         created_at: new Date('2026-10-01'), created_by: 'u-06', owner_id: 'u-06',
@@ -77,38 +77,41 @@ const seed = () => portal({
 
 // --- the three names, one account -----------------------------------------
 
-test('an account is a distributor or an OEM, and white label is the OEM', async () => {
-  // Corrected with Gaurav on 06-12-2026. This asserted the opposite: three
-  // types with white label a setting beside them. A distributor sells our
-  // aligners under our brand and an OEM sells them under theirs, so white
-  // label is not a setting on a type — it *is* one of the two types, and
-  // reading it from anywhere else is reading a copy that can disagree.
+test('an account trades one way or both, and an OEM says which box it takes', async () => {
+  // Corrected twice in one day. It first asserted three types with white
+  // label a setting beside them; then two types, one per account. Gaurav's
+  // final word on 06-12-2026: they are not kinds of account at all, they
+  // are ways of trading, and one firm can hold both — our distributor and
+  // an OEM selling the same aligners under its own name.
   const { app } = seed();
   const { body } = await call(app, 'GET', '/api/partners', { as: 'admin' });
 
-  const types = [...new Set(body.rows.map((p) => p.type))].sort();
-  assert.ok(types.every((t) => ['distributor', 'oem'].includes(t)), types.join(', '));
+  for (const p of body.rows) {
+    const kinds = (p.engagements ?? []).map((e) => e.kind);
+    assert.ok(kinds.length >= 1, `${p.ref} trades with us in no way at all`);
+    assert.ok(kinds.every((k) => ['distributor', 'oem'].includes(k)), kinds.join(', '));
+    // One of each at most. Two OEM rows is not a richer account, it is an
+    // account nobody can box.
+    assert.equal(new Set(kinds).size, kinds.length, `${p.ref} holds a kind twice`);
 
-  // And an OEM says which of the three ways its box is branded.
-  for (const p of body.rows.filter((r) => r.type === 'oem')) {
-    assert.ok(
-      ['plain', 'printed', 'custom'].includes(p.box_level),
-      `${p.ref} is an OEM with no box level`,
-    );
+    for (const e of p.engagements ?? []) {
+      if (e.kind === 'oem') {
+        assert.ok(
+          ['plain', 'printed', 'custom'].includes(e.box_level),
+          `${p.ref} is an OEM with no box level`,
+        );
+      } else {
+        // Our brand goes on a distributor box, so there is nothing to say.
+        assert.ok(!e.box_level, `${p.ref} is a distributor carrying a box level`);
+      }
+    }
   }
-  // A distributor has none: our brand goes on their box.
-  for (const p of body.rows.filter((r) => r.type === 'distributor')) {
-    assert.ok(!p.box_level, `${p.ref} is a distributor with a box level`);
-  }
+
+  // And the old single field is gone, not merely unused: a copy left on the
+  // record is a copy somebody reads.
+  assert.ok(body.rows.every((p) => p.type === undefined), 'an account still carries a type');
 });
 
-// --- the hand-off ---------------------------------------------------------
-
-/**
- * Empanelment takes two signatures as of 03-12-2026: the program head
- * proposes the account and Admin makes it live. Neither can do both, which is
- * the whole point of splitting it, so each half of that is a test.
- */
 test('a reviewed and complete onboarding is proposed, and then goes live', async () => {
   const { app, store } = seed();
 
@@ -286,7 +289,7 @@ test('an account carries the credit of the lead it grew out of', async () => {
   const made = await call(app, 'POST', '/api/partners', {
     as: 'programHead',
     body: {
-      name: 'Deccan Dental Depot', type: 'distributor', territory: 'west',
+      name: 'Deccan Dental Depot', engagements: [{ kind: 'distributor' }], territory: 'west',
       city: 'Pune', from_lead: 'l-9',
     },
   });
@@ -303,7 +306,7 @@ test('an account onboarded cold carries no credit it did not earn', async () => 
   const made = await call(app, 'POST', '/api/partners', {
     as: 'programHead',
     // An OEM must say how its box is branded; this one takes plain white.
-    body: { name: 'Walk In Dental', type: 'oem', box_level: 'plain', territory: 'west', city: 'Thane' },
+    body: { name: 'Walk In Dental', engagements: [{ kind: 'oem', box_level: 'plain' }], territory: 'west', city: 'Thane' },
   });
   assert.equal(made.status, 201);
   assert.ok(!made.body.sourced_by, 'a cold account was credited to somebody');
@@ -314,7 +317,7 @@ test('a sales member can build an onboarding but not review it', async () => {
   const { app } = seed();
   const made = await call(app, 'POST', '/api/partners', {
     as: 'salesMember',
-    body: { name: 'New Partner', type: 'distributor', territory: 'west' },
+    body: { name: 'New Partner', engagements: [{ kind: 'distributor' }], territory: 'west' },
   });
   assert.equal(made.status, 201);
   assert.match(made.body.ref, /^CP-\d{4}$/);
@@ -362,7 +365,7 @@ test('the fields that say what an account is belong to the program head', async 
 
   const member = await call(app, 'POST', '/api/partners/CP-0001', {
     as: 'salesMember',
-    body: { type: 'oem', reason: 'they only manufacture, they do not plan' },
+    body: { engagements: [{ kind: 'oem', box_level: 'custom' }], reason: 'they only manufacture, they do not plan' },
   });
   assert.equal(member.status, 403);
   assert.match(member.body.error, /Sales Program Head/);
@@ -374,13 +377,15 @@ test('the fields that say what an account is belong to the program head', async 
   const head = await call(app, 'POST', '/api/partners/CP-0001', {
     as: 'programHead',
     body: {
-      type: 'oem', box_level: 'custom',
+      engagements: [{ kind: 'oem', box_level: 'custom' }],
       reason: 'they only manufacture, they do not plan',
     },
   });
   assert.equal(head.status, 200, JSON.stringify(head.body));
-  assert.equal(head.body.type, 'oem');
-  assert.equal(head.body.box_level, 'custom');
+  assert.deepEqual(
+    (head.body.engagements ?? []).map((e) => [e.kind, e.box_level]),
+    [['oem', 'custom']],
+  );
 });
 
 test('the credit trail is evidence, and nobody edits it', async () => {
@@ -932,7 +937,7 @@ test('a distributor cannot be given a box level', async () => {
   const { status, body } = await call(app, 'POST', '/api/partners', {
     as: 'programHead',
     body: {
-      name: 'Southern Dental Supply', type: 'distributor', box_level: 'custom',
+      name: 'Southern Dental Supply', engagements: [{ kind: 'distributor', box_level: 'custom' }],
       territory: 'south', city: 'Madurai',
     },
   });
@@ -946,7 +951,7 @@ test('an OEM cannot be created without saying how its box is branded', async () 
   const { app } = seed();
   const { status } = await call(app, 'POST', '/api/partners', {
     as: 'programHead',
-    body: { name: 'Nameless OEM', type: 'oem', territory: 'west', city: 'Pune' },
+    body: { name: 'Nameless OEM', engagements: [{ kind: 'oem' }], territory: 'west', city: 'Pune' },
   });
   assert.equal(status, 400);
 });
@@ -960,43 +965,91 @@ test('each of the three ways is accepted, and comes back on the account', async 
   ]) {
     const { status, body } = await call(app, 'POST', '/api/partners', {
       as: 'programHead',
-      body: { name, type: 'oem', box_level: level, territory: 'west', city: 'Pune' },
+      body: {
+        name,
+        engagements: [{ kind: 'oem', box_level: level }],
+        territory: 'west',
+        city: 'Pune',
+      },
     });
     assert.equal(status, 201, `${level}: ${JSON.stringify(body)}`);
-    assert.equal(body.box_level, level);
-    assert.equal(body.type, 'oem');
+    assert.deepEqual(
+      (body.engagements ?? []).map((e) => [e.kind, e.box_level]),
+      [['oem', level]],
+    );
   }
 });
 
-test('an account cannot be edited into being a distributor with a box level', async () => {
+test('an account cannot be edited into a distributor carrying a box level', async () => {
   const { app } = seed();
   const { status, body } = await call(app, 'POST', '/api/partners/CP-0001', {
     as: 'programHead',
-    body: { box_level: 'custom', reason: 'trying it on' },
+    body: {
+      engagements: [{ kind: 'distributor', box_level: 'custom' }],
+      reason: 'trying it on',
+    },
   });
-  // CP-0001 is a distributor in the seed, so the level is refused.
   assert.equal(status, 400, JSON.stringify(body));
-  assert.equal(body.code, 'LEVEL_IS_OEM_ONLY');
+  assert.match(JSON.stringify(body), /Only an OEM has a box level/);
 });
 
 test('nor the other way round: an OEM cannot be left without a level', async () => {
-  // The pair is checked against the account as it will be, not against the
-  // payload, because an edit can carry either field alone. Turning a
-  // distributor into an OEM without naming a level is the same contradiction
-  // arriving from the opposite side.
+  // Checked against the account as it will be after the change, not against
+  // the payload: an edit may carry the engagements or leave them alone, and
+  // the schema never sees what is stored.
   const { app } = seed();
   const { status, body } = await call(app, 'POST', '/api/partners/CP-0001', {
     as: 'programHead',
-    body: { type: 'oem', reason: 'they want their own brand on it' },
+    body: { engagements: [{ kind: 'oem' }], reason: 'they want their own brand on it' },
   });
   assert.equal(status, 400, JSON.stringify(body));
-  assert.equal(body.code, 'OEM_NEEDS_LEVEL');
+  assert.match(JSON.stringify(body), /box level/i);
 
   // With a level, the same change is allowed.
   const ok = await call(app, 'POST', '/api/partners/CP-0001', {
     as: 'programHead',
-    body: { type: 'oem', box_level: 'printed', reason: 'they want their own brand on it' },
+    body: {
+      engagements: [{ kind: 'oem', box_level: 'printed' }],
+      reason: 'they want their own brand on it',
+    },
   });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.equal(ok.body.box_level, 'printed');
+  assert.deepEqual(
+    (ok.body.engagements ?? []).map((e) => [e.kind, e.box_level]),
+    [['oem', 'printed']],
+  );
+});
+
+test('an account can be given a second way of trading', async () => {
+  // The whole point of the change: CP-0001 distributes for us and now wants
+  // to sell under its own name as well. One account, both engagements.
+  const { app } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'programHead',
+    body: {
+      engagements: [{ kind: 'distributor' }, { kind: 'oem', box_level: 'printed' }],
+      reason: 'they are taking an OEM line as well as distributing',
+    },
+  });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(
+    (body.engagements ?? []).map((e) => [e.kind, e.box_level ?? null]),
+    [['distributor', null], ['oem', 'printed']],
+  );
+});
+
+test('but never two of a kind', async () => {
+  const { app } = seed();
+  const { status, body } = await call(app, 'POST', '/api/partners/CP-0001', {
+    as: 'programHead',
+    body: {
+      engagements: [
+        { kind: 'oem', box_level: 'plain' },
+        { kind: 'oem', box_level: 'custom' },
+      ],
+      reason: 'one plain line and one custom line',
+    },
+  });
+  assert.equal(status, 400, JSON.stringify(body));
+  assert.match(JSON.stringify(body), /already trades as a oem|One of each/i);
 });

@@ -1000,20 +1000,27 @@ const priceLists = await add(ALL_RECORDS.PriceList, [
 
 // --- partners, dentists, patients -----------------------------------------
 
-// Two kinds of partner and, for an OEM, one of the three ways its box is
-// branded — so the sample data exercises all three rather than only the
-// full-custom road the brand kit was built for.
+// The ways an account trades with us, and for an OEM way one of the three
+// ways its box is branded — so the sample data exercises all three rather
+// than only the full-custom road the brand kit was built for.
+//
+// The fourth account holds **both** ways at once, which is the shape the
+// model was corrected for on 06-12-2026: one firm, our brand on some of its
+// chairs and its own on the rest. Without one here, nothing in the sample
+// data would ever ask a dentist which way its chair is supplied, and the
+// screens and guards for that case would go untested.
 const partnerSeed = [
-  ['Coastal Dental Supplies', 'Mumbai', 'West', 'distributor', null, 'full'],
-  ['Northline Dental', 'Delhi', 'North', 'oem', 'plain', 'phased'],
-  ['Dentique Clinics', 'Bengaluru', 'South', 'oem', 'printed', 'full'],
-  ['SmileNest Dental', 'Chennai', 'South', 'oem', 'custom', 'phased'],
+  ['Coastal Dental Supplies', 'Mumbai', 'West', [{ kind: 'distributor' }], 'full'],
+  ['Northline Dental', 'Delhi', 'North', [{ kind: 'oem', box_level: 'plain' }], 'phased'],
+  ['Dentique Clinics', 'Bengaluru', 'South', [{ kind: 'oem', box_level: 'printed' }], 'full'],
+  ['SmileNest Dental', 'Chennai', 'South',
+    [{ kind: 'distributor' }, { kind: 'oem', box_level: 'custom' }], 'phased'],
 ];
 
-const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, type, boxLevel, supply], i) => ({
+const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, engagements, supply], i) => ({
   ref: makeRef('partner', seq(i + 1)),
-  name, city, territory, type,
-  box_level: boxLevel,
+  name, city, territory,
+  engagements: engagements.map((e) => ({ ...e, since: day(110) })),
   supply_type_default: supply,
   // Nil, as decided on 05-12-2026 and recorded in rules/credit.js: no
   // rupee credit is extended to any distributor, however large. The sample
@@ -1049,6 +1056,14 @@ const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
     ref: makeRef('dentist', seq(i + 1)),
     partner_id: String(partner._id),
     name,
+    // Which way this chair is supplied. Only said where the account trades
+    // both ways and the question is real; elsewhere the chair inherits the
+    // only way its partner trades, so there is no second copy to drift.
+    // Alternating on the both-ways account so one of its chairs carries our
+    // brand and the other carries theirs.
+    engagement: (partner.engagements ?? []).length > 1
+      ? (i % 2 === 0 ? 'distributor' : 'oem')
+      : null,
     registration_number: `DEMO-DC-${4000 + i}`,
     state_council: ['Maharashtra', 'Karnataka', 'Tamil Nadu', 'Delhi', 'Gujarat'][i % 5],
     // The ninth is a visiting consultant with no clinic of their own, so the
@@ -1334,7 +1349,11 @@ for (const [i, p] of partners.entries()) {
   const bought = Math.max(200, Math.ceil((spend * 1.6) / 100) * 100);
   const at = day(90);
 
-  const list = priceLists.find((l) => l.customer_type === p.type
+  // A purchase names one of the account's ways of trading, because that is
+  // what the price is read off — not the chair, and not the box. An account
+  // that holds both buys its block under the first way it took on.
+  const engagement = (p.engagements ?? [])[0]?.kind ?? 'distributor';
+  const list = priceLists.find((l) => l.customer_type === engagement
     && l.supply_type === (p.supply_type_default ?? 'full'));
   const priced = priceBlock({ priceList: list, quantity: bought });
   if (!priced.ok) throw new Error(`${p.name}: ${priced.reason}`);

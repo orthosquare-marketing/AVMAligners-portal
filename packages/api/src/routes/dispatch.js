@@ -9,7 +9,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS, seqKey, isWhiteLabel } from '@avm/core';
+import { move, makeRef, SETTINGS, seqKey, needsBrandKit, engagementOfDentist, engagementsOf } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -55,9 +55,30 @@ export function boxRoutes() {
         // version, not a copy of the artwork: a reprint six months later
         // would otherwise quietly use the current kit, and nobody could say
         // which boxes carry the old logo.
+        // Which brand goes on this, and is there one to put on it.
+        //
+        // Read from the **chair**, not the account: since 06-12-2026 one
+        // partner can trade both ways, so "is this white label" has no
+        // answer without knowing whose dentist the case came from. A chair
+        // that does not say, on an account that trades both ways, is
+        // refused rather than guessed — a box printed in the wrong brand is
+        // unpacked and done again.
         const owner = await req.db.findOne('partners', { _id: theCase.partner_id });
         let kitVersion = null;
-        if (isWhiteLabel(owner)) {
+        const chair = await req.db.findOne('dentists', { _id: theCase.dentist_id });
+        // Only where the ambiguity is real. An account trading a single way
+        // has nothing to decide, and one the portal cannot find at all is a
+        // different fault from an undecided chair — refusing there would
+        // turn a missing record into a production stoppage.
+        if (engagementsOf(owner).length > 1 && !engagementOfDentist(owner, chair)) {
+          return res.status(409).json({
+            error: 'This account trades both as a distributor and as an OEM, and this '
+              + 'chair does not say which way it is supplied. Set that on the dentist '
+              + 'before anything is made for them.',
+            code: 'GUARD',
+          });
+        }
+        if (needsBrandKit(owner, chair)) {
           const kit = await req.db.findOne('brand_kits', {
             partner_id: String(owner._id), state: 'approved',
           });

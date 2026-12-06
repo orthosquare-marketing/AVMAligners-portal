@@ -561,7 +561,18 @@ could not be applied, for the life of the account.
 
 Now each field has an owner. The desk that won the account keeps its details
 right: name, city, GSTIN. The Sales Program Head decides what the account
-*is*: type, territory, white label, brand profile, default supply type.
+*is*: how it trades with us, territory, brand profile, default supply type.
+
+How an account trades is a **list**, not a kind. One firm can be our
+distributor, selling AVMSmiles-branded aligners, and at the same time an OEM
+selling the same aligners under its own name; at most one of each, and an OEM
+engagement carries exactly one box way — plain, printed or custom. Which way a
+case is made and boxed is decided by the **chair** it came from, not by
+whoever raised it and not by a field on the case, so a chair under an account
+that trades both ways says which way it is supplied and a chair under an
+account that trades one way inherits it. There is one aligner balance for the
+account whichever way the case is: an aligner is an aligner, and what differs
+is the name on the box.
 Accounts keeps the terms, through `/terms`, which has required a reason and
 written before and after since it was built — that route is the pattern the
 rest follows. A change to a live account says why, and the trail names who

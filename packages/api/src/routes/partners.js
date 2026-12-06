@@ -15,7 +15,7 @@ import { z } from 'zod';
 
 import {
   creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS,
-  isWhiteLabel, PARTNER_TYPES, BOX_LEVELS,
+  isWhiteLabel, boxLevelOf, ENGAGEMENT_KINDS, BOX_LEVELS, engagementsAreSound,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
@@ -41,12 +41,14 @@ const MONEY_FIELDS = ['credit_limit_paise', 'payment_terms_days', 'price_list_id
 
 const partnerFields = z.object({
   name: z.string().min(2),
-  type: z.enum(PARTNER_TYPES),
-  // How much of their own brand goes on the box. Only an OEM has one, and
-  // the refinement below holds the two together — the whole reason white
-  // label stopped being a boolean of its own is that nothing was stopping
-  // an account claiming to be a distributor and white label at once.
-  box_level: z.enum(BOX_LEVELS).nullish(),
+  // How this account trades with us — one way or both. The shape is checked
+  // here and the rules in `engagementsAreSound` decide whether the set is
+  // one an account may hold: at most one of each kind, an OEM carrying
+  // exactly one box way, a distributor carrying none.
+  engagements: z.array(z.object({
+    kind: z.enum(ENGAGEMENT_KINDS),
+    box_level: z.enum(BOX_LEVELS).nullish(),
+  })).min(1),
   territory: z.string().min(1),
   city: z.string().optional(),
   gstin: z.string().nullish(),
@@ -70,36 +72,37 @@ const partnerFields = z.object({
  * at once — and the rule deciding whether a dentist may be sent a message
  * from our own WhatsApp sender was reading one of the two.
  */
-const onlyAnOemHasALevel = (p) => p.type !== 'distributor' || !p.box_level;
-const LEVEL_IS_OEM_ONLY = {
-  message: 'Only an OEM has a box level. A distributor gets our brand on the box.',
-  path: ['box_level'],
-};
+// One rule, asked in one place. `engagementsAreSound` is what the sample
+// data, the migration and this route all check against, so an account that
+// the seed can write is an account the route would have accepted.
+const soundEngagements = (p) => !p.engagements || engagementsAreSound(p.engagements).ok;
+// The rule's own words, not a catch-all. "Check how this account trades"
+// tells somebody nothing; "a distributor takes our box with our brand on it,
+// so it has no box way" tells them what to change.
+const ENGAGEMENTS_UNSOUND = (p) => ({
+  message: engagementsAreSound(p.engagements).reason ?? 'Check how this account trades.',
+  path: ['engagements'],
+});
 
-const newPartner = partnerFields
-  .refine(onlyAnOemHasALevel, LEVEL_IS_OEM_ONLY)
-  .refine((p) => p.type !== 'oem' || Boolean(p.box_level), {
-    message: 'An OEM needs a box level: plain, printed or custom.',
-    path: ['box_level'],
-  });
+const newPartner = partnerFields.refine(soundEngagements, ENGAGEMENTS_UNSOUND);
 
 // What may be changed, and by whom, is decided in rules/onboarding.js. What
 // may never be changed here is the state: that is the /state route alone.
 //
-// `type` is back. It was omitted outright, which meant a distributor that
-// became an OEM partner could never be recorded as one — and with the partner
-// types narrowing to channel partner and OEM partner, that was about to bite.
-// It is a Sales Program Head's field now, with a reason, like the others that
-// change what an account is rather than correcting its details.
+// `engagements` is editable here, because an account that distributed for us
+// and then took on white label as well has to be recordable as both. It is a
+// Sales Program Head's field, with a reason, like the others that change what
+// an account is rather than correcting its details.
+//
 // `.partial()` cannot be called on a refined schema, so the edit shape is
-// built from the same fields and carries the same refinements — written out
-// rather than shared, because a partial edit has to allow `type` to be
-// absent while still refusing a distributor with a box level.
-// An edit may leave `type` out, so it cannot demand a level the way a
-// create does — but a distributor with one is still a contradiction.
+// built from the same fields and carries the same refinement. An edit may
+// leave `engagements` out altogether and change only a detail — but where it
+// does send the list, the list it sends must be a whole sound one, because a
+// set of ways is replaced and never patched: half a replacement is an account
+// nobody can box.
 const editPartner = partnerFields.partial().extend({
   reason: z.string().min(5).optional(),
-}).refine(onlyAnOemHasALevel, LEVEL_IS_OEM_ONLY);
+}).refine(soundEngagements, ENGAGEMENTS_UNSOUND);
 
 /**
  * A signed paper, collected and filed.
@@ -233,7 +236,10 @@ export function partnerRoutes() {
 
   r.get('/',
     authorize('partners', 'read'),
-    list({ filterable: ['state', 'type', 'territory'], oneOf: ['state'], sort: { name: 1 } }));
+    // No `type` filter: an account has engagements now, which is a list of
+    // objects and not a value a query string can filter on. Filtering by way
+    // of trading, if it is ever wanted, is a question about the list.
+    list({ filterable: ['state', 'territory'], oneOf: ['state'], sort: { name: 1 } }));
 
   /**
    * One account, with the stage it has reached and what is outstanding.
@@ -347,18 +353,19 @@ export function partnerRoutes() {
         // touch this account at all should be told that, rather than being
         // told their payload is wrong, which answers a question they were
         // not entitled to ask.
+        // How an account trades is checked against the record as it will be
+        // after the change, not against the payload — an edit may carry the
+        // engagements or leave them alone, and the schema never sees what is
+        // stored.
+        //
+        // After the authority check and not before it: somebody who may not
+        // touch this account at all should be told that, rather than being
+        // told their payload is wrong, which answers a question they were
+        // not entitled to ask.
         const after = { ...found, ...patch };
-        if (after.type === 'distributor' && after.box_level) {
-          return res.status(400).json({
-            error: 'Only an OEM has a box level. A distributor gets our brand on the box.',
-            code: 'LEVEL_IS_OEM_ONLY',
-          });
-        }
-        if (after.type === 'oem' && !after.box_level) {
-          return res.status(400).json({
-            error: 'An OEM needs a box level: plain, printed or custom.',
-            code: 'OEM_NEEDS_LEVEL',
-          });
+        const sound = engagementsAreSound(after.engagements);
+        if (!sound.ok) {
+          return res.status(400).json({ error: sound.reason, code: sound.code });
         }
 
         const updated = await req.db.update('partners', { _id: found._id }, {
@@ -687,7 +694,7 @@ export function partnerRoutes() {
           white_label: isWhiteLabel(partner),
           // Which of the three ways, so the screen knows how much of a kit
           // to ask for: a printed box needs the words and no artwork.
-          box_level: partner.box_level ?? null,
+          box_level: boxLevelOf(partner),
           current: rows.find((k) => k.state !== 'superseded') ?? null,
           history: rows,
         });

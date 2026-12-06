@@ -1037,7 +1037,26 @@ export const PACKAGING_TYPES = Object.keys(PACKAGING);
  * them under theirs — which is what white label means here, and why it is
  * read off this field rather than stored a second time beside it.
  */
-export const PARTNER_TYPES = ['distributor', 'oem'];
+/**
+ * The ways one channel partner can trade with us.
+ *
+ * Gaurav, 06-12-2026, correcting what was built: these are not two kinds of
+ * partner, they are two ways of trading, and **one account can hold both**.
+ * The same firm can be our distributor, selling AVMSmiles-branded aligners,
+ * and an OEM selling the same aligners under their own name.
+ *
+ * - **distributor** — our brand on the aligners and the box.
+ * - **oem** — their brand, in one of the three box ways in `BOX_LEVELS`.
+ *
+ * At most one of each per account, and an OEM engagement carries exactly one
+ * box way — his words: "one option per partner, not more than one". So an
+ * account holds one engagement or two, never three, and never two of a kind.
+ *
+ * `PARTNER_TYPES` was the old single field and is gone. A partner has no
+ * type now; it has engagements, and asking which one a thing belongs to is a
+ * question about the chair it came from — see `engagementOfDentist`.
+ */
+export const ENGAGEMENT_KINDS = ['distributor', 'oem'];
 
 /**
  * How much of an OEM's own brand goes on the box.

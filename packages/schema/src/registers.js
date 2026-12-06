@@ -333,6 +333,14 @@ export const AlignerCredit = register('AlignerCredit', 'r13_aligner_credits', {
   kind: { type: String, enum: ['purchased', 'consumed', 'credited', 'written_off'], required: true },
   // Always positive. One aligner is one tray for one arch.
   aligners: { type: Number, required: true, min: 1 },
+  // Which of the account's engagements this block was bought under.
+  //
+  // The balance is one pool for the account — an aligner is an aligner,
+  // whatever brand it ends up shipping in. But a distributor block and an
+  // OEM block are priced from different lists, so a row has to say which
+  // one priced it or nobody can reconcile it with its own invoice. Null on
+  // a correction, which moves aligners and no money.
+  engagement: { type: String, enum: ['distributor', 'oem', null], default: null },
 
   // On a purchase: what the partner agreed to pay per aligner, and the
   // invoice it was billed on. The rate differs per deal and is copied here

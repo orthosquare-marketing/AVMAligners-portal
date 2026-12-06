@@ -35,7 +35,7 @@ const seed = () => portal({
     partners: [
       {
         _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-        type: 'distributor', territory: 'south', city: 'Chennai',
+        engagements: [{ kind: 'distributor' }], territory: 'south', city: 'Chennai',
         state: 'in_onboarding', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'),
         gstin: '33AAAAA0000A1Z5', esigns: signedPapers(['agreement', 'nda']),
         credit_limit_paise: 0,
@@ -43,7 +43,7 @@ const seed = () => portal({
       },
       {
         _id: 'p-northline', ref: 'CP-0002', name: 'Northline Dental',
-        type: 'distributor', territory: 'west', city: 'Pune',
+        engagements: [{ kind: 'distributor' }], territory: 'west', city: 'Pune',
         state: 'live', reviewed_by: 'u-05', reviewed_at: new Date('2026-11-20'),
         gstin: '27BBBBB0000B1Z5', agreement: 'ag-2', nda: 'nda-2',
         credit_limit_paise: 0,

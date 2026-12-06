@@ -24,7 +24,9 @@
 // plan; if the bell cannot be written, the approval still stands and the
 // failure is the portal's to deal with, not theirs to retry.
 
-import { LIFECYCLES, TURNS, noticesFor, varsFor } from '@avm/core';
+import {
+  LIFECYCLES, TURNS, noticesFor, varsFor, isWhiteLabel, engagementOfDentist,
+} from '@avm/core';
 
 /** Which collection holds each lifecycle's records. */
 const COLLECTION = {
@@ -92,7 +94,7 @@ async function peopleFor(db, address, row) {
 }
 
 /**
- * Is this person's partner a white-label account?
+ * Would a message to this person give our name away?
  *
  * Decides whether a message may go out over our own WhatsApp sender. A
  * dentist of a white-label partner who gets a message from "AVMSmiles" has
@@ -100,19 +102,37 @@ async function peopleFor(db, address, row) {
  * settles §5 of the scope those people are not messaged from our number.
  * The bell and the email, which carry no sender branding of ours in the
  * white-label case, still reach them.
+ *
+ * Renamed 06-12-2026, because it was called `isWhiteLabel` and ended in
+ * `return isWhiteLabel(partner)` — which called *itself*, with the partner
+ * where the database belonged. The spine's `isWhiteLabel` was shadowed and
+ * never reached, so this answered `false` for everybody, and every dentist
+ * of every white-label partner was being messaged from our own number. The
+ * one thing the function existed to prevent.
+ *
+ * Asks the chair where there is one. An account can trade both ways now, so
+ * "is this partner white label" is no longer the question: a distributor
+ * chair of such an account may hear from us by name, and an OEM chair of the
+ * same firm may not. Where the chair does not say which way it is supplied,
+ * this withholds — the expensive mistake is the one that cannot be taken
+ * back.
  */
-async function isWhiteLabel(db, person) {
+export async function wouldRevealUs(db, person) {
   if (!person?.partner_id && !person?.dentist_id) return false;
 
   let partnerId = person.partner_id;
-  if (!partnerId && person.dentist_id) {
-    const dentist = await db.findOne('dentists', { _id: String(person.dentist_id) });
-    partnerId = dentist?.partner_id;
+  let dentist = null;
+  if (person.dentist_id) {
+    dentist = await db.findOne('dentists', { _id: String(person.dentist_id) });
+    partnerId = partnerId ?? dentist?.partner_id;
   }
   if (!partnerId) return false;
 
   const partner = await db.findOne('partners', { _id: String(partnerId) });
-  return isWhiteLabel(partner);
+  if (!isWhiteLabel(partner)) return false;
+  // White label somewhere on the account. Our name is safe only on a chair
+  // the account itself says is a distributor chair.
+  return engagementOfDentist(partner, dentist) !== 'distributor';
 }
 
 /**
@@ -198,7 +218,7 @@ export async function raiseNotices({ db, channels, moved, actor, override = null
         to_email: person.email ?? null,
         to_whatsapp: person.whatsapp ?? person.phone ?? null,
         whatsapp_consent: Boolean(person.whatsapp_consent_at),
-        white_label: notice.channels.whatsapp ? await isWhiteLabel(db, person) : false,
+        white_label: notice.channels.whatsapp ? await wouldRevealUs(db, person) : false,
         say: notice.say,
         vars: notice.vars ?? varsFor(row, extra),
         urgency: notice.urgency,
