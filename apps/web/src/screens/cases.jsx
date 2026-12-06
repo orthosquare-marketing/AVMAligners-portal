@@ -24,7 +24,7 @@ import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import {
   OCCLUSAL_CLASSES, IPR_INTENTS, ATTACHMENT_INTENTS, MIDLINE_INTENTS,
-  VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES,
+  VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES,
 } from '@avm/core';
 import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 import { PlanFilm } from './plans.jsx';
@@ -1321,7 +1321,8 @@ function AddDentist({ busy, lists, onSave, onCancel }) {
   const [form, setForm] = useState({
     name: '', registration_number: '', state_council: '', practice_type: 'own_clinic',
     mobile: '', email: '', clinic: '', clinic_address: '', clinic_gstin: '',
-    qualification: '', years_of_practice: '', city: '', pin_code: '', consent: false,
+    qualification: '', years_of_practice: '', city: '', clinic_state: '',
+    pin_code: '', consent: false,
   });
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
@@ -1356,6 +1357,7 @@ function AddDentist({ busy, lists, onSave, onCancel }) {
           years_of_practice: form.years_of_practice === ''
             ? undefined : Number(form.years_of_practice),
           city: form.city.trim() || undefined,
+          clinic_state: form.clinic_state || undefined,
           pin_code: form.pin_code.trim() || undefined,
           consent: form.consent,
         });
@@ -1417,6 +1419,15 @@ function AddDentist({ busy, lists, onSave, onCancel }) {
         </Field>
         <Field label={t('col.city')} htmlFor="d-city">
           <input id="d-city" value={form.city} onChange={set('city')} />
+        </Field>
+        {/* The aligners come here, so this is a delivery address and not a
+            record of where somebody practises. A courier matches on the
+            state's name, which is why it is chosen and not typed. */}
+        <Field label={t('col.clinicState')} htmlFor="d-state">
+          <select id="d-state" value={form.clinic_state} onChange={set('clinic_state')}>
+            <option value="">{t('ui.chooseState')}</option>
+            {STATES.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
         </Field>
         <Field label={t('col.pin_code')} htmlFor="d-pin">
           <input

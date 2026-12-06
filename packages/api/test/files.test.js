@@ -22,7 +22,7 @@ const seed = () => portal({
     files: [],
     boxes: [
       { _id: 'bx-1', ref: 'BX-0001', case_id: 'c-869', partner_id: 'p-coastal',
-        state: 'building', set_from: 1, set_to: 10, packaging_type: 'carton',
+        state: 'building', set_from: 1, set_to: 10, packaging_type: 'standard',
         created_at: new Date(), created_by: 'u-16' },
     ],
   },

@@ -24,7 +24,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, PRACTICE_TYPES, CONSENT_METHODS } from '@avm/core';
+import { move, PRACTICE_TYPES, CONSENT_METHODS, STATES } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 
@@ -62,6 +62,10 @@ const newDentist = z.object({
   qualification: z.string().optional(),
   years_of_practice: z.number().int().min(0).max(70).optional(),
   city: z.string().optional(),
+  // The delivery address. Aligners go to the treating dentist's clinic
+  // (06-12-2026), so this is not a nicety — a courier will not book without
+  // it. From the spine's list, because a courier matches on the string.
+  clinic_state: z.enum(STATES).optional(),
   pin_code: pinCode.optional(),
   consent: z.boolean().default(false),
 });
