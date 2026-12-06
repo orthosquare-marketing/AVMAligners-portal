@@ -16,7 +16,7 @@ import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
 import {
-  seqKey, REFS, ALIGNER, PRODUCT_KEYS, UNPRICED_PAISE,
+  seqKey, REFS, ALIGNER, PRODUCT_KEYS, UNPRICED_PAISE, OEM_PREMIUM,
 } from '../packages/core/src/index.js';
 
 /**
@@ -24,11 +24,25 @@ import {
  * not priced. The same shape scripts/demo-data.mjs writes, so what a walk
  * sees on the dev portal is what Accounts sees on the real one.
  */
-const devRates = () => PRODUCT_KEYS.map((product) => ({
-  product,
-  rate_paise: product === ALIGNER ? 70000 : UNPRICED_PAISE,
-  slabs: [],
-}));
+const DEV_ALIGNER = 70000;   // ₹700 for a distributor
+
+/**
+ * One rate per product. ₹700 for an aligner on a distributor list; on an OEM
+ * list, Gaurav's premium of 06-12-2026 — 10% on a plain box, 15% on a printed
+ * one, and the printed rate again on a custom one, whose branding is charged
+ * separately. Everything he has not priced sits at ₹1 and the screen says
+ * "Not priced yet".
+ */
+const devRates = (customerType = 'distributor', boxLevel = null) => {
+  const aligner = customerType === 'oem'
+    ? Math.round(DEV_ALIGNER * (1 + (OEM_PREMIUM[boxLevel] ?? 0)) / 100) * 100
+    : DEV_ALIGNER;
+  return PRODUCT_KEYS.map((product) => ({
+    product,
+    rate_paise: product === ALIGNER ? aligner : UNPRICED_PAISE,
+    slabs: [],
+  }));
+};
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 import { memoryFiles } from '../packages/api/src/files.js';
 import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF, SAMPLE_RECORD_JPG } from './sample-files.mjs';
@@ -423,16 +437,27 @@ const store = memoryStore({
       supply_type: 'full', state: 'draft', in_force_from: new Date('2026-12-01'),
       rates: devRates(),
       created_at: new Date('2026-11-25'), created_by: 'u-18' },
-    // A white-label partner buys the same aligners in their own box. At the
-    // same rate: whether OEM pays a premium is a commercial decision nobody
-    // has taken, and inventing one here would be taking it.
-    { _id: 'prl-4', name: 'OEM — full supply 2026', customer_type: 'oem',
-      supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-      rates: devRates(),
+    // A white-label partner buys the same aligners in their own box and pays
+    // the OEM premium Gaurav set on 06-12-2026. One live list per box way:
+    // the three ways are three prices, and the till looks for the list that
+    // matches the account's own box way, so a missing one means that third of
+    // the OEM book cannot be sold to at all.
+    { _id: 'prl-4', name: 'OEM plain box — full supply 2026', customer_type: 'oem',
+      supply_type: 'full', box_level: 'plain', state: 'live',
+      in_force_from: new Date('2026-10-01'), rates: devRates('oem', 'plain'),
       approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
-    { _id: 'prl-3', name: 'OEM — phased supply 2026 (superseded)', customer_type: 'oem',
-      supply_type: 'phased', state: 'superseded', in_force_from: new Date('2026-07-01'),
-      rates: devRates(), superseded_by: 'prl-4',
+    { _id: 'prl-5', name: 'OEM printed box — full supply 2026', customer_type: 'oem',
+      supply_type: 'full', box_level: 'printed', state: 'live',
+      in_force_from: new Date('2026-10-01'), rates: devRates('oem', 'printed'),
+      approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
+    { _id: 'prl-6', name: 'OEM custom box — full supply 2026', customer_type: 'oem',
+      supply_type: 'full', box_level: 'custom', state: 'live',
+      in_force_from: new Date('2026-10-01'), rates: devRates('oem', 'custom'),
+      approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
+    { _id: 'prl-3', name: 'OEM custom box — phased supply 2026 (superseded)',
+      customer_type: 'oem', supply_type: 'phased', box_level: 'custom',
+      state: 'superseded', in_force_from: new Date('2026-07-01'),
+      rates: devRates('oem', 'custom'), superseded_by: 'prl-6',
       created_at: new Date('2026-06-20'), created_by: 'u-18' },
   ],
   territories: [

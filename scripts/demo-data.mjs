@@ -31,6 +31,7 @@ import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
 import {
   makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock,
   PRODUCT_KEYS, UNPRICED_PAISE, ALIGNER, secondSeatIsSound, byKey,
+  OEM_PREMIUM, BOX_LEVELS, priceListKeyFor,
 } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
@@ -999,32 +1000,52 @@ const ALIGNER_RATE = rupees(700);
 // One rupee on each of them, as Gaurav asked on 06-12-2026: a placeholder
 // that is absurd on its face, so nobody mistakes it for a decided price the
 // way ₹18,500 was mistaken for one.
-const rateFor = (product) => ({
+/**
+ * What an aligner costs on a given list.
+ *
+ * ₹700 for a distributor. An OEM pays Gaurav's premium of 06-12-2026 — 10%
+ * on a plain white box, 15% on a printed one, and the printed rate again on
+ * a custom one, whose branding is charged separately. Worked out from
+ * OEM_PREMIUM rather than typed, so the three figures cannot drift from the
+ * base rate or from each other, and so the day he moves ₹700 they all move.
+ *
+ * Rounded to the rupee. A price list quotes whole rupees; a rate of
+ * ₹770.0000001 is a figure nobody can read aloud.
+ */
+const alignerRate = (customerType, boxLevel) => {
+  if (customerType !== 'oem') return ALIGNER_RATE;
+  const over = OEM_PREMIUM[boxLevel] ?? 0;
+  return Math.round(ALIGNER_RATE * (1 + over) / 100) * 100;
+};
+
+const rateFor = (product, customerType, boxLevel) => ({
   product,
-  rate_paise: product === ALIGNER ? ALIGNER_RATE : UNPRICED_PAISE,
+  rate_paise: product === ALIGNER ? alignerRate(customerType, boxLevel) : UNPRICED_PAISE,
   slabs: [],
 });
 
-const priceList = (name, customerType, supplyType) => ({
+const priceList = (name, customerType, supplyType, boxLevel = null) => ({
   name,
   customer_type: customerType,
   supply_type: supplyType,
+  box_level: customerType === 'oem' ? boxLevel : null,
   in_force_from: day(120),
-  rates: PRODUCT_KEYS.map(rateFor),
+  rates: PRODUCT_KEYS.map((product) => rateFor(product, customerType, boxLevel)),
   ...lived('live', day(120)),
   ...stamp(day(120)),
 });
 
+// Eight lists: two for the distributor book, and one for each OEM box way on
+// each supply type. An OEM box way without a live list cannot be sold to at
+// all — the till looks for exactly that list — so a box way missing here is a
+// third of the OEM business the sample data never exercises.
+const boxWay = { plain: 'plain box', printed: 'printed box', custom: 'custom box' };
 const priceLists = await add(ALL_RECORDS.PriceList, [
   priceList('Distributor — full supply 2026', 'distributor', 'full'),
   priceList('Distributor — phased supply 2026', 'distributor', 'phased'),
-  // An OEM buys the same aligners in their own box, so the aligner costs the
-  // same. What differs is the branding, charged separately per
-  // `BRANDING_CHARGES`. Without these two the portal correctly refuses to
-  // sell an OEM anything, and the sample data would exercise half the
-  // business.
-  priceList('OEM — full supply 2026', 'oem', 'full'),
-  priceList('OEM — phased supply 2026', 'oem', 'phased'),
+  ...BOX_LEVELS.flatMap((level) => ['full', 'phased'].map((supply) => priceList(
+    `OEM ${boxWay[level]} — ${supply} supply 2026`, 'oem', supply, level,
+  ))),
 ]);
 
 // --- partners, dentists, patients -----------------------------------------
@@ -1382,8 +1403,19 @@ for (const [i, p] of partners.entries()) {
   // what the price is read off — not the chair, and not the box. An account
   // that holds both buys its block under the first way it took on.
   const engagement = (p.engagements ?? [])[0]?.kind ?? 'distributor';
-  const list = priceLists.find((l) => l.customer_type === engagement
-    && l.supply_type === (p.supply_type_default ?? 'full'));
+  // And, for an OEM, the box way: the three ways are three prices, so the
+  // list is picked by the same key the till uses rather than by the first
+  // OEM list that happens to come back.
+  const key = priceListKeyFor({
+    customer_type: engagement,
+    supply_type: p.supply_type_default ?? 'full',
+    box_level: (p.engagements ?? []).find((e) => e.kind === engagement)?.box_level ?? null,
+  });
+  const list = priceLists.find((l) => Object.entries(key)
+    .every(([k, v]) => String(l[k] ?? null) === String(v ?? null)));
+  if (!list) {
+    throw new Error(`${p.name}: no price list for ${JSON.stringify(key)}`);
+  }
   const priced = priceBlock({ priceList: list, quantity: bought });
   if (!priced.ok) throw new Error(`${p.name}: ${priced.reason}`);
 

@@ -138,13 +138,20 @@ export function PriceLists({ me }) {
 
       <div className="mt">
         <Table head={[
-          { label: 'Name' }, { label: 'Customer' }, { label: 'Supply' },
+          { label: 'Name' }, { label: 'Customer' }, { label: 'Box' }, { label: 'Supply' },
           { label: 'In force from' }, { label: 'Rates' }, { label: 'State' }, { label: 'Action' },
         ]}>
           {rows?.map((p) => (
             <tr key={p._id}>
               <td>{p.name}</td>
               <td>{t(`ui.customer_${p.customer_type}`, p.customer_type)}</td>
+              {/* Which box way an OEM list prices. A distributor's names
+                  none: our box carries our brand. */}
+              <td>
+                {p.box_level
+                  ? boxWord(p.box_level)
+                  : <span className="hint">{t('ui.ourOwnBox')}</span>}
+              </td>
               <td>{t(`ui.supply_${p.supply_type}`, p.supply_type)}</td>
               <td>{p.in_force_from ? formatDate(p.in_force_from) : '—'}</td>
               <td className="num">{p.rates?.length ?? 0}</td>
@@ -182,6 +189,7 @@ export function PriceLists({ me }) {
                 <h2>{list.name}</h2>
                 <p className="sub">
                   {t(`ui.customer_${list.customer_type}`, list.customer_type)}
+                  {list.box_level && ` · ${boxWord(list.box_level)}`}
                   {' · '}
                   {t(`ui.supply_${list.supply_type}`, list.supply_type)}
                   {' · '}
@@ -235,12 +243,31 @@ export function PriceLists({ me }) {
   );
 }
 
-/** A new price list, in rupees. One live list per customer and supply type. */
+/**
+ * The short word for a box way, for a table cell.
+ *
+ * The long labels (`ui.boxPlain` and friends) say what each way *is*, which
+ * belongs beside a choice and not inside a column. One mapping rather than
+ * two, so the table and the panel cannot end up calling the same thing
+ * different names.
+ */
+const BOX_WORD = {
+  plain: 'ui.boxShortPlain',
+  printed: 'ui.boxShortPrinted',
+  custom: 'ui.boxShortCustom',
+};
+const boxWord = (level) => (level ? t(BOX_WORD[level] ?? '', level) : null);
+
+/** A new price list, in rupees. One live list per customer, supply and box way. */
 function AddPriceList({ startFrom = null, onDone, onCancel }) {
   const [form, setForm] = useState({
     name: startFrom ? `${startFrom.name} — revised` : '',
     customer_type: startFrom?.customer_type ?? 'distributor',
     supply_type: startFrom?.supply_type ?? 'full',
+    // Which box way this OEM list prices. Carried forward when the next list
+    // starts from this one, because a revised printed-box list is still a
+    // printed-box list.
+    box_level: startFrom?.box_level ?? 'plain',
     in_force_from: '',
   });
   // Every product the portal knows, each with a box for its rate. A list
@@ -284,6 +311,10 @@ function AddPriceList({ startFrom = null, onDone, onCancel }) {
             name: form.name.trim(),
             customer_type: form.customer_type,
             supply_type: form.supply_type,
+            // Sent only for an OEM. The server refuses a distributor list
+            // that names a box way, so sending one would be asking for a
+            // refusal the person cannot act on.
+            box_level: form.customer_type === 'oem' ? form.box_level : null,
             in_force_from: form.in_force_from,
             rates: filled.map((r) => ({ product: r.product.trim(), rupees: Number(r.rupees) })),
           });
@@ -320,6 +351,18 @@ function AddPriceList({ startFrom = null, onDone, onCancel }) {
             <option value="phased">{t('ui.supply_phased')}</option>
           </select>
         </Field>
+        {/* Only for an OEM, because only an OEM has a box way to choose.
+            Shown rather than left to be refused: the three ways are three
+            prices and a list that names none is one the till never finds. */}
+        {form.customer_type === 'oem' && (
+          <Field label={t('col.boxLevel')} htmlFor="pl-box">
+            <select id="pl-box" value={form.box_level} onChange={set('box_level')}>
+              <option value="plain">{t('ui.boxPlain')}</option>
+              <option value="printed">{t('ui.boxPrinted')}</option>
+              <option value="custom">{t('ui.boxCustom')}</option>
+            </select>
+          </Field>
+        )}
         <Field label={t('col.in_force_from')} htmlFor="pl-from">
           <input id="pl-from" type="date" required value={form.in_force_from} onChange={set('in_force_from')} />
         </Field>

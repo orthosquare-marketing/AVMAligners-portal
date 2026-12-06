@@ -203,3 +203,59 @@ test('with e-invoicing on, the number is demanded again', () => {
     true,
   );
 });
+
+// --- what an OEM pays over a distributor -----------------------------------
+//
+// Gaurav, 06-12-2026: "OEM prices have to be a little bit on a higher side",
+// then "10% will be higher charges for white box and 15% higher charges for
+// ordinary text black and white white box. And for customization, the charges
+// of the ordinary box will apply plus branding."
+
+test('the premium is the three figures he gave', () => {
+  const { OEM_PREMIUM } = core;
+  assert.equal(OEM_PREMIUM.plain, 0.10);
+  assert.equal(OEM_PREMIUM.printed, 0.15);
+  // Custom pays the printed rate; its branding is charged separately —
+  // "So custom branding is different issue."
+  assert.equal(OEM_PREMIUM.custom, 0.15);
+
+  // And what that comes to against ₹700, which is the number on the list.
+  const at = (lv) => Math.round(70000 * (1 + OEM_PREMIUM[lv]) / 100);
+  assert.equal(at('plain'), 770);
+  assert.equal(at('printed'), 805);
+  assert.equal(at('custom'), 805);
+});
+
+test('an OEM list is found by its box way and a distributor list is not', () => {
+  const { priceListKeyFor } = core;
+  assert.deepEqual(
+    priceListKeyFor({ customer_type: 'oem', supply_type: 'full', box_level: 'printed' }),
+    { customer_type: 'oem', supply_type: 'full', box_level: 'printed' },
+  );
+
+  // A distributor key must not mention the box way at all. Asking for
+  // `box_level: null` asks for a field that is present and null, which no
+  // list written before 06-12-2026 has — so the till would find none of them
+  // and refuse every sale, the same shape as the `channel_partner` fault
+  // found earlier that day.
+  const d = priceListKeyFor({ customer_type: 'distributor', supply_type: 'full', box_level: 'plain' });
+  assert.deepEqual(d, { customer_type: 'distributor', supply_type: 'full' });
+  assert.equal('box_level' in d, false);
+});
+
+test('an OEM list has to say which box way it prices', () => {
+  const { listIsSound } = core;
+  const no = listIsSound({ customer_type: 'oem' });
+  assert.equal(no.ok, false);
+  assert.match(no.reason, /plain, printed or custom/);
+  assert.equal(listIsSound({ customer_type: 'oem', box_level: 'printed' }).ok, true);
+  assert.equal(listIsSound({ customer_type: 'oem', box_level: 'gold' }).ok, false);
+});
+
+test('a distributor list must not name one', () => {
+  const { listIsSound } = core;
+  assert.equal(listIsSound({ customer_type: 'distributor' }).ok, true);
+  const no = listIsSound({ customer_type: 'distributor', box_level: 'plain' });
+  assert.equal(no.ok, false);
+  assert.match(no.reason, /our own box/);
+});

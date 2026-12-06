@@ -1093,6 +1093,51 @@ export const BOX_LEVELS = ['plain', 'printed', 'custom'];
 export const BRANDABLE_PACKAGING = ['standard'];
 
 /**
+ * What an OEM pays over a distributor, per box way.
+ *
+ * Gaurav, 06-12-2026: "OEM prices have to be a little bit on a higher side",
+ * then the three ways — "10% will be higher charges for white box and 15%
+ * higher charges for ordinary text black and white white box. And for
+ * customization, the charges of the ordinary box will apply plus branding —
+ * 100 rupees extra and 5000 rupees for template."
+ *
+ * So, against ₹700 an aligner for a distributor:
+ *
+ *   plain    +10%  →  ₹770
+ *   printed  +15%  →  ₹805
+ *   custom   +15%  →  ₹805, and the ₹5,000 template fee and ₹100 a box on
+ *                     top — those are BRANDING_CHARGES and stay separate.
+ *                     "So custom branding is different issue."
+ *
+ * These percentages are how the figures were **derived**, written down so
+ * that the day he changes the base rate anybody can see where ₹770 came
+ * from. They are not applied at sale time: an OEM box way has its own price
+ * list and the invoice names the list it priced from, which is what lets a
+ * December invoice still be explained in March. A premium computed at the
+ * till would be arithmetic nobody can point at afterwards.
+ */
+export const OEM_PREMIUM = { plain: 0.10, printed: 0.15, custom: 0.15 };
+
+/**
+ * The price list a sale should look for.
+ *
+ * A distributor's list names no box way, because our box carries our brand
+ * and there is nothing to choose. An OEM's does, because the three ways are
+ * three different prices.
+ */
+export function priceListKeyFor({ customer_type: kind, supply_type: supply, box_level: box }) {
+  const key = { customer_type: kind, supply_type: supply };
+  // Named only for an OEM. A distributor list carries no box way, so asking
+  // for `box_level: null` would be asking for a field to be *present and
+  // null* — which every list written before 06-12-2026 does not have, so the
+  // till would find none of them and refuse every sale. The same shape as the
+  // `channel_partner` fault earlier the same day: a query that stopped
+  // matching rows nobody had changed.
+  if (kind === 'oem') key.box_level = box ?? null;
+  return key;
+}
+
+/**
  * What a partner pays us for carrying their brand.
  *
  * Gaurav's decision of 06-12-2026: "They have one fixed price they have to

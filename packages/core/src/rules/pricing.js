@@ -22,6 +22,7 @@
 // explained.
 
 import { deny, allow, CODES } from './result.js';
+import { BOX_LEVELS } from '../constants.js';
 
 /** The product every price list must carry. One aligner, one arch. */
 export const ALIGNER = 'aligner';
@@ -214,4 +215,44 @@ export function lineIsSound(line) {
   return named
     ? deny(CODES.GUARD, `${line?.product ?? 'This charge'} is a fixed figure, not a price-list rate.`)
     : allow();
+}
+
+/**
+ * Is this price list one that may be written?
+ *
+ * Added 06-12-2026 with the OEM premium. An OEM list prices one box way, so
+ * it has to name which; a distributor list must not name one, because our box
+ * carries our brand and there is nothing to choose. A list that names the
+ * wrong thing, or nothing, is a list the till will not find — and a sale
+ * refused with "there is no live price list" sends somebody hunting through
+ * the wrong half of the system.
+ *
+ * That exact failure happened an hour earlier on 06-12-2026, when the live
+ * lists still said `channel_partner` and the till looked for `distributor`:
+ * nothing matched, nothing could be sold to anybody, and nothing complained
+ * at write time because nothing was checking. This is the check.
+ */
+export function listIsSound(list) {
+  if (!list?.customer_type) {
+    return deny(CODES.GUARD, 'A price list has to say who it prices for.');
+  }
+  if (list.customer_type === 'oem') {
+    if (!list.box_level) {
+      return deny(
+        CODES.GUARD,
+        'An OEM price list has to say which box way it prices: plain, printed or custom.',
+      );
+    }
+    if (!BOX_LEVELS.includes(list.box_level)) {
+      return deny(CODES.GUARD, `There is no box way called ${list.box_level}.`);
+    }
+    return allow();
+  }
+  if (list.box_level) {
+    return deny(
+      CODES.GUARD,
+      'A distributor list prices our own box, so it does not name a box way.',
+    );
+  }
+  return allow();
 }

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, ENGAGEMENT_KINDS,
+  BOX_LEVELS, listIsSound, priceListKeyFor,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
@@ -39,6 +40,12 @@ const newPriceList = z.object({
   // for a customer type no account can be is a list nothing ever matches.
   customer_type: z.enum(ENGAGEMENT_KINDS),
   supply_type: z.enum(['full', 'phased']),
+  // Which box way an OEM list prices. Required on an OEM list and refused on
+  // a distributor one — listIsSound says so, and says it in a sentence,
+  // because a list the till will never find is worse than no list: the sale
+  // is refused with "there is no live price list" and somebody goes hunting
+  // through the wrong half of the system.
+  box_level: z.enum(BOX_LEVELS).nullish(),
   in_force_from: z.coerce.date(),
   rates: z.array(z.object({
     product: z.string().min(1),
@@ -62,6 +69,10 @@ export function priceListRoutes() {
   });
 
   r.post('/', authorize('money', 'create'), validate(newPriceList), async (req, res, next) => {
+    const sound = listIsSound(req.body);
+    if (!sound.ok) return res.status(400).json({ error: sound.reason, code: sound.code });
+
+    req.body.box_level = req.body.customer_type === 'oem' ? req.body.box_level : null;
     req.body.rates = req.body.rates.map((x) => ({
       product: x.product,
       rate_paise: rupeesToPaise(x.rupees),
@@ -88,10 +99,13 @@ export function priceListRoutes() {
         return res.status(status).json({ error: out.reason, code: out.code });
       }
 
+      // The box way is part of what makes a list the same list. Without it,
+      // making the OEM printed list live would supersede the plain and the
+      // custom ones too, and two thirds of the OEM book would go dark with
+      // nothing to say why.
       const { rows } = await req.db.find('price_lists', {
         state: 'live',
-        customer_type: found.customer_type,
-        supply_type: found.supply_type,
+        ...priceListKeyFor(found),
       }, { limit: 50 });
 
       for (const old of rows) {

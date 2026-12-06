@@ -18,7 +18,7 @@ import { z } from 'zod';
 import {
   makeRef, seqKey, balanceOf, CREDIT_KINDS, NEEDS_REASON, ALIGNER, priceBlock, SETTINGS,
   lineIsSound,
-  ENGAGEMENT_KINDS, engagementsOf, engagementOf,
+  ENGAGEMENT_KINDS, engagementsOf, engagementOf, priceListKeyFor,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 
@@ -297,16 +297,33 @@ export function creditRoutes() {
             });
           }
 
+          // The box way, for an OEM. Gaurav's premium of 06-12-2026 prices
+          // the three ways differently — ₹770 plain, ₹805 printed, ₹805
+          // custom — so each has its own live list and the invoice names the
+          // one it priced from. A distributor's list names no box way.
+          const supply = partner.supply_type_default ?? 'full';
+          const boxWay = under === 'oem'
+            ? (engagementOf(partner, 'oem')?.box_level ?? null)
+            : null;
+
+          if (under === 'oem' && !boxWay) {
+            return res.status(400).json({
+              code: 'GUARD',
+              error: 'This OEM account has no box way set, so these aligners '
+                + 'cannot be priced. Set it on the account first.',
+            });
+          }
+
           const priceList = await req.db.findOne('price_lists', {
             state: 'live',
-            customer_type: under,
-            supply_type: partner.supply_type_default ?? 'full',
+            ...priceListKeyFor({ customer_type: under, supply_type: supply, box_level: boxWay }),
           });
           if (!priceList) {
             return res.status(409).json({
               code: 'GUARD',
-              error: `There is no live price list for a ${under} on `
-                + `${partner.supply_type_default ?? 'full'} supply, so these aligners have no price.`,
+              error: `There is no live price list for a ${under}`
+                + `${boxWay ? ` on a ${boxWay} box` : ''} on ${supply} supply, `
+                + 'so these aligners have no price.',
             });
           }
 

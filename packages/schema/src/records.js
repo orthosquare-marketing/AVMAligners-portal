@@ -829,6 +829,15 @@ export const PriceList = model('PriceList', 'price_lists', {
   // the till, which is the worst place to find it.
   customer_type: { type: String, required: true, enum: ENGAGEMENT_KINDS },
   supply_type: { type: String, required: true, enum: ['full', 'phased'] },
+  // Which box way this OEM list prices, added 06-12-2026 with Gaurav's OEM
+  // premium: plain ₹770, printed ₹805, custom ₹805 plus its own branding
+  // charges. Null on a distributor list, because our box carries our brand
+  // and there is nothing to choose.
+  //
+  // A field on the list rather than a multiplier at the till: the invoice
+  // names the list it priced from, and a premium worked out at the moment of
+  // sale is arithmetic nobody can point at in March.
+  box_level: { type: String, default: null, enum: [...BOX_LEVELS, null] },
   in_force_from: { type: Date, required: true, index: true },
   rates: { type: [Schema.Types.Mixed], default: [] },
   acknowledged_by: { type: [String], default: [] },
@@ -837,7 +846,7 @@ export const PriceList = model('PriceList', 'price_lists', {
   // the list that was in force when it was raised.
   superseded_by: { type: String, default: null },
 }, [
-  [{ customer_type: 1, supply_type: 1, state: 1, in_force_from: -1 }],
+  [{ customer_type: 1, supply_type: 1, box_level: 1, state: 1, in_force_from: -1 }],
 ]);
 
 // A territory is a label scope uses, with a target against it.

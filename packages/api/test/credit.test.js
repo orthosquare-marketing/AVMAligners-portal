@@ -417,3 +417,82 @@ test('with the module out of phase every route says so', async () => {
   assert.equal((await buy(app)).status, 503);
   assert.equal((await block(app)).status, 503);
 });
+
+// --- what an OEM pays -----------------------------------------------------
+//
+// Gaurav, 06-12-2026: "OEM prices have to be a little bit on a higher side."
+// Ten per cent on a plain white box, fifteen on a printed one, and the
+// printed rate again on a custom one — whose branding is charged separately,
+// "custom branding is different issue".
+//
+// The box way lives on the account's OEM engagement, so the till reads it
+// from there. These are the tests that the right list is found: a wrong one
+// is not a visible error, it is an invoice at the wrong price.
+
+const oemPartner = (boxLevel) => ({
+  _id: 'p-oem', ref: 'CP-0009', name: 'Dentique Clinics',
+  engagements: [{ kind: 'oem', box_level: boxLevel }],
+  supply_type_default: 'full',
+  territory: 'west', city: 'Pune', state: 'live', gstin: '27CCCCC0000C1Z5',
+  credit_limit_paise: 0,
+  created_at: new Date('2026-11-05'), created_by: 'u-06', owner_id: 'u-06',
+});
+
+const buyAsOem = (app, aligners = 100) => call(app, 'POST', '/api/aligner-credit', {
+  as: 'accounts',
+  body: { partner_ref: 'CP-0009', kind: 'purchased', aligners },
+});
+
+test('an OEM on a plain box pays ₹770 an aligner', async () => {
+  const { app } = portal({
+    seed: { ...SEED, partners: [...PARTNERS, oemPartner('plain')] },
+  });
+  const r = await buyAsOem(app);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.row.rate_paise, 77000);
+  assert.equal(r.body.invoice.rate_paise, 77000, "and the invoice agrees");
+});
+
+test('an OEM on a printed box pays ₹805, not the plain rate', async () => {
+  // The whole reason the box way is part of the lookup. Before 06-12-2026
+  // one OEM list priced every box way, so this partner and the one above
+  // would have been billed the same figure for different boxes.
+  const { app } = portal({
+    seed: { ...SEED, partners: [...PARTNERS, oemPartner('printed')] },
+  });
+  const r = await buyAsOem(app);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.row.rate_paise, 80500);
+  assert.equal(r.body.invoice.rate_paise, 80500, "and the invoice agrees");
+});
+
+test('a distributor still pays ₹700', async () => {
+  const { app } = seeded();
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 10 },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.row.rate_paise, 70000);
+});
+
+test('an OEM with no box way set is refused in words, not priced wrongly', async () => {
+  // Wrong by default is the one thing a till must never be. Charging the
+  // plain rate because nothing said otherwise would undercharge a custom
+  // partner by ₹35 an aligner and nobody would notice for months.
+  const { app } = portal({
+    seed: { ...SEED, partners: [...PARTNERS, oemPartner(null)] },
+  });
+  const r = await buyAsOem(app);
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /no box way set/);
+});
+
+test('an OEM box way with no live list says which list is missing', async () => {
+  const { app } = portal({
+    seed: { ...SEED, partners: [...PARTNERS, oemPartner('custom')] },
+  });
+  const r = await buyAsOem(app);
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /custom box/);
+});
