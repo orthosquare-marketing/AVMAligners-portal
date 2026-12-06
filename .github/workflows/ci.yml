@@ -181,3 +181,53 @@ jobs:
               await m.disconnect();
             })();
           "
+
+          # Seed a second time, onto the register rows the first run left.
+          #
+          # This is the check that was missing on 06-12-2026, when a channel
+          # partner on the live portal read INV-2026-9444 as a total of
+          # Rs 19,700 above six lines adding to Rs 1,14,600. Every re-seed had
+          # hung another line on the same invoice, because --remove correctly
+          # leaves the append-only R09 rows and the references were issued
+          # from a fixed block, so each run named the same invoice again.
+          #
+          # Nothing anywhere ran the seed twice, so nothing could see it.
+          npm run demo -- --yes --anyway > /tmp/demo2.txt
+
+          node -e "
+            const m = require('mongoose');
+            (async () => {
+              await m.connect(process.env.MONGO_URL);
+              const reg = m.connection.useDb(process.env.REGISTER_DB);
+              const lines = await reg.collection('r09_invoice_lines')
+                .find({ created_by: 'demo' }).toArray();
+
+              // Every line of an invoice must belong to the run that raised
+              // it. Two runs naming one invoice is the defect.
+              const byInvoice = new Map();
+              for (const l of lines) {
+                byInvoice.set(l.invoice_ref, (byInvoice.get(l.invoice_ref) ?? 0) + 1);
+              }
+              const doubled = [...byInvoice].filter(([, n]) => n > 1);
+              if (doubled.length) {
+                console.error('a second run added lines to invoices the first one raised:');
+                for (const [ref, n] of doubled) console.error(' ', ref, 'has', n, 'lines');
+                process.exit(1);
+              }
+
+              // And the invoices still standing say what their lines say.
+              const invoices = await m.connection.db.collection('invoices')
+                .find({ created_by: 'demo' }).toArray();
+              for (const inv of invoices) {
+                const mine = lines.filter((l) => l.invoice_ref === inv.ref);
+                const sum = mine.reduce((n, l) => n + (l.amount_paise ?? 0), 0);
+                if (!mine.length) { console.error(inv.ref, 'has no lines'); process.exit(1); }
+                if (sum !== inv.total_paise) {
+                  console.error(inv.ref, 'totals', inv.total_paise, 'but its lines add to', sum);
+                  process.exit(1);
+                }
+              }
+              console.log('two runs, no invoice shared:', byInvoice.size, 'invoices, lines add up');
+              await m.disconnect();
+            })();
+          "

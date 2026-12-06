@@ -151,31 +151,21 @@ if (removing) {
   }
   console.log(`\n  ${gone} records removed.`);
 
-  // The demo script's own register rows go too, and this took a defect to
-  // learn. They used to stay, on the reasoning that a register row stands
-  // whatever fails after it — which is the rule, and it is about the running
-  // portal, where a row is the evidence of something that really happened.
+  // The register rows stay. They are append-only and always were, and CI
+  // holds this script to it: --remove is followed by a check that the
+  // approvals register still has its rows.
   //
-  // What it produced here: --clean removed the invoices and left their R09
-  // lines, then the re-seed recreated the same invoices under the same
-  // references, because the references are generated from a fixed sequence
-  // and not from what is in the database. Every re-seed appended another
-  // line to each. By 06-12-2026 a channel partner reading INV-2026-9444 on
-  // the live portal saw a total of ₹19,700 above six lines adding to
-  // ₹1,14,600, and had no way to know which figure to believe.
+  // They were swept here for a few hours on 06-12-2026, to stop a defect
+  // that looked like it came from keeping them — a channel partner reading
+  // INV-2026-9444 on the live portal saw a total of ₹19,700 above six lines
+  // adding to ₹1,14,600. That was the wrong cure. The rows were never the
+  // fault; reusing their references was. --remove took the invoices and
+  // left their lines, and the next run recreated the same references from a
+  // fixed block, so each run hung another line on the same invoice.
   //
-  // So: deleted through the driver, because the model refuses a delete and
-  // rightly so, and only the rows this script wrote — `created_by: 'demo'`,
-  // in the demo database's own registers. A row any part of the portal wrote
-  // is not this script's to remove and is not matched here.
-  let regGone = 0;
-  for (const [key, M] of Object.entries(REG)) {
-    const raw = M.db.collection(M.collection.name);
-    const out = await raw.deleteMany({ created_by: MARK });
-    if (out.deletedCount) console.log(`  ${String(out.deletedCount).padStart(4)}  ${key} ${M.collection.name}`);
-    regGone += out.deletedCount;
-  }
-  console.log(`  ${regGone} demo register rows removed. Rows written by the portal stay.\n`);
+  // The references now start past whatever the registers already remember,
+  // so two runs cannot name the same invoice. See `DEMO_FROM` below.
+  console.log('  Register rows stay: they are append-only and always were.\n');
   await mongoose.disconnect();
   process.exit(0);
 }
@@ -890,7 +880,41 @@ const lived = (state, at = day(30)) => ({
 // first run of this against a database that had been used died on
 // `duplicate key: ref: "CP-0001"`. A nine-thousand reference is also a
 // sample record anybody can spot at a glance.
-const DEMO_FROM = 9000;
+//
+// And past whatever an earlier run already named, which took a live defect
+// to learn. The block was fixed at 9000, so every run issued the same
+// references. --remove takes the invoices and leaves their R09 lines —
+// correctly, because a register is append-only — and the next run then
+// recreated INV-2026-9441 and hung a second line on it. By 06-12-2026 a
+// channel partner was reading an invoice whose total said ₹19,700 above
+// six lines adding to ₹1,14,600, with no way to know which to believe.
+// The same thing was happening to the aligner blocks, where it would have
+// shown as a balance quietly doubling.
+//
+// The registers are the only thing that remembers an earlier run, which
+// makes them the right place to ask. Each run starts a clean thousand past
+// the highest reference they hold, so no two runs can name the same
+// invoice or the same block.
+const demoBlockStart = async () => {
+  // --check builds in memory against an unconnected connection, so there is
+  // nothing to ask and nothing to collide with.
+  if (checking) return 9000;
+
+  const tail = (ref) => {
+    const m = /-(\d+)$/.exec(String(ref ?? ''));
+    return m ? Number(m[1]) : 0;
+  };
+
+  let high = 0;
+  for (const [M, field] of [[REG.R09, 'invoice_ref'], [REG.R13, 'credit_ref']]) {
+    const rows = await M.find({ created_by: MARK }, { [field]: 1 }).lean();
+    for (const row of rows) high = Math.max(high, tail(row[field]));
+  }
+
+  return Math.max(9000, Math.ceil((high + 1) / 1000) * 1000);
+};
+
+const DEMO_FROM = await demoBlockStart();
 const seq = (n) => DEMO_FROM + n;
 const pick = (list, i) => list[i % list.length];
 const rupees = (n) => n * 100;
