@@ -1092,6 +1092,48 @@ export const BOX_LEVELS = ['plain', 'printed', 'custom'];
  */
 export const BRANDABLE_PACKAGING = ['standard'];
 
+/**
+ * What a partner pays us for carrying their brand.
+ *
+ * Gaurav's decision of 06-12-2026: "They have one fixed price they have to
+ * opt for — this for template work — and there will be a per box extra
+ * charge, aligner box, that they have to pay." ₹5,000 and ₹100.
+ *
+ * Both sit on `custom` and nowhere else, which is his wording too: of the
+ * three ways, it was the third — "customised branding, and for that we'll be
+ * charging him some additional amount". A plain box carries nothing, and a
+ * printed one is our own white box with their words on it, which he has not
+ * put a price on. Neither is given one here: an invented charge is money we
+ * would be taking from somebody.
+ *
+ * Why a setup fee and a per-box charge and not one or the other: the two
+ * costs are different in kind. Drawing a die-line, proofing it and running a
+ * sample is work done once however many boxes follow. The print run is a
+ * cost per box. One number for both would overcharge the small partner and
+ * undercharge the large one.
+ *
+ * The setup fee is charged once per account, at the moment the template work
+ * is accepted — the brand kit's approval. A later version of the same kit is
+ * not a second fee: he said one fixed price, and so it is one.
+ *
+ * The per-box charge is billed at hand-over, because that is the first
+ * moment a box certainly exists and certainly went. Billing it on the
+ * aligner block cannot work: a block is a count of aligners, and how many
+ * boxes those aligners will be sent in is not known on the day they are
+ * bought.
+ */
+export const BRANDING_CHARGES = {
+  plain:   { setup_paise: 0,      per_box_paise: 0 },
+  printed: { setup_paise: 0,      per_box_paise: 0 },
+  custom:  { setup_paise: 500000, per_box_paise: 10000 },
+};
+
+/** The two things a branding charge can be, as they are named on a bill. */
+export const BRANDING_PRODUCTS = {
+  setup: 'brand_setup',
+  per_box: 'brand_box',
+};
+
 /** The box types nobody has measured yet. Empty when Manthan has been round. */
 export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
 

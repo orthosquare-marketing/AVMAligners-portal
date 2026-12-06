@@ -9,9 +9,62 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS, seqKey, needsBrandKit, engagementOfDentist, engagementsOf } from '@avm/core';
+import {
+  move, makeRef, SETTINGS, seqKey, needsBrandKit, engagementOfDentist, engagementsOf,
+  perBoxLine,
+} from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
+import { invoiceForBranding } from '../branding-invoice.js';
+
+/**
+ * Bill the branding on a box that has just gone.
+ *
+ * Everything it needs comes off the box: the account that owns it and the
+ * chair the case came from, because the chair is what decides the brand.
+ *
+ * It reads them unscoped, which is the one place in this file that does.
+ * Scope answers "may this person see this record", and the person here is a
+ * dispatcher, who holds nothing in the partners area and never will — they
+ * hand boxes to couriers. Reading through their scope found nothing and so
+ * charged nothing, silently, which is how a charge comes to be built,
+ * tested and never raised. The billing is the portal's own act, not theirs:
+ * nothing read here reaches the response, and what it writes is an invoice
+ * against the account that owns the box.
+ *
+ * It never throws. A box has left the building; a billing failure must not
+ * turn that into an error the dispatcher sees and retries, because retrying
+ * a hand-over is how a second consignment gets created for one box. The
+ * failure is written to the audit trail, where somebody can find it and
+ * raise the charge by hand.
+ */
+async function chargeForBranding(req, box) {
+  try {
+    const partner = await req.db.findOne('partners', { _id: String(box.partner_id) });
+    if (!partner) return;
+
+    // The chair, through the case. A box with no case behind it — none
+    // exists today — is left alone rather than charged at the account's
+    // level, because at the account's level the question has no answer.
+    const kase = box.case_id
+      ? await req.db.findOne('cases', { _id: String(box.case_id) })
+      : null;
+    const dentist = kase?.dentist_id
+      ? await req.db.findOne('dentists', { _id: String(kase.dentist_id) })
+      : null;
+
+    const line = perBoxLine(partner, dentist, box.packaging_type);
+    if (!line) return;
+
+    await invoiceForBranding(req, {
+      partner, lines: [line], caseRef: kase?.ref ?? null,
+    });
+  } catch (err) {
+    await req.audit('invoice.failed', 'box', box.ref, {
+      after: { for: 'brand_box', why: err.message },
+    });
+  }
+}
 
 const validate = (schema) => (req, res, next) => {
   const r = schema.safeParse(req.body);
@@ -307,6 +360,23 @@ export function consignmentRoutes() {
         });
 
         await req.audit('box.handed_over', 'box', box.ref, { after: req.body.waybill });
+
+        // And the branding charge on the box, if it carries one. ₹100 on a
+        // custom-branded box (Gaurav, 06-12-2026), nothing on anything else.
+        //
+        // Here rather than when the box is closed, because hand-over is the
+        // first moment the box has certainly gone. A box closed and then
+        // unpacked has cost us the print run, but billing for a box that
+        // never left is the kind of line a partner telephones about, and
+        // rightly.
+        //
+        // The chair decides, not the account: a firm that trades both ways
+        // has distributor chairs whose boxes carry our brand and are not
+        // charged for. `perBoxLine` asks `boxBranding`, which is the same
+        // rule production printed the box by — so the charge and the
+        // printing cannot disagree.
+        await chargeForBranding(req, box);
+
         res.status(201).json(req.redact(created));
       } catch (e) { next(e); }
     });

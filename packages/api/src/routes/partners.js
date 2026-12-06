@@ -16,10 +16,12 @@ import { z } from 'zod';
 import {
   creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS,
   isWhiteLabel, boxLevelOf, ENGAGEMENT_KINDS, BOX_LEVELS, engagementsAreSound,
+  setupLine, BRANDING_PRODUCTS,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 import { MOST_WE_SEND } from '../leegality.js';
+import { invoiceForBranding } from '../branding-invoice.js';
 
 /**
  * Who the trail says acted when Leegality did.
@@ -879,6 +881,46 @@ export function partnerRoutes() {
             state: 'approved',
             version: { $ne: kit.version },
           }, { state: 'superseded', updated_at: new Date(), updated_by: req.user.id });
+
+          // And the template fee, once per account (Gaurav, 06-12-2026: one
+          // fixed price for the template work). The moment it is charged is
+          // the approval, because that is when the work they are paying for
+          // has been done and accepted — not when they chose the box way,
+          // which is a decision anybody can take back before any artwork is
+          // drawn.
+          //
+          // "Once" is counted from the lines that exist rather than kept as
+          // a flag on the account: a flag can be edited, and a partner who
+          // redraws their artwork and gets a second kit version would be
+          // charged again by anything that only looked at the kit.
+          //
+          // Read unscoped, deliberately. Scope answers "may this person see
+          // this record", and the person approving a kit is usually the
+          // partner, who holds nothing in the money area. Asked through
+          // their scope this question comes back empty every time — which
+          // does not mean no fee was raised, it means they cannot see it,
+          // and the account would be charged ₹5,000 again on every version.
+          // A wrong answer here takes money; nothing read reaches the
+          // response.
+          const { rows: already } = await req.db.find('invoice_lines', {
+            partner_id: String(partner._id),
+            product: BRANDING_PRODUCTS.setup,
+          }, { limit: 1 });
+
+          const line = setupLine(partner, already.length > 0);
+          if (line) {
+            // A fee that cannot be raised must not stop a kit being
+            // approved: the artwork is correct either way, and a box held
+            // back over a billing failure is a box the factory cannot make.
+            // It is said out loud instead, in the audit trail.
+            try {
+              await invoiceForBranding(req, { partner, lines: [line] });
+            } catch (err) {
+              await req.audit('invoice.failed', 'partner', partner.ref, {
+                after: { for: BRANDING_PRODUCTS.setup, why: err.message },
+              });
+            }
+          }
         }
 
         await req.audit(out.audit.action, 'brand_kit', `${partner.ref} v${kit.version}`, {

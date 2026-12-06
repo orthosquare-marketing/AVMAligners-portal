@@ -244,6 +244,13 @@ export const TrackingEvent = register('TrackingEvent', 'r08_tracking_events', {
 // Each line as billed, with the price list that was in force. A price list
 // changing next month must not change what last month's invoice says, which
 // is why the rate is copied here and not looked up.
+//
+// The price list is not required, as of 06-12-2026. Not every charge comes
+// off one: the brand template fee and the per-box branding charge are fixed
+// figures in the spine, and naming a price list on those lines would be
+// naming a document that has never carried them. `lineIsSound` below is
+// what holds the evidence requirement where it belongs — on a line that was
+// priced off a list, which is every aligner we sell.
 
 export const InvoiceLine = register('InvoiceLine', 'r09_invoice_lines', {
   invoice_ref: { type: String, required: true, index: true },
@@ -257,8 +264,8 @@ export const InvoiceLine = register('InvoiceLine', 'r09_invoice_lines', {
   tax_rate: { type: Number, required: true },
   tax_paise: paise({ required: true }),
   amount_paise: paise({ required: true }),
-  price_list_id: { type: String, required: true },
-  price_list_in_force_from: { type: Date, required: true },
+  price_list_id: { type: String },
+  price_list_in_force_from: { type: Date },
   release: { type: String, required: true },
 });
 

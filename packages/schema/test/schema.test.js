@@ -128,11 +128,19 @@ test('an approval cannot be written without its fingerprint or its approver', ()
   assert.ok(e.errors.payload_fingerprint);
 });
 
-test('an invoice line keeps the rate and the price list in force, not a lookup', () => {
+test('an invoice line keeps the rate it was billed at, not a lookup', () => {
   // A price list changing next month must not change what last month's
-  // invoice says.
-  for (const f of ['rate_paise', 'price_list_id', 'price_list_in_force_from']) {
-    assert.ok(InvoiceLine.schema.path(f).isRequired, `${f} is not required`);
+  // invoice says, so the rate is copied onto the line.
+  assert.ok(InvoiceLine.schema.path('rate_paise').isRequired);
+
+  // The price list itself is on the line but not demanded by the schema, as
+  // of 06-12-2026: the branding charges are fixed figures in the spine and
+  // come off no list, and inventing one for them would be naming a document
+  // that does not carry the figure. Which lines must name a list is
+  // `lineIsSound`'s question, and it is tested where it lives — here the
+  // point is only that the two fields still exist to be filled.
+  for (const f of ['price_list_id', 'price_list_in_force_from']) {
+    assert.ok(InvoiceLine.schema.path(f), `${f} is gone from the line`);
   }
 });
 

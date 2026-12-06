@@ -17,7 +17,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { get, post, uploadFile } from '../api.js';
-import { isWhiteLabel, engagementsOf, engagementOf, boxLevelOf } from '@avm/core';
+import { isWhiteLabel, engagementsOf, engagementOf, boxLevelOf, chargesFor } from '@avm/core';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import {
@@ -492,6 +492,23 @@ function MyAccount({ account, canSeeDentists, drill }) {
                 t(`ui.box${boxLevelOf(account)[0].toUpperCase()}${boxLevelOf(account).slice(1)}`))
               : t('ui.whiteLabel')}
           </p>
+
+          {/* And what it costs them. A partner billed ₹100 a box who has
+              never been told so on any screen telephones to ask, and is
+              right to. Shown only where there is a charge, because a line
+              saying "nothing" is noise on a plain box. */}
+          {chargesFor(account).per_box_paise > 0 && (
+            <dl className="facts">
+              <div>
+                <dt>{t('ui.brandSetupFee')}</dt>
+                <dd>{rupees(chargesFor(account).setup_paise)} {t('ui.oneTime')}</dd>
+              </div>
+              <div>
+                <dt>{t('ui.brandPerBox')}</dt>
+                <dd>{rupees(chargesFor(account).per_box_paise)} {t('ui.perBox')}</dd>
+              </div>
+            </dl>
+          )}
         </div>
       )}
 

@@ -295,3 +295,147 @@ test('an approved brand lets the order through, and the box records the version'
   const row = store._data.boxes.find((b) => b.ref === box.body.ref);
   assert.equal(row.brand_kit_version, 3);
 });
+
+// --- what the brand costs them --------------------------------------------
+//
+// Added 06-12-2026 with Gaurav's figures: ₹5,000 once for the template work,
+// ₹100 on every custom-branded box. The rule half is tested in core; this is
+// the half that matters, which is whether approving a kit actually puts the
+// fee on a bill.
+
+const approveKit = async (app, version = 1) => {
+  for (const to of ['prepress', 'proof', 'sample', 'approved']) {
+    if (to === 'proof') {
+      await call(app, 'POST', `/api/partners/${ref}/brand/${version}`, {
+        as: 'admin', body: { prepress_note: 'Passed.' },
+      });
+    }
+    if (to === 'sample') {
+      await call(app, 'POST', `/api/partners/${ref}/brand/${version}`, {
+        as: 'admin', body: { proof_file_id: 'f-proof' },
+      });
+    }
+    if (to === 'approved') {
+      await call(app, 'POST', `/api/partners/${ref}/brand/${version}`, {
+        as: 'admin', body: { sample_photo_file_id: 'f-shot' },
+      });
+    }
+    await call(app, 'POST', `/api/partners/${ref}/brand/${version}/state`, {
+      as: 'admin', body: { to },
+    });
+  }
+};
+
+const setupLines = (store) => (store._data.invoice_lines ?? [])
+  .filter((l) => l.product === 'brand_setup');
+
+test('approving the template puts the one-time fee on a bill', async () => {
+  const { app, store } = seed();
+  await draftKit(app);
+  assert.equal(setupLines(store).length, 0, 'nothing is charged for a kit being drawn');
+
+  await approveKit(app);
+
+  const lines = setupLines(store);
+  assert.equal(lines.length, 1, 'the fee was charged once');
+  assert.equal(lines[0].amount_paise, 500000, '₹5,000');
+  assert.equal(lines[0].partner_id, 'p-coastal');
+  // It belongs to the account and to no case: a template is bought once by
+  // the firm, not by a patient's box.
+  assert.equal(lines[0].case_ref, null);
+
+  // And an invoice to carry it, with GST on top.
+  const invoice = (store._data.invoices ?? []).find((i) => i.ref === lines[0].invoice_ref);
+  assert.ok(invoice, 'the line names an invoice that exists');
+  assert.equal(invoice.total_paise, 590000, '₹5,000 plus 18%');
+  assert.equal(invoice.tax_paise, 90000);
+  assert.equal(invoice.state, 'raised');
+});
+
+test('redrawing the artwork is not a second fee', async () => {
+  // Gaurav said one fixed price, so a second kit version is not a second
+  // charge. Counted from the lines that exist rather than a flag on the
+  // account, because a flag is a thing somebody can edit.
+  const { app, store } = seed();
+  await draftKit(app);
+  await approveKit(app, 1);
+  assert.equal(setupLines(store).length, 1);
+
+  const second = await call(app, 'POST', `/api/partners/${ref}/brand`, {
+    as: 'admin', body: { brand_name: 'Coastal Clear II' },
+  });
+  assert.equal(second.status, 201);
+  await call(app, 'POST', `/api/partners/${ref}/brand/2`, {
+    as: 'admin',
+    body: {
+      logo_file_id: 'f-logo', logo_reversed_file_id: 'f-logo-rev',
+      artwork_file_id: 'f-art', dieline_file_id: 'f-dieline',
+      approver_name: 'Ms. Coastal Owner', rights_declared_at: '2026-12-05',
+      colours: [{ name: 'Coastal blue', pantone: '2935 C' }],
+      support_contact: '+91 90000 11111',
+    },
+  });
+  await approveKit(app, 2);
+
+  assert.equal(setupLines(store).length, 1, 'still one fee, after a second version');
+});
+
+test('the partner approving their own kit is charged once, not every time', async () => {
+  // The common path, and the one that was wrong: the partner approves the
+  // sample, and the partner holds nothing in the money area. Asked whether
+  // a fee had already been raised *through their own scope*, the portal
+  // heard "no" every time and would have charged ₹5,000 on every version.
+  const { app, store } = seed();
+  await draftKit(app);
+  await approveKit(app, 1);
+
+  await call(app, 'POST', `/api/partners/${ref}/brand`, {
+    as: 'admin', body: { brand_name: 'Coastal Clear II' },
+  });
+  await call(app, 'POST', `/api/partners/${ref}/brand/2`, {
+    as: 'admin',
+    body: {
+      logo_file_id: 'f-logo', logo_reversed_file_id: 'f-logo-rev',
+      artwork_file_id: 'f-art', dieline_file_id: 'f-dieline',
+      approver_name: 'Ms. Coastal Owner', rights_declared_at: '2026-12-05',
+      colours: [{ name: 'Coastal blue', pantone: '2935 C' }],
+      support_contact: '+91 90000 11111',
+    },
+  });
+  for (const to of ['prepress', 'proof', 'sample', 'approved']) {
+    if (to === 'proof') {
+      await call(app, 'POST', `/api/partners/${ref}/brand/2`, {
+        as: 'admin', body: { prepress_note: 'Passed.' },
+      });
+    }
+    if (to === 'sample') {
+      await call(app, 'POST', `/api/partners/${ref}/brand/2`, {
+        as: 'admin', body: { proof_file_id: 'f-proof' },
+      });
+    }
+    if (to === 'approved') {
+      await call(app, 'POST', `/api/partners/${ref}/brand/2`, {
+        as: 'admin', body: { sample_photo_file_id: 'f-shot' },
+      });
+      // This one by the partner, which is who really does it.
+      await call(app, 'POST', `/api/partners/${ref}/brand/2/state`, {
+        as: 'partnerA', body: { to },
+      });
+      continue;
+    }
+    await call(app, 'POST', `/api/partners/${ref}/brand/2/state`, { as: 'admin', body: { to } });
+  }
+
+  assert.equal(setupLines(store).length, 1, 'charged once, by whoever approved it');
+});
+
+test('a distributor approving nothing is charged nothing', async () => {
+  // Dentique takes our box with our brand on it, so there is no template to
+  // pay for. It holds no kit at all, which is the point.
+  const { app, store } = seed();
+  await draftKit(app);
+  await approveKit(app);
+
+  const theirs = setupLines(store).filter((l) => l.partner_id === 'p-dentique');
+  assert.equal(theirs.length, 0);
+});
