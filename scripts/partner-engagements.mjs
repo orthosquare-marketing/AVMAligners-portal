@@ -158,7 +158,13 @@ async function movePriceLists() {
 }
 
 if (!plan.length) {
-  console.log(`${rows.length} accounts, all already on the engagements model. Nothing to do.`);
+  console.log(`${rows.length} accounts, all already on the engagements model.`);
+  // And the lists anyway. The first version of this returned here, so the
+  // run that moved the accounts reported "nothing to do" and never looked
+  // at the price lists at all — which is how the lists stayed on the old
+  // customer type through a deploy that was meant to fix them. The two
+  // halves of one model change do not get to exit separately.
+  await movePriceLists();
   await mongoose.disconnect();
   process.exit(0);
 }
@@ -180,6 +186,7 @@ if (unsound.length) {
 
 if (check) {
   console.log('\n--check: nothing was changed.');
+  await movePriceLists();
   await mongoose.disconnect();
   process.exit(0);
 }
