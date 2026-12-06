@@ -24,10 +24,27 @@ import { t } from '../i18n/active.js';
 import { canReach, Done, Field, Opened, Refusal, Table, state, useRows, WhoseTurn } from '../common.jsx';
 
 /** Moves the invoice lifecycle allows, by role. */
+const CANCEL = {
+  to: 'cancelled', word: 'ui.cancelIt', cancels: true,
+  roles: ['accounts', 'admin', 'super_admin'],
+};
+
+/**
+ * Moves the invoice lifecycle allows, by role.
+ *
+ * Cancelling was missing from every one of these rows until 06-12-2026, and
+ * from every other screen too: the lifecycle allowed it, the route was built
+ * and tested, and no person could reach it. A wrongly-raised invoice simply
+ * stayed on the account for ever. Found when Gaurav asked for two damaged
+ * invoices to be cancelled and there was nothing to press.
+ */
 const INVOICE_MOVES = {
-  raised: [{ to: 'filed', word: 'ui.fileIt', roles: ['accounts', 'super_admin'], needsEinvoice: true }],
-  filed: [{ to: 'sent', word: 'ui.sendIt', roles: ['accounts', 'super_admin'] }],
-  sent: [{ to: 'overdue', word: 'ui.markOverdue', roles: ['accounts', 'super_admin'] }],
+  raised: [
+    { to: 'filed', word: 'ui.fileIt', roles: ['accounts', 'super_admin'], needsEinvoice: true },
+    CANCEL,
+  ],
+  filed: [{ to: 'sent', word: 'ui.sendIt', roles: ['accounts', 'super_admin'] }, CANCEL],
+  sent: [{ to: 'overdue', word: 'ui.markOverdue', roles: ['accounts', 'super_admin'] }, CANCEL],
   part_paid: [{ to: 'overdue', word: 'ui.markOverdue', roles: ['accounts', 'super_admin'] }],
   overdue: [],
   paid: [],
@@ -568,6 +585,13 @@ function OneInvoice({ invoice, role, me, onChanged, onClose }) {
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [einvoice, setEinvoice] = useState('');
+  // Cancelling asks two things and will not proceed without both: why, and
+  // what takes its place. "Nothing" is one of the answers, ticked on purpose
+  // rather than reached by leaving a box empty.
+  const [cancelling, setCancelling] = useState(false);
+  const [why, setWhy] = useState('');
+  const [replacedBy, setReplacedBy] = useState('');
+  const [nothingReplaces, setNothingReplaces] = useState(false);
 
   const reload = React.useCallback(() => {
     if (!i?.ref) return;
@@ -600,6 +624,8 @@ function OneInvoice({ invoice, role, me, onChanged, onClose }) {
     if (link?.url) window.open(link.url, '_blank', 'noopener');
   }, t('ui.payPageOpen'));
 
+  /** Returns whether it worked, so a caller only clears a form on success —
+   *  a refusal that wiped what you typed would be a second thing to fix. */
   const act = async (fn, message) => {
     setBusy(true);
     setRefusal(null);
@@ -607,8 +633,10 @@ function OneInvoice({ invoice, role, me, onChanged, onClose }) {
       await fn();
       onChanged(message);
       reload();
+      return true;
     } catch (err) {
       setRefusal(err.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -715,7 +743,7 @@ function OneInvoice({ invoice, role, me, onChanged, onClose }) {
           ) : null}
         />
         <div className="row">
-          {moves.filter((m) => !m.needsEinvoice).map((m) => (
+          {moves.filter((m) => !m.needsEinvoice && !m.cancels).map((m) => (
             <button
               key={m.to}
               type="button"
@@ -728,7 +756,79 @@ function OneInvoice({ invoice, role, me, onChanged, onClose }) {
               {t(m.word)}
             </button>
           ))}
+          {moves.some((m) => m.cancels) && !cancelling && (
+            <button type="button" className="plain" onClick={() => setCancelling(true)}>
+              {t('ui.cancelIt')}
+            </button>
+          )}
         </div>
+
+        {cancelling && (
+          <div className="step mt">
+            <h3>{t('ui.cancelIt')}</h3>
+            <p className="hint">{t('ui.cancelExplained')}</p>
+
+            <Field label={t('ui.whyChanging')} htmlFor="i-why">
+              <input
+                id="i-why" required minLength={5}
+                value={why} onChange={(e) => setWhy(e.target.value)}
+              />
+            </Field>
+
+            {/* What takes its place. Either a reference, or the tick — and
+                the tick blanks the reference, because an invoice cannot both
+                be replaced and not be. */}
+            <Field label={t('ui.replacedBy')} htmlFor="i-replacement" hint={t('ui.replacedByHint')}>
+              <input
+                id="i-replacement"
+                value={replacedBy}
+                disabled={nothingReplaces}
+                onChange={(e) => setReplacedBy(e.target.value)}
+              />
+            </Field>
+
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={nothingReplaces}
+                onChange={(e) => {
+                  setNothingReplaces(e.target.checked);
+                  if (e.target.checked) setReplacedBy('');
+                }}
+              />
+              {t('ui.nothingReplacesThis')}
+            </label>
+
+            <div className="row mt">
+              <button
+                type="button"
+                disabled={busy
+                  || why.trim().length < 5
+                  || (!nothingReplaces && replacedBy.trim().length < 3)}
+                onClick={() => act(
+                  () => post(`/invoices/${shown.ref}/state`, {
+                    to: 'cancelled',
+                    reason: why.trim(),
+                    replacement_ref: nothingReplaces ? undefined : replacedBy.trim(),
+                    no_replacement: nothingReplaces,
+                  }),
+                  t('ui.invoiceCancelled'),
+                ).then((ok) => {
+                  if (!ok) return;
+                  setCancelling(false);
+                  setWhy('');
+                  setReplacedBy('');
+                  setNothingReplaces(false);
+                })}
+              >
+                {t('ui.cancelIt')}
+              </button>
+              <button type="button" className="plain" onClick={() => setCancelling(false)}>
+                {t('ui.cancel')}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

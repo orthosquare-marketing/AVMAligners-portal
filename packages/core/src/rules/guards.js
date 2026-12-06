@@ -336,10 +336,29 @@ export const GUARDS = {
       : g(`This invoice is not fully paid: ${paid} of ${due} paise matched.`);
   },
 
-  replacement_named: (rec, ctx) =>
-    ctx?.replacement_ref
-      ? allow()
-      : g('A cancelled invoice names the invoice that replaces it.'),
+  /**
+   * A cancelled invoice says what takes its place — including when nothing does.
+   *
+   * It demanded a replacement outright until 06-12-2026, which assumed every
+   * cancellation is a re-issue. Most are. But an invoice raised in error has
+   * no replacement, and the guard left no way to say so: the only way past it
+   * was to name an invoice that does not exist, which is worse than the gap
+   * it was guarding. Found trying to cancel a one-rupee test invoice, and it
+   * is the same wall in front of a wrongly-raised real one.
+   *
+   * So there are two honest answers now and the caller must give one of them.
+   * Saying "nothing replaces this" is a deliberate act that goes on the
+   * record beside the reason; it is not a default and cannot be reached by
+   * leaving a field blank.
+   */
+  replacement_named: (rec, ctx) => {
+    if (ctx?.replacement_ref) return allow();
+    if (ctx?.no_replacement === true) return allow();
+    return g(
+      'A cancelled invoice names the invoice that replaces it, '
+      + 'or says plainly that nothing does.',
+    );
+  },
 
   // --- money, continued ----------------------------------------------------
 

@@ -934,68 +934,44 @@ const territories = await add(ALL_RECORDS.Territory, [
   { name: 'North', owner_id: whoIsNth('sales_member', 2, 'demo-sales-north'), target_paise: rupees(2500000), period: '2026-Q4', ...stamp() },
 ]);
 
+// Every list at ₹700 flat, and not one rupee invented.
+//
+// They said ₹18,500 and ₹17,400 for one "aligner" until 06-12-2026 — a whole
+// case wearing the name of a unit, which would have billed a partner ordering
+// a hundred ₹18.5 lakh instead of ₹70,000. That is the fault these four
+// replace, and it is worth being exact about how it happened: somebody put a
+// plausible-looking number in the sample data, the sample data was seeded
+// onto the live database, and it became the price real partners would have
+// been charged. Nobody decided ₹18,500. It was a placeholder that nobody
+// came back to.
+//
+// So the only figure here is Gaurav's own: ₹700 + GST for one aligner, one
+// arch, said on 06-12-2026. There are **no quantity slabs and no OEM
+// premium**, because he has not set either, and the last set of invented
+// numbers is what this comment is about. He said discounts come "depending on
+// the offers and quantity" — when he gives the breaks, they go in here, and
+// until then the portal charges the list price rather than a guess.
+const ALIGNER_RATE = rupees(700);
+const priceList = (name, customerType, supplyType) => ({
+  name,
+  customer_type: customerType,
+  supply_type: supplyType,
+  in_force_from: day(120),
+  rates: [{ product: 'aligner', rate_paise: ALIGNER_RATE, slabs: [] }],
+  ...lived('live', day(120)),
+  ...stamp(day(120)),
+});
+
 const priceLists = await add(ALL_RECORDS.PriceList, [
-  {
-    name: 'Channel partner — full supply 2026', customer_type: 'distributor',
-    supply_type: 'full', in_force_from: day(120),
-    // One aligner is one arch. ₹700, less by quantity.
-    //
-    // These lists said ₹18,500 and ₹17,400 for one "aligner" until
-    // 06-12-2026 — a whole case wearing the name of a unit. A partner
-    // ordering a hundred would have been billed ₹18.5 lakh.
-    rates: [{
-      product: 'aligner',
-      rate_paise: rupees(700),
-      slabs: [
-        { from: 100, rate_paise: rupees(675) },
-        { from: 500, rate_paise: rupees(650) },
-      ],
-    }],
-    ...lived('live', day(120)), ...stamp(day(120)),
-  },
-  {
-    name: 'Channel partner — phased supply 2026', customer_type: 'distributor',
-    supply_type: 'phased', in_force_from: day(120),
-    rates: [{
-      product: 'aligner',
-      rate_paise: rupees(725),
-      slabs: [
-        { from: 100, rate_paise: rupees(700) },
-        { from: 500, rate_paise: rupees(675) },
-      ],
-    }],
-    ...lived('live', day(120)), ...stamp(day(120)),
-  },
-  // And the same two for an OEM, because a white-label partner buys the
-  // same aligners in their own box. Without these the portal correctly
-  // refuses to sell them anything — "no live price list for an oem" — and
-  // the sample data would exercise only half the business.
-  {
-    name: 'OEM — full supply 2026', customer_type: 'oem',
-    supply_type: 'full', in_force_from: day(120),
-    rates: [{
-      product: 'aligner',
-      rate_paise: rupees(740),
-      slabs: [
-        { from: 100, rate_paise: rupees(715) },
-        { from: 500, rate_paise: rupees(690) },
-      ],
-    }],
-    ...lived('live', day(120)), ...stamp(day(120)),
-  },
-  {
-    name: 'OEM — phased supply 2026', customer_type: 'oem',
-    supply_type: 'phased', in_force_from: day(120),
-    rates: [{
-      product: 'aligner',
-      rate_paise: rupees(765),
-      slabs: [
-        { from: 100, rate_paise: rupees(740) },
-        { from: 500, rate_paise: rupees(715) },
-      ],
-    }],
-    ...lived('live', day(120)), ...stamp(day(120)),
-  },
+  priceList('Distributor — full supply 2026', 'distributor', 'full'),
+  priceList('Distributor — phased supply 2026', 'distributor', 'phased'),
+  // An OEM buys the same aligners in their own box, so the aligner costs the
+  // same. What differs is the branding, charged separately per
+  // `BRANDING_CHARGES`. Without these two the portal correctly refuses to
+  // sell an OEM anything, and the sample data would exercise half the
+  // business.
+  priceList('OEM — full supply 2026', 'oem', 'full'),
+  priceList('OEM — phased supply 2026', 'oem', 'phased'),
 ]);
 
 // --- partners, dentists, patients -----------------------------------------
