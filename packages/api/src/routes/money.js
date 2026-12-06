@@ -598,10 +598,34 @@ export function statementRoutes() {
       const from = req.query.from ? new Date(req.query.from) : new Date('2000-01-01');
       const to = req.query.to ? new Date(req.query.to) : new Date();
 
-      const [{ rows: lines }, { rows: receipts }] = await Promise.all([
+      const [{ rows: allLines }, { rows: receipts }] = await Promise.all([
         req.db.find('invoice_lines', { partner_id: req.params.partner_id }, { limit: 5000 }),
         req.db.find('receipts', { partner_id: req.params.partner_id }, { limit: 5000 }),
       ]);
+
+      // A cancelled invoice is not billed.
+      //
+      // The statement summed every line this partner had, whatever became
+      // of the invoice it belonged to — so cancelling an invoice left its
+      // money counted against the partner for good, and their closing
+      // balance stayed wrong with nothing on screen to explain it.
+      //
+      // The lines stay where they are: R09 is append-only and a line is the
+      // evidence of what was billed on the day. What changes is the
+      // reading. The register says this was billed; the invoice says it was
+      // withdrawn; the statement is the account, so it follows the
+      // withdrawal.
+      //
+      // Found 06-12-2026, before cancelling two invoices whose lines had
+      // been compounded by a re-seed — the cancelling would have fixed the
+      // invoice screen and left the statement overstated by ₹1,14,600.
+      const { rows: cancelled } = await req.db.find(
+        'invoices',
+        { partner_id: req.params.partner_id, state: 'cancelled' },
+        { limit: 5000 },
+      );
+      const withdrawn = new Set(cancelled.map((i) => String(i.ref)));
+      const lines = allLines.filter((l) => !withdrawn.has(String(l.invoice_ref)));
 
       const within = (d) => new Date(d) >= from && new Date(d) <= to;
 
