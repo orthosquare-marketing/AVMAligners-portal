@@ -94,6 +94,7 @@ export function Boxes({ me }) {
 
       {building && (
         <StartBox
+          me={me}
           onDone={(message) => { setBuilding(false); setNote(message); reload(); }}
           onCancel={() => setBuilding(false)}
         />
@@ -148,7 +149,7 @@ export function Boxes({ me }) {
 }
 
 /** Starting a box against a case. */
-function StartBox({ onDone, onCancel }) {
+function StartBox({ me, onDone, onCancel }) {
   const cases = useRows(canReach(me, 'M10') && '/cases?limit=200');
   const [form, setForm] = useState({ case_id: '', set_from: '', set_to: '', packaging_type: 'standard' });
   const [refusal, setRefusal] = useState(null);

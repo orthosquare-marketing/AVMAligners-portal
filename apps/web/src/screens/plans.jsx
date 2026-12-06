@@ -474,7 +474,14 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Approval({ me }) {
-  const { rows, refusal, reload } = useRows('/plans?state=waiting_approval&limit=100');
+  // The waiting queue is the table that grows, so it is the one that browses:
+  // searchable by case reference and sortable by how long a plan has been
+  // waiting, which is the column this screen exists to make uncomfortable.
+  // The approval log below it is a register and stays as it is.
+  const browse = useBrowse('/plans', {
+    filters: { state: 'waiting_approval' }, sort: 'state_changed_at', dir: 'asc',
+  });
+  const { rows, refusal, reload } = browse;
   const approved = useRows('/plans?state=approved&limit=50');
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -494,10 +501,23 @@ export function Approval({ me }) {
       {!mayApprove && <p className="hint">{t('ui.onlyDentistApproves')}</p>}
 
       <h2 className="mt">{t('ui.waitingForApproval')}</h2>
-      <Table head={[
-        { label: 'Case' }, { label: 'Version', num: true }, { label: 'Trays' },
-        { label: 'Setup' }, { label: 'Waiting since' }, { label: 'Action' },
-      ]}>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchPlansOn')}
+      />
+
+      <Table
+        browse={browse}
+        head={[
+          { label: 'Case', key: 'case_ref' }, { label: 'Version', num: true, key: 'version' },
+          { label: 'Trays' }, { label: 'Setup' },
+          { label: 'Waiting since', key: 'state_changed_at' }, { label: 'Action' },
+        ]}
+      >
         {rows?.map((p) => (
           <tr key={p._id}>
             <td className="ref">{p.case_ref ?? '—'}</td>

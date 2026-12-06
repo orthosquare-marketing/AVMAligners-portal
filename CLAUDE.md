@@ -32,3 +32,7 @@ MERN: MongoDB (Mongoose), Express, React (Vite), Node 20+. Plain JavaScript, ES 
 Start the portal and run `npm test` (the end-to-end checks in `scripts/e2e.mjs`). Add checks for anything new, including a "another user cannot see this" check for each new record type.
 
 Also run `node scripts/demo-data.mjs --check` after any change to a model. It is the only thing that builds every record type against real mongoose validation, so it catches what the unit tests cannot: a new enum the sample data violates, a required field nothing fills. It has now caught two changes after they were pushed and before they were merged; running it first is cheaper.
+
+`npm run lint` is one rule — `no-undef` — and is not a style guide. A name used and never declared is a screen that crashes on open, and `npm run build` cannot see it: a bundler resolves imports, not identifiers. It has caught seven.
+
+`npm run walk` (and `WALK=phone npm run walk`) opens every screen in every role's own menu against the running dev portal and fails on anything thrown. It is the screens check, done by a browser rather than by eye. A run that opens fewer than five screens per login fails: a check that cannot fire is worse than no check, because it reports success.

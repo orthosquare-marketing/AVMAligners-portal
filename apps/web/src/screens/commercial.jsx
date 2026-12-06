@@ -18,7 +18,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { FilterChip, Pager, Search, useBrowse, canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const OUTCOMES = [
   { key: 'no_answer', word: 'ui.outcome_no_answer' },
@@ -127,7 +127,8 @@ const TICKET_MOVES = {
 // ---------------------------------------------------------------------------
 
 export function Leads({ me }) {
-  const { rows, total, refusal, reload } = useRows('/leads?limit=100');
+  const browse = useBrowse('/leads', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -151,6 +152,14 @@ export function Leads({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchLeadsOn')}
+      />
+
       {due.length > 0 && (
         <p className="sub"><b>{due.length}</b> {t('ui.dueToCall')}</p>
       )}
@@ -172,10 +181,13 @@ export function Leads({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Name' }, { label: 'City' }, { label: 'Source' }, { label: 'Desk' },
-          { label: 'Calls' }, { label: 'Follow up' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Name', key: 'name' }, { label: 'City', key: 'city' }, { label: 'Source' }, { label: 'Desk' },
+          { label: 'Calls' }, { label: 'Follow up' }, { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {rows?.map((l) => (
             <tr key={l._id}>
               <td>
@@ -745,6 +757,8 @@ function OneLead({ lead, role, lists, onChanged, onClose }) {
 
       <div className="step mt">
         <h3>{t('ui.whatHappenedOnTheCalls')}</h3>
+        {/* The call log of one lead: a short array already in hand, ordered
+            as it happened. Nothing to search or re-sort, so no browse. */}
         <Table head={[{ label: 'When' }, { label: 'Outcome' }, { label: 'Note' }]}>
           {calls.map((c, n) => (
             <tr key={n}>
@@ -840,7 +854,8 @@ function OneLead({ lead, role, lists, onChanged, onClose }) {
 // ---------------------------------------------------------------------------
 
 export function Territories({ me }) {
-  const { rows, total, refusal, reload } = useRows('/territories?limit=100');
+  const browse = useBrowse('/territories', { sort: 'name', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const leads = useRows('/leads?limit=500');
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState(null);
@@ -866,6 +881,14 @@ export function Territories({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchByName')}
+      />
+
       {mayAdd && !adding && (
         <div className="row mt">
           <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
@@ -882,10 +905,13 @@ export function Territories({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
+        <Table
+          browse={browse}
+          head={[
           { label: 'Territory' }, { label: 'Period' }, { label: 'Target' },
           { label: 'Leads' }, { label: 'Won' },
-        ]}>
+        ]}
+        >
           {rows?.map((tr) => (
             <tr key={tr._id}>
               <td><b>{tr.name}</b></td>
@@ -965,7 +991,8 @@ function AddTerritory({ onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Tickets({ me }) {
-  const { rows, total, refusal, reload } = useRows('/tickets?limit=100');
+  const browse = useBrowse('/tickets', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [raising, setRaising] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -984,6 +1011,14 @@ export function Tickets({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchTicketsOn')}
+      />
+
       {mayRaise && !raising && (
         <div className="row mt">
           <button type="button" onClick={() => { setRaising(true); setNote(null); }}>
@@ -1000,10 +1035,13 @@ export function Tickets({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Ticket' }, { label: 'Type' }, { label: 'Subject' },
-          { label: 'Respond by' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Ticket' }, { label: 'Type' }, { label: 'Subject', key: 'subject' },
+          { label: 'Respond by' }, { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {rows?.map((k) => (
             <tr key={k._id}>
               <td className="ref">{k.ref}</td>

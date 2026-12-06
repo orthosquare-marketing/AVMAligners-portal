@@ -18,7 +18,7 @@ import React, { useEffect, useState } from 'react';
 import { post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, FilterChip, Pager, Search, useBrowse, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Only this role may judge a set. The server holds the same list. */
 const JUDGE = 'quality';
@@ -49,7 +49,7 @@ function useRefs(collection, limit = 200) {
 }
 
 /** The same for a person: a name, or nothing. Never a user id. */
-function useNames() {
+function useNames(me) {
   // Only Access may list the sign-ins. Everybody else gets the owner's id
   // resolved to nothing, which is what the screen already draws.
   const { rows, refusal } = useRows(canReach(me, 'M01') && '/users?limit=200');
@@ -64,7 +64,8 @@ function useNames() {
 // ---------------------------------------------------------------------------
 
 export function QualityCheck({ me }) {
-  const { rows, total, refusal, reload } = useRows('/quality?limit=100');
+  const browse = useBrowse('/quality', { sort: 'at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [judging, setJudging] = useState(false);
   const [note, setNote] = useState(null);
   const batchRef = useRefs('/batches');
@@ -81,6 +82,14 @@ export function QualityCheck({ me }) {
 
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchByReference')}
+      />
 
       {!judging && (
         mayJudge ? (
@@ -102,10 +111,13 @@ export function QualityCheck({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'When' }, { label: 'Batch' }, { label: 'Set' },
+        <Table
+          browse={browse}
+          head={[
+          { label: 'When', key: 'at' }, { label: 'Batch' }, { label: 'Set', key: 'set_ref' },
           { label: 'Result' }, { label: 'Defect' }, { label: 'Judged by' },
-        ]}>
+        ]}
+        >
           {rows?.map((q) => (
             <tr key={q._id}>
               <td>{q.at ? formatDate(q.at) : '—'}</td>
@@ -233,12 +245,13 @@ function JudgeSet({ onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function NonConformance({ me }) {
-  const { rows, total, refusal, reload } = useRows('/nonconformances?limit=100');
+  const browse = useBrowse('/nonconformances', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [raising, setRaising] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
 
-  const nameOf = useNames();
+  const nameOf = useNames(me);
 
   const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M17')?.level ?? 0;
@@ -253,6 +266,14 @@ export function NonConformance({ me }) {
 
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchNcOn')}
+      />
 
       {mayRaise && !raising && (
         <div className="row mt">
@@ -270,10 +291,13 @@ export function NonConformance({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Reference' }, { label: 'What happened' }, { label: 'Owner' },
-          { label: 'Due' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Reference', key: 'ref' }, { label: 'What happened' }, { label: 'Owner' },
+          { label: 'Due', key: 'due_date' }, { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {rows?.map((n) => (
             <tr key={n._id}>
               <td className="ref">{n.ref}</td>
@@ -519,7 +543,8 @@ function OneNc({ nc, role, onChanged, onClose }) {
 // ---------------------------------------------------------------------------
 
 export function Documents({ me }) {
-  const { rows, total, refusal, reload } = useRows('/documents?limit=100');
+  const browse = useBrowse('/documents', { sort: 'number', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -553,6 +578,14 @@ export function Documents({ me }) {
       <Refusal>{refusal ?? denied}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchDocumentsOn')}
+      />
+
       {mayAdd && !adding && (
         <div className="row mt">
           <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
@@ -569,10 +602,13 @@ export function Documents({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Number' }, { label: 'Title' }, { label: 'Version' },
-          { label: 'Station' }, { label: 'Review by' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Number', key: 'number' }, { label: 'Title', key: 'title' }, { label: 'Version', key: 'version' },
+          { label: 'Station' }, { label: 'Review by', key: 'review_date' }, { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {rows?.map((d) => (
             <tr key={d._id}>
               <td className="ref">{d.number}</td>

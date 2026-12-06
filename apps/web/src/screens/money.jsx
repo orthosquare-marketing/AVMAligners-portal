@@ -273,6 +273,7 @@ export function Invoices({ me }) {
 
       {raising && (
         <RaiseInvoice
+          me={me}
           invoices={rows ?? []}
           onDone={(message) => { setRaising(false); setNote(message); reload(); }}
           onCancel={() => setRaising(false)}
@@ -341,7 +342,7 @@ export function Invoices({ me }) {
  * list for this partner's type and supply type, so what the screen asks for
  * is what is being supplied, not what it costs.
  */
-function RaiseInvoice({ invoices, onDone, onCancel }) {
+function RaiseInvoice({ me, invoices, onDone, onCancel }) {
   const plans = useRows('/plans?state=approved&limit=100');
   const caseRef = useCaseRefs(me);
   const [planId, setPlanId] = useState('');

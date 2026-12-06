@@ -34,17 +34,31 @@ export const SEARCHABLE = {
   patients: ['ref', 'patient_code', 'patient_name'],
   cases: ['ref', 'product', 'supply_type'],
   plans: ['case_ref'],
-  leads: ['ref', 'name', 'firm', 'city', 'mobile', 'email'],
-  print_orders: ['ref'],
+  // `ref`, `firm` and `mobile` were three names no lead has: a lead has no
+  // reference at all, its firm is `firm_name` and its number is `phone`.
+  leads: ['name', 'firm_name', 'city', 'phone', 'email', 'campaign_tag'],
+  // A print order has no reference of its own and does not carry its case's.
+  // Its case is reached by drilling down from the case, not by searching
+  // here for a reference this row has never held.
+  print_orders: ['type', 'urgency', 'arch'],
   batches: ['ref', 'machine_id'],
   boxes: ['ref', 'waybill'],
   consignments: ['ref', 'waybill', 'courier'],
   invoices: ['ref'],
-  payments: ['ref'],
+  payments: ['reference', 'method', 'receipt_ref'],
   tickets: ['ref', 'subject'],
   users: ['name', 'email', 'role'],
-  machines: ['name', 'kind'],
-  sets: ['ref', 'case_ref'],
+  // A machine's name *is* its reference — there is no `name` field on the
+  // record and never was. This list said `name` and `kind` until 06-12-2026,
+  // which is two fields no machine has: every machine search matched nothing
+  // and said so politely. The screen had it right all along, printing
+  // `m.ref` under a column it called Machine.
+  machines: ['ref', 'type', 'station'],
+  nonconformances: ['ref', 'what_happened', 'owner_name', 'cause', 'action'],
+  documents: ['number', 'title', 'station', 'version'],
+  territories: ['name', 'period'],
+  quality_results: ['set_ref', 'defect', 'actor_name'],
+  sets: ['ref'],
   brand_kits: ['brand_name'],
 };
 
@@ -61,17 +75,21 @@ export const SORTABLE = {
   dentists: ['ref', 'name', 'clinic', 'city', 'state', 'created_at'],
   patients: ['ref', 'patient_code', 'patient_name', 'state', 'created_at'],
   cases: ['ref', 'state', 'needed_by', 'created_at'],
-  plans: ['case_ref', 'version', 'state', 'created_at'],
-  leads: ['ref', 'name', 'city', 'state', 'created_at'],
-  print_orders: ['ref', 'state', 'created_at'],
+  plans: ['case_ref', 'version', 'state', 'state_changed_at', 'created_at'],
+  leads: ['name', 'city', 'state', 'created_at'],
+  print_orders: ['state', 'needed_by', 'urgency', 'created_at'],
   batches: ['ref', 'state', 'created_at'],
   boxes: ['ref', 'state', 'created_at'],
   consignments: ['ref', 'courier', 'created_at'],
   invoices: ['ref', 'state', 'created_at'],
-  payments: ['ref', 'created_at'],
+  payments: ['reference', 'received_at', 'created_at'],
   tickets: ['ref', 'state', 'created_at'],
   users: ['name', 'email', 'role', 'created_at'],
-  machines: ['name', 'kind', 'state'],
+  machines: ['ref', 'type', 'state', 'calibration_due'],
+  nonconformances: ['ref', 'state', 'due_date', 'created_at'],
+  documents: ['number', 'title', 'version', 'state', 'review_date'],
+  territories: ['name', 'created_at'],
+  quality_results: ['at', 'set_ref', 'result'],
   sets: ['ref', 'state'],
 };
 

@@ -21,7 +21,7 @@ import React, { useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, FilterChip, Pager, Search, useBrowse, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const ARCH = { upper: 'ui.upperArch', lower: 'ui.lowerArch', both: 'ui.bothArches' };
 
@@ -77,7 +77,8 @@ const BATCH_MOVES = {
 // ---------------------------------------------------------------------------
 
 export function PrintOrders({ me }) {
-  const { rows, total, refusal, reload } = useRows('/print-orders?limit=100');
+  const browse = useBrowse('/print-orders', { sort: 'needed_by', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [raising, setRaising] = useState(false);
   const [note, setNote] = useState(null);
   const [acting, setActing] = useState(null);
@@ -114,6 +115,14 @@ export function PrintOrders({ me }) {
       <Refusal>{refusal ?? denied}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchOrdersOn')}
+      />
+
       {mayRaise && !raising && (
         <div className="row mt">
           <button type="button" onClick={() => { setRaising(true); setNote(null); }}>
@@ -131,10 +140,13 @@ export function PrintOrders({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
+        <Table
+          browse={browse}
+          head={[
           { label: 'Case' }, { label: 'Arch' }, { label: 'Sets' }, { label: 'Type' },
-          { label: 'Urgency' }, { label: 'Needed by' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+          { label: 'Urgency' }, { label: 'Needed by', key: 'needed_by' }, { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {rows?.map((o) => {
             const moves = (ORDER_MOVES[o.state] ?? []).filter((m) => m.roles.includes(role));
             return (
@@ -296,7 +308,8 @@ function RaiseOrder({ me, onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Batches({ me }) {
-  const { rows, total, refusal, reload } = useRows('/batches?limit=100');
+  const browse = useBrowse('/batches', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [opening, setOpening] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -325,6 +338,14 @@ export function Batches({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchByReference')}
+      />
+
       {mayOpen && !opening && (
         <div className="row mt">
           <button type="button" onClick={() => { setOpening(true); setNote(null); }}>
@@ -335,6 +356,7 @@ export function Batches({ me }) {
 
       {opening && (
         <OpenBatch
+          me={me}
           stations={stations}
           onDone={(message) => { setOpening(false); setNote(message); reload(); }}
           onCancel={() => setOpening(false)}
@@ -342,11 +364,14 @@ export function Batches({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Batch' }, { label: 'Station' }, { label: 'Machine' },
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Batch', key: 'ref' }, { label: 'Station' }, { label: 'Machine' },
           { label: 'Models', num: true }, { label: 'Rejects', num: true },
-          { label: 'State' }, { label: 'Action' },
-        ]}>
+          { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {mine?.map((b) => (
             <tr key={b._id}>
               <td className="ref">{b.ref}</td>
@@ -387,7 +412,7 @@ export function Batches({ me }) {
   );
 }
 
-function OpenBatch({ stations, onDone, onCancel }) {
+function OpenBatch({ me, stations, onDone, onCancel }) {
   const orders = useRows('/print-orders?state=scheduled&limit=100');
   const machines = useRows(canReach(me, 'M15') && '/machines?limit=100');
   const [form, setForm] = useState({
@@ -724,7 +749,8 @@ function IssueMaterial({ lots, lotRefs, busy, onIssue }) {
 // ---------------------------------------------------------------------------
 
 export function Machines({ me }) {
-  const { rows, total, refusal, reload } = useRows('/machines?limit=100');
+  const browse = useBrowse('/machines', { sort: 'ref', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [calibrating, setCalibrating] = useState(null);
   const [note, setNote] = useState(null);
@@ -767,6 +793,14 @@ export function Machines({ me }) {
       <Refusal>{refusal || problem}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchMachinesOn')}
+      />
+
       {mayManage && !adding && (
         <div className="row mt">
           <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
@@ -785,11 +819,14 @@ export function Machines({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Machine' }, { label: 'Type' }, { label: 'Station' },
-          { label: 'Software' }, { label: 'Calibration due' }, { label: 'State' },
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Machine', key: 'ref' }, { label: 'Type', key: 'type' }, { label: 'Station' },
+          { label: 'Software' }, { label: 'Calibration due' }, { label: 'State', key: 'state' },
           { label: 'Action' },
-        ]}>
+        ]}
+        >
           {rows?.map((m) => (
             <tr key={m._id}>
               <td className="ref">{m.ref}</td>

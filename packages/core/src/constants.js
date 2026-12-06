@@ -209,6 +209,15 @@ export const NOT_IN_MENU = {
   // Support answers tickets. A treatment plan is clinical, and support has
   // no scope reaching one.
   support:         ['M04', 'M27', 'M11'],
+
+  // The planner's scope is the planning queue, which reaches no dentist and
+  // no patient record at all — both screens answered 200 with nothing on
+  // them, which reads as a portal with no dentists in it rather than as a
+  // screen that was never theirs. The treating dentist is named on the case
+  // they are planning, which is where a planner needs it.
+  //
+  // Not the planning lead: she sees both, and does.
+  planner:         ['M04', 'M27'],
 };
 
 // One row per login, one letter per area, in AREAS order.
