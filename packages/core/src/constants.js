@@ -198,6 +198,11 @@ export const NOT_IN_MENU = {
     // The seal is the treating dentist's. She sees that a plan was approved
     // on the case itself and has no reason to open the approval queue.
     'M12',
+    // Print orders, batches and the quality bench looked like somebody
+    // else's work from her seat on 07-12-2026, and were taken off — then put
+    // straight back, because she asked for those three by name and the test
+    // beside this file says so. Sitting in a seat is evidence; what the
+    // person in it asked for outranks it.
   ],
 
   // Every screen below was in somebody's menu and answered "not found" when
@@ -219,8 +224,22 @@ export const NOT_IN_MENU = {
   // on the consignment, which is where it belongs.
   factory_head:    ['M04', 'M27'],
   production_head: ['M04', 'M27'],
-  dispatch:        ['M04', 'M27'],
-  logistics:       ['M04', 'M27'],
+
+  // Dispatch and Logistics, trimmed on 07-12-2026 by sitting in each seat.
+  //
+  // A dispatcher's menu held eleven screens and two of them were the job:
+  // boxes and consignments. The other nine were the factory's and the
+  // laboratory's — treatment plans, print orders, batches and stations,
+  // machines and calibration, quality check, non-conformance, controlled
+  // documents — none of which a dispatcher opens, acts on or is asked
+  // about. Cases stay: a box is packed against a case and "which case is
+  // this?" is the question a dispatcher asks all day.
+  //
+  // Logistics is narrower still. They hand parcels to a courier and chase
+  // them; they have no reason to look at a case's records, let alone a
+  // machine's calibration.
+  dispatch:        ['M04', 'M27', 'M11', 'M13', 'M14', 'M15', 'M16', 'M17', 'M25'],
+  logistics:       ['M04', 'M27', 'M10', 'M11', 'M13', 'M14', 'M15'],
 
   // Accounts also had the consignment list, which is the courier's business
   // and not the ledger's.
@@ -258,6 +277,23 @@ export const NOT_IN_MENU = {
   // Support answers tickets. A treatment plan is clinical, and support has
   // no scope reaching one.
   support:         ['M04', 'M27', 'M11'],
+
+  // Quality judges what the factory made. Print orders are the laboratory's
+  // queue and a packed box is Dispatch's; neither is a thing quality opens.
+  // Batches, machines and calibration stay, because a result is written
+  // against a batch and a machine out of calibration is the commonest
+  // reason a batch is refused.
+  quality:         ['M13', 'M20', 'M21'],
+
+  // Nothing for the channel partner here, and the note further down says
+  // why: `partner: ['M12']` was tried on 06-12-2026 and taken back out,
+  // because a partner reads the approval state to know why nothing has been
+  // ordered yet. Sitting in the seat on 07-12-2026 the approval screen looks
+  // wrong again — a channel partner is commercial and does not approve — and
+  // it is the same wrong answer. What it wants is a screen that shows the
+  // state without offering the seal, not a 404 on a plan they just read.
+
+
 
   // The planner's scope is the planning queue, which reaches no dentist and
   // no patient record at all — both screens answered 200 with nothing on

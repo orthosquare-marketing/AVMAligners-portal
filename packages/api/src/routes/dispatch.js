@@ -10,11 +10,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import {
-  move, makeRef, SETTINGS, seqKey, needsBrandKit, engagementOfDentist, engagementsOf,
-  perBoxLine, freightFor, freightLine,
+  move, nextStates, makeRef, SETTINGS, seqKey, needsBrandKit, engagementOfDentist,
+  engagementsOf, perBoxLine, freightFor, freightLine,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
-import { list, get } from '../handlers.js';
+import { list } from '../handlers.js';
 import { invoiceForCharges } from '../charges-invoice.js';
 
 /**
@@ -151,7 +151,44 @@ export function boxRoutes() {
       sort: { updated_at: -1 },
     }));
 
-  r.get('/:ref', authorize('dispatch', 'read'), get());
+  /**
+   * One box, and what can be done with it next — including what cannot, and
+   * why.
+   *
+   * 07-12-2026. The box panel drew its closing move from the lifecycle and
+   * two conditions it checked for itself: is there a photograph, is there a
+   * waybill. The third condition — quality has to have passed every set in
+   * the box — it had no way of knowing, so the button was drawn, pressed,
+   * and refused with a 409. The portal's own rule is that a control the
+   * server would refuse is disabled with the reason beside it.
+   *
+   * The reason the screen could not know is that the answer is not on the
+   * box: it is counted from the quality results and the photographs that
+   * exist, the same way the state route counts them. So the server works it
+   * out once, with the same guards and the same context, and the screen
+   * draws what it is told. Three conditions today, and any guard added
+   * tomorrow arrives on the screen without the screen being touched.
+   */
+  r.get('/:ref', authorize('dispatch', 'read'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('boxes', req.scoped({ ref: req.params.ref }));
+      if (!found) return notYours(res);
+
+      const { rows: quality } = await req.db.find(
+        'quality_results', { case_id: found.case_id }, { limit: 1000 });
+      const { rows: photos } = await req.db.find('files', {
+        box_id: String(found._id), kind: 'pack_photo', state: { $ne: 'expired' },
+      }, { limit: 20 });
+
+      res.json({
+        ...req.redact(found),
+        next: nextStates('box', found, req.user, {
+          quality_results: quality,
+          pack_photo_count: photos.length,
+        }).map((m) => ({ to: m.to, ok: m.ok, reason: m.ok ? null : m.reason })),
+      });
+    } catch (e) { next(e); }
+  });
 
   r.post('/', authorize('dispatch', 'create'),
     validate(z.object({

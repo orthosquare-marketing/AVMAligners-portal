@@ -23,7 +23,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { get } from '../api.js';
-import { formatDate } from '../i18n/index.js';
+import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, roleName, stateWord } from '../i18n/active.js';
 
 /** A number, grouped the Indian way, as every figure in this portal is. */
@@ -196,7 +196,13 @@ function Tile({ tile }) {
   return (
     <div className={`tile${tile.tone === 'warn' && tile.value > 0 ? ' warn' : ''}`}>
       <div className="tilelabel">{t(`home.${tile.key}`)}</div>
-      <div className="tilevalue">{grouped(tile.value)}</div>
+      {/* Money is held in paise everywhere in this portal and shown as whole
+        * rupees. A tile that printed 41300000 for ₹4,13,000 would be the
+        * money block's first and worst bug, so the unit travels with the
+        * figure rather than being guessed from the key's name. */}
+      <div className="tilevalue">
+        {tile.unit === 'paise' ? formatMoney(tile.value) : grouped(tile.value)}
+      </div>
       {tile.key === 'logins' && tile.note && (
         <div className="tilenote">
           {grouped(tile.note.staff)} {t('home.staff')} · {grouped(tile.note.outside)} {t('home.outside')}
@@ -370,6 +376,24 @@ export function Home({ me, onScreen, drill }) {
                   </li>
                 ))}
               </ul>
+            )}
+
+            {b.key === 'oldestUnpaid' && (
+              <>
+                <p className="hint">{t('home.oldestUnpaidNote')}</p>
+                <ul className="plainlist">
+                  {b.rows.map((row) => (
+                    <li key={row.ref}>
+                      <span className="ref">{row.ref}</span>
+                      {' '}
+                      {formatMoney(row.value)}
+                      {' · '}
+                      {t('home.daysOld').replace('{n}', grouped(row.days))}
+                    </li>
+                  ))}
+                  {b.more > 0 && <li className="muted">+{grouped(b.more)}</li>}
+                </ul>
+              </>
             )}
 
             {b.key === 'quietPartners' && (

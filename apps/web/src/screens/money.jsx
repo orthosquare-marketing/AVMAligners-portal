@@ -72,7 +72,76 @@ const linesTotal = (invoice) =>
 // M06 · Price lists
 // ---------------------------------------------------------------------------
 
+/**
+ * What this account is charged — the partner's own half of M06.
+ *
+ * 07-12-2026. A channel partner opening Price lists got an empty table and
+ * a sentence about how a live list is never edited. Their scope asked for
+ * price lists carrying their `partner_id`, and no price list has ever
+ * carried one, so the screen had been empty since it was built. Their rates
+ * come from their own account instead, which knows the customer type, the
+ * supply type and the box way that pick the list.
+ *
+ * A product with no price yet says so rather than showing the ₹1 placeholder
+ * as though somebody had decided it.
+ */
+function MyRates({ me }) {
+  const [out, setOut] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+
+  // Their own account, found the way the account screen finds it: the
+  // partner list scoped to a partner holds exactly one row, their own.
+  React.useEffect(() => {
+    let dropped = false;
+    get('/partners?limit=1')
+      .then((r) => {
+        const mine = (r.rows ?? [])[0];
+        if (dropped) return null;
+        if (!mine?.ref) { setOut({ list: null }); return null; }
+        return get(`/partners/${mine.ref}/rates`).then((x) => { if (!dropped) setOut(x); });
+      })
+      .catch((e) => { if (!dropped) setRefusal(e.message); });
+    return () => { dropped = true; };
+  }, []);
+
+  return (
+    <section>
+      <h1>{t('ui.yourRates')}</h1>
+      <p className="sub">{t('ui.yourRatesExplained')}</p>
+      <Refusal>{refusal}</Refusal>
+      {out?.list
+        ? (
+          <>
+            <p className="hint">
+              {out.list.name}
+              {out.list.in_force_from ? ` · ${t('ui.inForceFrom')} ${formatDate(out.list.in_force_from)}` : ''}
+            </p>
+            <Table head={[{ label: t('col.product') }, { label: t('col.rate') }]}>
+              {(out.rates ?? []).map((r) => (
+                <tr key={r.product}>
+                  <td>{t(`product.${r.product}`, r.product)}</td>
+                  <td className="num">
+                    {r.priced
+                      ? formatMoney(r.rate_paise)
+                      : <span className="muted">{t('ui.notPricedYet')}</span>}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+          </>
+        )
+        : <p className="hint">{out?.note ?? t('ui.noLiveListYet')}</p>}
+    </section>
+  );
+}
+
 export function PriceLists({ me }) {
+  // A partner is shown their own rates; everybody else, the lists.
+  if (me?.me?.role === 'partner') return <MyRates me={me} />;
+  return <AllPriceLists me={me} />;
+}
+
+function AllPriceLists({ me }) {
   const { rows, total, refusal, reload } = useRows('/price-lists?limit=100');
   const [adding, setAdding] = useState(false);
   // What a list actually charges, which the table never showed — it printed

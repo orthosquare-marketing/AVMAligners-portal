@@ -104,6 +104,11 @@ const MIN_CONTRAST = 4.5;
 const browser = await pw.chromium.launch();
 const problems = [];
 let opened = 0;
+// How many menu items the walk was offered across every login and seat. The
+// floor at the bottom is read against this rather than a flat number per
+// login, because the seats were trimmed to their own work on 07-12-2026 and
+// two of them are honestly short.
+let offered = 0;
 
 const PLAN = (process.env.WALK === 'phone')
   ? [['dark', 390, 844]]
@@ -209,6 +214,7 @@ for (const [scheme, w, h] of PLAN) {
           const items = page.locator('.side nav button.item');
           const n = await items.count();
           if (n === 0) problems.push(`${scheme} ${w}px  ${u.role} (${seat} seat)  menu  no items found at all`);
+          offered += n;
 
           for (let i = 0; i < n; i += 1) {
             const label = (await items.nth(i).textContent())?.trim() ?? `#${i}`;
@@ -313,8 +319,16 @@ if (broke.length) {
 // reported "nothing thrown" having clicked eight menu items in eighty
 // sessions, because it waited on networkidle and React had not drawn the
 // menu yet. Silence has to be earned.
-if (opened < logins.length * 5) {
-  console.log(`\nTOO FEW OPENS (${opened}) — the walk did not actually walk.`);
+//
+// Counted against the menus themselves as of 07-12-2026, not against a flat
+// five per login. Seats were trimmed to their own work that day and
+// logistics came out at two screens, which is right — they hand parcels to a
+// courier — and a floor of five would have failed the walk for being
+// correct. What the floor is really for is a walk that clicked nothing, so
+// it asks the only question that stays true as menus change: did it open
+// most of what it was offered?
+if (opened < Math.floor(offered * 0.8)) {
+  console.log(`\nTOO FEW OPENS (${opened} of ${offered} offered) — the walk did not actually walk.`);
   process.exitCode = 1;
 }
 if (hard.length) process.exitCode = 1;
