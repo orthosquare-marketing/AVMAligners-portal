@@ -620,7 +620,12 @@ export function statementRoutes() {
       // Grouped by invoice, because that is how a partner reads it.
       const byInvoice = {};
       for (const l of billed) {
-        byInvoice[l.invoice_ref] ??= { ref: l.invoice_ref, case_ref: l.case_ref, at: l.at, amount_paise: 0 };
+        // Aligners, not a case. A block is bought against the account and
+        // spent across however many cases follow, so a statement line that
+        // named one would be naming the wrong thing — and a block line
+        // names none at all.
+        byInvoice[l.invoice_ref] ??= { ref: l.invoice_ref, at: l.at, amount_paise: 0, aligners: 0 };
+        byInvoice[l.invoice_ref].aligners += l.quantity ?? 0;
         byInvoice[l.invoice_ref].amount_paise += l.amount_paise ?? 0;
       }
 

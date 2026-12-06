@@ -818,11 +818,14 @@ export function Statements({ me }) {
 
           <div className="step mt">
             <h3>{t('ui.invoicesInThisPeriod')}</h3>
-            <Table head={[{ label: 'Invoice' }, { label: 'Case' }, { label: 'When' }, { label: 'Amount' }]}>
+            <Table head={[
+              { label: 'Invoice' }, { label: 'Aligners', num: true },
+              { label: 'When' }, { label: 'Amount' },
+            ]}>
               {(statement.invoices ?? []).map((inv) => (
                 <tr key={inv.ref}>
                   <td className="ref">{inv.ref}</td>
-                  <td className="ref">{inv.case_ref ?? '—'}</td>
+                  <td className="num">{inv.aligners || '—'}</td>
                   <td>{inv.at ? formatDate(inv.at) : '—'}</td>
                   <td className="num">{formatMoney(inv.amount_paise)}</td>
                 </tr>
@@ -885,7 +888,15 @@ export function AlignerCredit({ me }) {
   const ref = mine ? ownRef : partnerRef;
 
   const mayBuy = ['accounts', 'admin', 'super_admin'].includes(me?.me?.role);
-  const needsReason = buying.kind === 'credited' || buying.kind === 'written_off';
+  // A correction always needs a reason — it changes what a partner is owed.
+  // So does a rate typed on a purchase, since 06-12-2026: leaving the rate
+  // blank takes the price list's own figure for that quantity, and typing
+  // one is a negotiation, which has to be explicable later. The server
+  // refuses either without a reason, so the form asks for it rather than
+  // letting somebody fill the whole thing in and be told no.
+  const negotiating = buying.kind === 'purchased' && buying.rate_rupees !== '';
+  const needsReason = buying.kind === 'credited' || buying.kind === 'written_off'
+    || negotiating;
 
   const show = async (which = ref) => {
     if (!which) return;
@@ -999,11 +1010,17 @@ export function AlignerCredit({ me }) {
                   <Field label={t('col.ratePerAligner')} htmlFor="ac-rate">
                     <input
                       id="ac-rate" type="number" min="0" value={buying.rate_rupees}
+                      placeholder={t('ui.fromThePriceList')}
                       onChange={(e) => setBuying({ ...buying, rate_rupees: e.target.value })}
                     />
                   </Field>
                 )}
               </div>
+              {buying.kind === 'purchased' && (
+                <p className="hint">
+                  {negotiating ? t('ui.belowTheListOnly') : t('ui.blankTakesTheList')}
+                </p>
+              )}
               {needsReason && (
                 <div className="formrow">
                   <Field label={t('col.reason')} htmlFor="ac-why">
