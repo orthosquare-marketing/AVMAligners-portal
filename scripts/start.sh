@@ -24,6 +24,9 @@
 #   engagements  move accounts written before 06-12-2026 onto the
 #            engagements model — not sample data, but the same reason: the
 #            hosted database is only reachable from inside the container
+#   oemboxes     split the OEM price lists by box way, at Gaurav's premium —
+#            without it every sale to an OEM partner is refused, because the
+#            till looks for the list matching the account's own box way
 #
 # The seeding never stops the portal from starting. A portal that will not
 # come up because its sample data failed is a worse outcome than a portal
@@ -94,6 +97,23 @@ elif [ "$SEED_DEMO" = "engagements" ]; then
   echo "SEED_DEMO=engagements — moving accounts onto the engagements model."
   node scripts/partner-engagements.mjs --check || echo "The check did not finish. Carrying on."
   node scripts/partner-engagements.mjs || echo "The move did not finish. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "oemboxes" ]; then
+  # Gaurav's OEM premium of 06-12-2026: ₹770 on a plain box, ₹805 printed,
+  # ₹805 custom. Each box way is its own price list now, and the lists on
+  # this database name no box way — so the till matches none of them and
+  # every OEM sale is refused. This writes the three and supersedes the old
+  # one, deriving each rate from the live distributor list rather than from a
+  # figure typed here.
+  #
+  # Here for the same reason as `engagements`: the script has to reach the
+  # hosted database, and that database is only reachable from inside the
+  # container. It says what it would change first, then changes it, then
+  # prints whether an OEM can be sold to on each box way — which is the
+  # question it exists to answer.
+  echo "SEED_DEMO=oemboxes — splitting the OEM price lists by box way."
+  node scripts/oem-box-prices.mjs --check || echo "The check did not finish. Carrying on."
+  node scripts/oem-box-prices.mjs || echo "The split did not finish. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
 elif [ "$SEED_DEMO" = "remove" ]; then
   echo "SEED_DEMO=remove — taking the sample data out before starting."
