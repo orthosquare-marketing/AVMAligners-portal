@@ -368,3 +368,52 @@ test('a turn sends the holder to a screen that holds that record', () => {
     assert.ok(TURNS[entity], `${entity} is named here and has no turns`);
   }
 });
+
+// --- what the queue calls a record -----------------------------------------
+//
+// Found twice on 06-12-2026, from opposite ends: walking the accountant's
+// seat, "Issue the receipt · 1" named nothing and its button opened a list
+// of invoices that does not show payments; walking the programme head's,
+// "Decide the road: a visit, or close it · 1, oldest 11 days · 1 late" named
+// nothing and opened a list of four leads.
+//
+// Both for the same reason. A turn is named by `row.ref`, and a lead has no
+// reference — it is called by the firm's name — and nor does a payment, which
+// is called by the bank's reference. So the one line that says which record
+// is waiting came back empty for exactly the two kinds of work where the
+// queue is the only place anybody would look.
+
+test('a lead in the queue is named by the firm, because that is what it is called', () => {
+  const me = { id: 'u-20', role: 'sales_program_head' };
+  const lead = {
+    _id: 'l-1', name: 'Smile Studio', state: 'qualified', desk: 'sales',
+    owner_id: 'u-20', state_changed_at: new Date('2026-11-25'),
+  };
+  const [turn] = turnsFor(me, { lead: [lead] }, { now: new Date('2026-12-06') });
+  assert.ok(turn, 'the programme head holds a qualified lead');
+  assert.equal(turn.ref, 'Smile Studio');
+});
+
+test('a payment is named by the bank reference', () => {
+  const me = { id: 'u-18', role: 'accounts' };
+  const payment = {
+    _id: 'pm-1', state: 'matched', bank_reference: 'NEFT88120',
+    state_changed_at: new Date('2026-12-01'),
+  };
+  const [turn] = turnsFor(me, { payment: [payment] }, { now: new Date('2026-12-06') });
+  assert.ok(turn, 'Accounts holds a matched payment');
+  assert.equal(turn.ref, 'NEFT88120');
+});
+
+test('anything with a reference of its own still uses it', () => {
+  // The order matters. A case has both a `ref` and, through its patient, a
+  // name floating about — and the reference is the thing people read aloud.
+  const me = { id: 'u-10', role: 'planner' };
+  const kase = {
+    _id: 'c-1', ref: 'AVM-2026-0884', name: 'not this', state: 'records_complete',
+    planner_id: 'u-10', state_changed_at: new Date('2026-12-01'),
+  };
+  const [turn] = turnsFor(me, { case: [kase] }, { now: new Date('2026-12-06') });
+  assert.ok(turn);
+  assert.equal(turn.ref, 'AVM-2026-0884');
+});

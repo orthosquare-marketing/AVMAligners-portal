@@ -533,12 +533,34 @@ export function Partners({ me, opened, drill }) {
   const browse = useBrowse('/partners', { filters: { q: undefined }, sort: 'name', dir: 'asc' });
   const { rows, total, refusal, reload } = browse;
   const [managing, setManaging] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [note, setNote] = useState(null);
+  const [denied, setDenied] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const mine = me?.me?.partner_id;
   // Putting an account on hold or closing it is Admin's move. Everybody else
   // gets the list, which is what they came for anyway.
   const mayMove = (me?.me?.role === 'admin' || me?.me?.role === 'super_admin') && !mine;
+
+  /**
+   * Correcting a **live** account, added 06-12-2026.
+   *
+   * The rule has always said these fields are the program head's —
+   * PROGRAM_HEAD_FIELDS is engagements, territory, brand_profile and the
+   * default supply type — and the route has always allowed it whatever state
+   * the account is in. No screen offered it. The one form that edits an
+   * account lives on the onboarding screen, and that screen lists only
+   * accounts still in onboarding, so the moment an account went live the
+   * person who owns those fields had no way to reach them.
+   *
+   * It is not a small gap: a live account that moves territory cannot be
+   * moved, and the engagements model settled the same day says a second way
+   * of trading is added by "the program head on the screen, with a reason".
+   * That was true of the rule and not of the portal.
+   */
+  const mayCorrect = ['sales_program_head', 'admin', 'super_admin'].includes(me?.me?.role) && !mine;
+  const mayChangeWays = mayCorrect;
 
   // An account the program head has proposed has not been empanelled yet, so
   // it counts towards the line pointing at the onboarding screen.
@@ -646,11 +668,24 @@ export function Partners({ me, opened, drill }) {
               <td>{state(p.state)}</td>
               <td className="num">{rupees(p.credit_limit_paise)}</td>
               <td>
+                {mayCorrect && !notLiveYet.includes(p.state) && (
+                  <button
+                    type="button"
+                    className="plain small"
+                    onClick={() => {
+                      setEditing(editing === p.ref ? null : p.ref);
+                      setManaging(null);
+                      setDenied(null);
+                    }}
+                  >
+                    {editing === p.ref ? t('ui.close') : t('ui.correctIt')}
+                  </button>
+                )}
                 {mayMove && !notLiveYet.includes(p.state) && (
                   <button
                     type="button"
                     className="plain small"
-                    onClick={() => setManaging(managing === p.ref ? null : p.ref)}
+                    onClick={() => { setManaging(managing === p.ref ? null : p.ref); setEditing(null); }}
                   >
                     {managing === p.ref ? t('ui.close') : t('ui.manage')}
                   </button>
@@ -662,6 +697,46 @@ export function Partners({ me, opened, drill }) {
       </div>
 
       <Pager browse={browse} />
+
+      {editing && (
+        <div className="panel mt">
+          <div className="panelhead">
+            <div>
+              <h2>{rows.find((p) => p.ref === editing)?.name}</h2>
+              <p className="sub">{t('ui.correctingALiveAccount')}</p>
+            </div>
+            <button type="button" className="plain small" onClick={() => setEditing(null)}>
+              {t('ui.close')}
+            </button>
+          </div>
+
+          <Refusal>{denied}</Refusal>
+
+          <EditOnboarding
+            partner={rows.find((p) => p.ref === editing)}
+            busy={busy}
+            mayChangeWays={mayChangeWays}
+            onSave={async (body) => {
+              setBusy(true);
+              setDenied(null);
+              try {
+                await post(`/partners/${editing}`, body);
+                setNote(t('ui.changesSaved'));
+                setEditing(null);
+                reload();
+              } catch (err) {
+                // The route's own sentence — "a change to a live account
+                // needs a reason", "only the Sales Program Head changes
+                // engagements" — rather than a second wording invented here.
+                setDenied(err.message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onCancel={() => setEditing(null)}
+          />
+        </div>
+      )}
 
       {managing && (
         <ManageAccount
