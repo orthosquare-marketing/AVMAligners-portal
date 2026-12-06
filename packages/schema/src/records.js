@@ -810,8 +810,14 @@ export const PriceList = model('PriceList', 'price_lists', {
   state_changed_by: { type: String },
   state_reason: { type: String, default: null },
   name: { type: String, required: true },
-  customer_type: { type: String, required: true },
-  supply_type: { type: String, required: true },
+  // Which way of trading this list prices. Constrained as of 06-12-2026:
+  // it was a free string, and when `channel_partner` became `distributor`
+  // the live lists kept the old word, matched nothing, and every block sale
+  // was refused with "there is no live price list". Nothing complained at
+  // write time because nothing was checking — so the failure surfaced at
+  // the till, which is the worst place to find it.
+  customer_type: { type: String, required: true, enum: ENGAGEMENT_KINDS },
+  supply_type: { type: String, required: true, enum: ['full', 'phased'] },
   in_force_from: { type: Date, required: true, index: true },
   rates: { type: [Schema.Types.Mixed], default: [] },
   acknowledged_by: { type: [String], default: [] },

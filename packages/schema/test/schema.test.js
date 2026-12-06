@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { REGISTERS, LIFECYCLES } from '@avm/core';
+import { REGISTERS, LIFECYCLES, ENGAGEMENT_KINDS } from '@avm/core';
 import { ALL_REGISTERS, REGISTER_KEYS, AuditEvent, Approval, Receipt, InvoiceLine } from '../src/registers.js';
-import { ALL_RECORDS, Case, Invoice, User, Partner, Dentist, Machine, Batch } from '../src/records.js';
+import {
+  ALL_RECORDS, Case, Invoice, User, Partner, Dentist, Machine, Batch, PriceList,
+} from '../src/records.js';
 import { AppendOnlyError, STAMP, TRACE, softState } from '../src/common.js';
 
 // These run with no database. Mongoose middleware fires before the driver is
@@ -322,4 +324,43 @@ test('a chair says which way its account supplies it', () => {
   assert.ok(engagement, 'a dentist cannot say which way it is supplied');
   assert.deepEqual(engagement.enumValues.filter(Boolean), ['distributor', 'oem']);
   assert.equal(engagement.defaultValue, null);
+});
+
+test('a price list can only name a way of trading the portal knows', () => {
+  // Found the hard way on 06-12-2026. `customer_type` was a free string, so
+  // when `channel_partner` became `distributor` the live lists kept the old
+  // word. Nothing complained — the model validated whatever it held — and
+  // the sale route, which looks for `distributor`, matched nothing. No
+  // aligners could be sold to anybody, and the failure surfaced at the till
+  // with "there is no live price list".
+  //
+  // An enum makes that impossible rather than unlikely: a list carrying a
+  // word the portal does not use can no longer be saved at all.
+  const stale = new PriceList({
+    name: 'Channel partner — full supply 2026',
+    customer_type: 'channel_partner',
+    supply_type: 'full',
+    in_force_from: new Date('2026-08-08'),
+    created_by: 'u-01', updated_by: 'u-01',
+  });
+  const e = stale.validateSync();
+  assert.ok(e?.errors?.customer_type, 'the old umbrella word was accepted');
+
+  for (const kind of ENGAGEMENT_KINDS) {
+    const ok = new PriceList({
+      name: `${kind} — full supply`,
+      customer_type: kind,
+      supply_type: 'full',
+      in_force_from: new Date('2026-12-06'),
+      created_by: 'u-01', updated_by: 'u-01',
+    });
+    assert.equal(ok.validateSync()?.errors?.customer_type, undefined, kind);
+  }
+
+  // And the supply type, for the same reason.
+  const odd = new PriceList({
+    name: 'x', customer_type: 'distributor', supply_type: 'partial',
+    in_force_from: new Date(), created_by: 'u-01', updated_by: 'u-01',
+  });
+  assert.ok(odd.validateSync()?.errors?.supply_type);
 });
