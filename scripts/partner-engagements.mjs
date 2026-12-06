@@ -98,6 +98,65 @@ for (const p of rows) {
   });
 }
 
+
+/**
+ * And the price lists, which the first version of this script forgot.
+ *
+ * Found on 06-12-2026 by trying to sell one aligner on the live portal and
+ * being refused: "There is no live price list for a distributor on full
+ * supply, so these aligners have no price."
+ *
+ * The accounts had been moved to engagements; the lists had not. They still
+ * said `customer_type: 'channel_partner'`, the umbrella word from before the
+ * model changed, and the sale route looks for `distributor`. Nothing matched,
+ * so **no aligners could be sold to anybody** — and nothing complained,
+ * because `customer_type` was a free string that validated whatever it held.
+ * The failure surfaced at the till.
+ *
+ * The old umbrella is today's distributor: those lists priced aligners in our
+ * box with our brand on them. An OEM list is a different commercial document
+ * and is not invented here — an OEM partner goes on being refused, in words,
+ * until Accounts writes one, which is the honest answer.
+ *
+ * `customer_type` is now an enum on the model, so this cannot drift again.
+ */
+async function movePriceLists() {
+  const raw = mongoose.connection.collection('price_lists');
+  const stale = await raw.find({ customer_type: 'channel_partner' }).toArray();
+
+  if (!stale.length) {
+    console.log('\nPrice lists: none on the old customer type.');
+    return;
+  }
+
+  console.log(`\n${stale.length} price list(s) still on the old customer type:`);
+  for (const l of stale) {
+    console.log(`  ${String(l.name ?? l._id).padEnd(40)} channel_partner  →  distributor  (${l.state})`);
+  }
+
+  if (check) {
+    console.log('--check: nothing was changed.');
+    return;
+  }
+
+  const out = await raw.updateMany(
+    { customer_type: 'channel_partner' },
+    { $set: { customer_type: 'distributor' } },
+  );
+  console.log(`${out.modifiedCount} price list(s) moved. Aligners can be sold to a distributor again.`);
+
+  // Read back through the model, which now holds the enum.
+  const bad2 = [];
+  for (const l of stale) {
+    const doc = await ALL_RECORDS.PriceList.findById(l._id);
+    const err = doc?.validateSync();
+    if (err) bad2.push(`${l.name}: ${err.message}`);
+  }
+  console.log(bad2.length
+    ? `STILL REFUSED BY THE SCHEMA:\n  ${bad2.join('\n  ')}`
+    : 'All of them validate against the model.');
+}
+
 if (!plan.length) {
   console.log(`${rows.length} accounts, all already on the engagements model. Nothing to do.`);
   await mongoose.disconnect();
@@ -154,6 +213,8 @@ for (const row of plan) {
 console.log(bad.length
   ? `\nSTILL REFUSED BY THE SCHEMA:\n  ${bad.join('\n  ')}`
   : 'All of them validate against the model.');
+
+await movePriceLists();
 
 await mongoose.disconnect();
 process.exit(bad.length ? 1 : 0);

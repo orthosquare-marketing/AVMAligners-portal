@@ -17,6 +17,7 @@ import { z } from 'zod';
 
 import {
   makeRef, seqKey, balanceOf, CREDIT_KINDS, NEEDS_REASON, ALIGNER, priceBlock, SETTINGS,
+  lineIsSound,
   ENGAGEMENT_KINDS, engagementsOf, engagementOf,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
@@ -134,7 +135,7 @@ async function invoiceForBlock(req, { partner, priced, now }) {
   // What it does name is the rate per aligner and the list rate it came off,
   // so an invoice disputed in March can be explained by pointing at the
   // price list that was live in December.
-  await req.db.insert('invoice_lines', {
+  const line = {
     at: now,
     invoice_ref: ref,
     partner_id: String(partner._id),
@@ -159,7 +160,16 @@ async function invoiceForBlock(req, { partner, priced, now }) {
     actor_name: req.user.name,
     created_by: req.user.id,
     release: req.release,
-  });
+  };
+
+  // An aligner is billed off a price list and the line has to name it, so
+  // that an invoice disputed in March can be settled by pointing at the list
+  // that was live in December. Checked before the row is written, because a
+  // register row stands for ever.
+  const sound = lineIsSound(line);
+  if (!sound.ok) throw new Error(sound.reason);
+
+  await req.db.insert('invoice_lines', line);
 
   await req.audit('invoice.raise', 'invoice', ref, {
     after: {

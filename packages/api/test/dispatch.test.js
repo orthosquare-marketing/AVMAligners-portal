@@ -17,9 +17,7 @@ async function packWithPhoto(app, box, extra = {}) {
   });
 }
 
-const seed = () => portal({
-  outOfPhase: [],
-  seed: {
+const DISPATCH_SEED = {
     ...SEED,
     quality_results: [
       { _id: 'q-1', set_id: 'S-1', result: 'pass', case_id: 'c-869', batch_id: 'bt-1',
@@ -39,8 +37,9 @@ const seed = () => portal({
         station: 'trim-1', training_records: [],
         created_at: new Date('2026-11-20'), created_by: 'u-13' },
     ],
-  },
-});
+};
+
+const seed = () => portal({ outOfPhase: [], seed: DISPATCH_SEED });
 
 const makeBox = (app, caseId = 'c-869') => call(app, 'POST', '/api/boxes', {
   as: 'dispatch',
@@ -332,4 +331,141 @@ test('training records are kept against the version', async () => {
   assert.equal(doc.training_records.length, 1);
   assert.equal(doc.training_records[0].user_id, 'u-14');
   assert.equal(doc.training_records[0].recorded_by, 'u-15');
+});
+
+// --- what the box costs them ----------------------------------------------
+//
+// Added 06-12-2026 with Gaurav's figure: ₹100 on every custom-branded box.
+// Billed at hand-over, because that is the first moment the box has
+// certainly gone — a box closed and then unpacked has cost us the print run,
+// but billing for a box that never left is a line a partner telephones about
+// and rightly.
+//
+// The harness carries no partner rows of its own, so these bring their own:
+// the charge is a question about the account and the chair, and neither can
+// be asked of a portal with no accounts in it.
+
+const withAccounts = (engagements) => portal({
+  outOfPhase: [],
+  seed: {
+    ...DISPATCH_SEED,
+    partners: [
+      { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
+        engagements, territory: 'South', city: 'Chennai', state: 'live',
+        created_at: new Date('2026-11-01'), created_by: 'u-05' },
+    ],
+    // An approved kit, because a printed or custom box is refused without
+    // one long before anybody bills for it. Writing these tests found that
+    // guard the hard way: the box simply would not be made.
+    brand_kits: [
+      { _id: 'bk-1', partner_id: 'p-coastal', version: 1, state: 'approved',
+        brand_name: 'Coastal Clear', support_contact: '+91 90000 11111',
+        text_lines: ['Chennai'], approver_name: 'Ms. Coastal Owner',
+        approved_at: new Date('2026-11-10'), approved_by: 'u-02',
+        rights_declared_at: new Date('2026-11-01'),
+        created_at: new Date('2026-11-01'), created_by: 'u-07' },
+    ],
+  },
+});
+
+const boxLines = (store) => (store._data.invoice_lines ?? [])
+  .filter((l) => l.product === 'brand_box');
+
+async function handOver(app) {
+  const ref = await closedBox(app);
+  const r = await call(app, 'POST', '/api/consignments', {
+    as: 'dispatch',
+    body: { box_ref: ref, courier: 'Bluedart', waybill: `BD${Date.now() % 100000}` },
+  });
+  return { ref, status: r.status, body: r.body };
+}
+
+test('a custom-branded box is charged at hand-over', async () => {
+  const { app, store } = withAccounts([{ kind: 'oem', box_level: 'custom' }]);
+  const out = await handOver(app);
+  assert.equal(out.status, 201, JSON.stringify(out.body));
+
+  const lines = boxLines(store);
+  assert.equal(lines.length, 1, 'one box, one charge');
+  assert.equal(lines[0].amount_paise, 10000, '₹100');
+  assert.equal(lines[0].partner_id, 'p-coastal');
+  // It names the case, so a partner asking what the ₹100 is for is answered
+  // by the bill rather than by a telephone call to us.
+  assert.equal(lines[0].case_ref, 'AVM-2026-0869');
+
+  const invoice = (store._data.invoices ?? []).find((i) => i.ref === lines[0].invoice_ref);
+  assert.equal(invoice.total_paise, 11800, '₹100 plus 18%');
+});
+
+test('a distributor box carries our brand and no charge', async () => {
+  const { app, store } = withAccounts([{ kind: 'distributor' }]);
+  const out = await handOver(app);
+  assert.equal(out.status, 201, JSON.stringify(out.body));
+  assert.equal(boxLines(store).length, 0);
+});
+
+test('a plain white box is not charged either', async () => {
+  // Of the three ways it was the third Gaurav put a price on. A plain box
+  // carries nothing of theirs, so there is nothing to charge for.
+  const { app, store } = withAccounts([{ kind: 'oem', box_level: 'plain' }]);
+  const out = await handOver(app);
+  assert.equal(out.status, 201, JSON.stringify(out.body));
+  assert.equal(boxLines(store).length, 0);
+});
+
+test('a box still goes out when its charge cannot be raised', async () => {
+  // The box has left the building. A billing failure must not turn that into
+  // an error the dispatcher retries, because retrying a hand-over is how a
+  // second consignment gets created for one box.
+  const { app, store } = withAccounts([{ kind: 'oem', box_level: 'custom' }]);
+  const realInsert = store.insert.bind(store);
+  store.insert = async (collection, row) => {
+    if (collection === 'invoices') throw new Error('the ledger is unreachable');
+    return realInsert(collection, row);
+  };
+
+  const out = await handOver(app);
+  assert.equal(out.status, 201, 'the hand-over still succeeded');
+  assert.equal(store._data.boxes.find((b) => b.ref === out.ref).state, 'handed_over');
+  store.insert = realInsert;
+
+  // And it is said out loud rather than swallowed, so somebody can find the
+  // charge that was missed.
+  const said = (store._data.audit_events ?? []).some((a) => a.action === 'invoice.failed');
+  assert.ok(said, 'the failure left no trace');
+});
+
+test('a part dispatch is charged per box, not per case', async () => {
+  // Gaurav, 06-12-2026, asked directly: "if they are making a part dispatch
+  // order also, in that scenario also we'll be charging 100 rupees per
+  // aligner box." So a case sent in three shipments is three charges.
+  //
+  // It already works that way, because the charge hangs off the box's
+  // hand-over rather than off the case — but a requirement somebody stated
+  // out loud deserves a check that would fail if the charge ever moved onto
+  // the case.
+  const { app, store } = withAccounts([{ kind: 'oem', box_level: 'custom' }]);
+
+  for (const [from, to] of [[1, 6], [7, 12], [13, 18]]) {
+    const box = await call(app, 'POST', '/api/boxes', {
+      as: 'dispatch',
+      body: { case_id: 'c-869', set_from: from, set_to: to, packaging_type: 'standard' },
+    });
+    assert.equal(box.status, 201, JSON.stringify(box.body));
+    await packWithPhoto(app, box, { weight_grams: 120 });
+    await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+      as: 'dispatch', body: { to: 'closed' },
+    });
+    const sent = await call(app, 'POST', '/api/consignments', {
+      as: 'dispatch',
+      body: { box_ref: box.body.ref, courier: 'Bluedart', waybill: `BD9000${from}` },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  }
+
+  const lines = boxLines(store);
+  assert.equal(lines.length, 3, 'three part shipments, three charges');
+  assert.equal(lines.reduce((sum, l) => sum + l.amount_paise, 0), 30000, '₹300 in all');
+  // All three against the one case, so the bill reads as what it is.
+  assert.ok(lines.every((l) => l.case_ref === 'AVM-2026-0869'));
 });

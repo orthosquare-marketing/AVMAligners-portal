@@ -181,3 +181,37 @@ export function priceBlock({
     tax_rate,
   };
 }
+
+/**
+ * Is this invoice line one that may be written?
+ *
+ * One rule, and it is about evidence. Until 06-12-2026 the register itself
+ * required a price list on every line, which was right for everything it
+ * then held: every line was an aligner, and an aligner's rate has to be
+ * explainable months later by pointing at the list that was live on the day.
+ *
+ * Then the branding charges arrived — a fixed template fee and a fixed
+ * per-box charge, both settings and neither on any list — and the choice was
+ * to invent a price list for them or to let the requirement go. Letting it
+ * go everywhere would have quietly allowed an aligner billed at a rate
+ * nothing explains, which is the dispute this portal exists to be able to
+ * settle. So the requirement moved here, where it can say *which* lines it
+ * applies to.
+ *
+ * A line priced off a list must name it. A line that is a fixed charge must
+ * not, because naming one would be naming a document that does not carry the
+ * figure.
+ */
+export function lineIsSound(line) {
+  const named = Boolean(line?.price_list_id);
+
+  if (line?.product === ALIGNER) {
+    return named
+      ? allow()
+      : deny(CODES.GUARD, 'An aligner is billed off a price list, and the line has to name it.');
+  }
+
+  return named
+    ? deny(CODES.GUARD, `${line?.product ?? 'This charge'} is a fixed figure, not a price-list rate.`)
+    : allow();
+}
