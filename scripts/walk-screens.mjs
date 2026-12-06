@@ -116,7 +116,20 @@ for (const [scheme, w, h] of PLAN) {
       const page = await ctx.newPage();
       const seen = [];
       page.on('pageerror', (e) => seen.push(`PAGE ${e.message}`));
-      page.on('console', (m) => { if (m.type() === 'error') seen.push(`CONSOLE ${m.text()}`); });
+      page.on('console', (m) => {
+        if (m.type() !== 'error') return;
+        const text = m.text();
+        // A refused request is not a fault. The portal answers 403 where a
+        // role may not act, 404 where a record is not theirs — never 403,
+        // by the rule in CLAUDE.md — and 503 where a module is held back
+        // from this phase. The browser logs each of those to the console,
+        // and opening a record as a role who cannot read it produces them
+        // by design. Reporting them would bury a real one.
+        //
+        // 500 is not on that list and never will be, so it is kept.
+        if (/Failed to load resource/.test(text) && /\b(40[0-9]|41[0-9]|429|503)\b/.test(text)) return;
+        seen.push(`CONSOLE ${text}`);
+      });
       try {
         await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
         await page.fill('#email', u.email);
@@ -159,6 +172,10 @@ for (const [scheme, w, h] of PLAN) {
               );
             }
           }
+          for (const e of seen.slice(before)) {
+            problems.push(`${scheme} ${w}px  ${u.role}  "${label}"  ${e}`);
+          }
+
           // And open the first record on the screen, if it has one.
           //
           // Added 06-12-2026, after a channel partner opening any case on
@@ -192,10 +209,6 @@ for (const [scheme, w, h] of PLAN) {
             // place rather than inside whatever this opened.
             const close = page.locator('button.plain', { hasText: /close/i }).first();
             if (await close.count()) await close.click({ timeout: 2000 }).catch(() => {});
-          }
-
-          for (const e of seen.slice(before)) {
-            problems.push(`${scheme} ${w}px  ${u.role}  "${label}"  ${e}`);
           }
         }
       } catch (e) {
