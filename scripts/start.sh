@@ -27,6 +27,8 @@
 #   oemboxes     split the OEM price lists by box way, at Gaurav's premium —
 #            without it every sale to an OEM partner is refused, because the
 #            till looks for the list matching the account's own box way
+#   fillproducts put every product on every live price list, at ₹1 where it
+#            is missing — a product not on a list cannot be sold at all
 #
 # The seeding never stops the portal from starting. A portal that will not
 # come up because its sample data failed is a worse outcome than a portal
@@ -114,6 +116,19 @@ elif [ "$SEED_DEMO" = "oemboxes" ]; then
   echo "SEED_DEMO=oemboxes — splitting the OEM price lists by box way."
   node scripts/oem-box-prices.mjs --check || echo "The check did not finish. Carrying on."
   node scripts/oem-box-prices.mjs || echo "The split did not finish. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "fillproducts" ]; then
+  # A list written before 06-12-2026 carries one rate — the aligner — because
+  # that was the only thing a price list held. A product missing from a list
+  # cannot be sold off it at all, and the only sign is a sale refused with
+  # "treatment_plan is not on price list Distributor — full supply 2026", long
+  # after anybody remembers why.
+  #
+  # Adds what is missing at ₹1, the placeholder Gaurav asked for, and changes
+  # no rate that already exists.
+  echo "SEED_DEMO=fillproducts — putting every product on every live price list."
+  node scripts/fill-price-list-products.mjs --check || echo "The check did not finish. Carrying on."
+  node scripts/fill-price-list-products.mjs || echo "The fill did not finish. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
 elif [ "$SEED_DEMO" = "remove" ]; then
   echo "SEED_DEMO=remove — taking the sample data out before starting."
