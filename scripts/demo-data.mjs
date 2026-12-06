@@ -150,7 +150,32 @@ if (removing) {
     gone += out.deletedCount;
   }
   console.log(`\n  ${gone} records removed.`);
-  console.log('  Register rows stay: they are append-only and always were.\n');
+
+  // The demo script's own register rows go too, and this took a defect to
+  // learn. They used to stay, on the reasoning that a register row stands
+  // whatever fails after it — which is the rule, and it is about the running
+  // portal, where a row is the evidence of something that really happened.
+  //
+  // What it produced here: --clean removed the invoices and left their R09
+  // lines, then the re-seed recreated the same invoices under the same
+  // references, because the references are generated from a fixed sequence
+  // and not from what is in the database. Every re-seed appended another
+  // line to each. By 06-12-2026 a channel partner reading INV-2026-9444 on
+  // the live portal saw a total of ₹19,700 above six lines adding to
+  // ₹1,14,600, and had no way to know which figure to believe.
+  //
+  // So: deleted through the driver, because the model refuses a delete and
+  // rightly so, and only the rows this script wrote — `created_by: 'demo'`,
+  // in the demo database's own registers. A row any part of the portal wrote
+  // is not this script's to remove and is not matched here.
+  let regGone = 0;
+  for (const [key, M] of Object.entries(REG)) {
+    const raw = M.db.collection(M.collection.name);
+    const out = await raw.deleteMany({ created_by: MARK });
+    if (out.deletedCount) console.log(`  ${String(out.deletedCount).padStart(4)}  ${key} ${M.collection.name}`);
+    regGone += out.deletedCount;
+  }
+  console.log(`  ${regGone} demo register rows removed. Rows written by the portal stay.\n`);
   await mongoose.disconnect();
   process.exit(0);
 }
@@ -268,6 +293,40 @@ async function tallies(built = null) {
   made-up string. They cannot be removed — the registers are append-only —
   and they are not judged here.
 `);
+    }
+  }
+
+  // An invoice says what it is for, and its lines say the same thing in
+  // detail. The two have to agree.
+  //
+  // Found on the live portal on 06-12-2026, as a channel partner: INV-2026-
+  // 9444 showed a total of ₹19,700 above six lines adding to ₹1,14,600. The
+  // cause was this script — --clean removed the invoices and left their R09
+  // lines, and the re-seed recreated the same references and appended
+  // another line to each. The clean now sweeps its own register rows, and
+  // this is the check that would have caught it: a demo invoice whose lines
+  // do not add up to its total fails the tally, so the next compounding bug
+  // is found here rather than by somebody who has been asked to pay it.
+  //
+  // Skipped under --check, which runs on records built in memory and has no
+  // register rows to compare.
+  if (!built) {
+    const [bills, billLines] = await Promise.all([
+      ALL_RECORDS.Invoice.find(mine, { ref: 1, total_paise: 1 }).lean(),
+      REG.R09.find(mine, { invoice_ref: 1, amount_paise: 1 }).lean(),
+    ]);
+    const summed = new Map();
+    for (const l of billLines) {
+      const key = String(l.invoice_ref);
+      summed.set(key, (summed.get(key) ?? 0) + (l.amount_paise ?? 0));
+    }
+    for (const b of bills) {
+      const lines = summed.get(String(b.ref));
+      if (lines === undefined) {
+        wrong.push(`${b.ref}: an invoice with no lines`);
+      } else if (lines !== (b.total_paise ?? 0)) {
+        wrong.push(`${b.ref}: its lines add up to ${lines} paise, the invoice says ${b.total_paise}`);
+      }
     }
   }
 
@@ -1023,7 +1082,6 @@ const cases = await add(ALL_RECORDS.Case, patients.map((patient, i) => {
       extractions: i % 7 === 0 ? ['14', '24'] : [],
     },
     planner_id: ['created', 'records_complete'].includes(state) ? null : whoIs('planner', 'demo-planner'),
-    cost_paise: rupees(18500 + (i % 4) * 1200),
     needed_by: day(-(10 + (i % 20))),
     case_id: null,
     ...lived(state, at), ...stamp(at),
@@ -1472,9 +1530,19 @@ made['r08_tracking_events'] = consignments.length * 3;
 
 // --- money ----------------------------------------------------------------
 
+// What each case is worth, kept here in the script and not on the case.
+//
+// The case used to carry `cost_paise`, which nothing in the portal ever
+// read — the figure a person sees is counted from the invoice lines in R09,
+// which is where the money is. So the seed decides the price when it raises
+// the invoice, and the case record says nothing about money at all. The
+// spread is kept the same (₹18,500 up in ₹1,200 steps) so the sample data
+// still looks like a business rather than one price repeated.
+const priceOf = (c) => rupees(18500 + (Number(String(c.ref ?? '').slice(-2)) % 4) * 1200);
+
 const invoices = await add(ALL_RECORDS.Invoice, shipped.map((c, i) => {
   const at = new Date(c.created_at.getTime() + 14 * 86400000);
-  const total = c.cost_paise ?? rupees(18500);
+  const total = priceOf(c);
   const paid = i % 3 === 0 ? 0 : (i % 3 === 1 ? Math.round(total / 2) : total);
   return {
     ref: makeRef('invoice', seq(441 + i), { year: 2026 }),
@@ -1494,7 +1562,11 @@ for (const inv of invoices) {
     at: inv.created_at,
     invoice_ref: inv.ref,
     partner_id: inv.partner_id,
-    case_id: inv.case_id,
+    // `case_ref`, which is the field R09 declares. This said `case_id`
+    // until 06-12-2026 and mongoose dropped it silently on every row, so
+    // every demo invoice line named no case at all — which is how a case's
+    // billed figure could be counted from these rows and come back empty.
+    case_ref: shipped.find((c) => String(c._id) === String(inv.case_id))?.ref ?? null,
     // Which price list the rate came from, and the date it came into force.
     // An invoice line that cannot say where its rate came from is an invoice
     // line nobody can defend in a dispute.
@@ -1685,9 +1757,13 @@ for (const [name, n] of Object.entries(made).sort()) {
   console.log(`  ${String(n).padStart(4)}  ${name}`);
 }
 console.log(`
-  Every operational record is stamped created_by: "${MARK}" and comes out
-  again with --remove. The register rows do not: they are append-only, which
-  is the point of them.
+  Every record this script writes is stamped created_by: "${MARK}" and comes
+  out again with --remove, the register rows included. They are append-only
+  to the portal, which is the point of them — but a seed that leaves its own
+  register rows behind while its invoices are recreated under the same
+  references appends another line to each on every run, and that is how a
+  live invoice came to show six lines adding to six times its total.
+  Rows written by the portal itself are never touched.
 `);
 
 // Does what was just built add up? Under --check nothing was written, so

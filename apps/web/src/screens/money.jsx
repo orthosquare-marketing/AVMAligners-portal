@@ -21,7 +21,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Table, state, useRows, WhoseTurn } from '../common.jsx';
 
 /** Moves the invoice lifecycle allows, by role. */
 const INVOICE_MOVES = {
@@ -37,6 +37,18 @@ const INVOICE_MOVES = {
 /** What an invoice still owes: what it is for, less what has been paid
  *  against it. Kept in one place so no screen works it out differently. */
 const owed = (invoice) => (invoice?.total_paise ?? 0) - (invoice?.paid_paise ?? 0);
+
+/** What the lines on an invoice actually add up to.
+ *
+ *  Counted rather than trusted, after 06-12-2026: INV-2026-9444 showed a
+ *  total of ₹19,700 above six lines adding to ₹1,14,600, and the screen
+ *  printed both without a word. The cause was a re-seed appending lines to
+ *  invoices it recreated under the same reference, which is a demo-data
+ *  fault — but a money document whose lines contradict its total is a thing
+ *  a partner must never be asked to pay on faith, whatever caused it. So the
+ *  sum is taken here and the two are held against each other on screen. */
+const linesTotal = (invoice) =>
+  (invoice?.lines ?? []).reduce((sum, l) => sum + (l?.amount_paise ?? 0), 0);
 
 function useCaseRefs(me) {
   // Inventory, the operator, purchase and quality all reach screens that
@@ -325,6 +337,7 @@ export function Invoices({ me }) {
           <OneInvoice
             invoice={rows.find((i) => i.ref === open)}
             role={role}
+            me={me}
             caseRef={caseRef}
             onChanged={(message) => { setNote(message); reload(); }}
             onClose={() => setOpen(null)}
@@ -557,7 +570,7 @@ function RecordPayment({ invoices, onDone, onCancel }) {
 }
 
 /** One invoice: its lines, what it is owed, and the moves it allows. */
-function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
+function OneInvoice({ invoice, role, me, caseRef, onChanged, onClose }) {
   const i = invoice;
   const [full, setFull] = useState(null);
   const [refusal, setRefusal] = useState(null);
@@ -573,6 +586,27 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
 
   const shown = full ?? i;
   const moves = (INVOICE_MOVES[shown?.state] ?? []).filter((m) => m.roles.includes(role));
+
+  // The lines against the total. `full` carries the lines; the row in the
+  // list does not, so until the fetch lands there is nothing to compare and
+  // nothing is claimed.
+  const lines = linesTotal(full);
+  const mismatch = Boolean(full?.lines?.length) && lines !== (full?.total_paise ?? 0);
+
+  // Who may pay: whoever owes it. The route authorises this on money:read
+  // and scope decides which invoices that reaches, so the control is drawn
+  // for the state and the balance, not for a list of roles.
+  const canPay = owed(shown) > 0
+    && !['paid', 'cancelled'].includes(shown?.state)
+    && (shown?.state !== 'raised' && shown?.state !== 'filed');
+
+  const payNow = () => act(async () => {
+    const link = await post(`/invoices/${shown.ref}/pay-link`, {});
+    // Opened rather than fetched into the page: the payment happens at
+    // Razorpay, under their name, and a card number must never pass through
+    // a screen of ours.
+    if (link?.url) window.open(link.url, '_blank', 'noopener');
+  }, t('ui.payPageOpen'));
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -612,6 +646,13 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
 
       <div className="step mt">
         <h3>{t('ui.whatIsOnIt')}</h3>
+        {mismatch && (
+          <p className="alert">
+            {t('ui.linesDoNotAdd')
+              .replace('{lines}', formatMoney(lines))
+              .replace('{total}', formatMoney(shown?.total_paise ?? 0))}
+          </p>
+        )}
         <Table head={[
           { label: 'Product' }, { label: 'Quantity' }, { label: 'Rate' },
           { label: 'Discount' }, { label: 'Amount' },
@@ -626,6 +667,11 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
             </tr>
           ))}
         </Table>
+        {full?.lines?.length > 0 && (
+          <p className={mismatch ? 'alert' : 'hint'}>
+            {t('ui.linesAddUpTo')} {formatMoney(lines)}
+          </p>
+        )}
         {shown?.price_list_name && (
           <p className="hint">{t('ui.pricedFrom')} {shown.price_list_name}</p>
         )}
@@ -655,7 +701,27 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
 
       <div className="step mt">
         <h3>{t('ui.whatNext')}</h3>
-        {moves.length === 0 && <p className="hint">{t('ui.waitingOnSomebodyElse')}</p>}
+        {/* Read off the invoice's own state, not off whether this role has a
+            button. At `sent` the only thing anybody is waiting for is the
+            payment, and the payer has no state move — so the old inference
+            told the one person who owed the money that it was somebody
+            else's turn. The control that discharges the turn sits under the
+            sentence that asks for it. */}
+        <WhoseTurn
+          entity="invoice"
+          row={shown}
+          me={me}
+          extra={canPay ? (
+            <div className="row">
+              <button type="button" disabled={busy || mismatch} onClick={payNow}>
+                {t('ui.payNow')} — {formatMoney(owed(shown))}
+              </button>
+              {mismatch && <span className="hint">{t('ui.linesDoNotAdd')
+                .replace('{lines}', formatMoney(lines))
+                .replace('{total}', formatMoney(shown?.total_paise ?? 0))}</span>}
+            </div>
+          ) : null}
+        />
         <div className="row">
           {moves.filter((m) => !m.needsEinvoice).map((m) => (
             <button

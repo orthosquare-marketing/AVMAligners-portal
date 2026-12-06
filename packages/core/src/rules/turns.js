@@ -371,3 +371,47 @@ export function chaseFor(turn, { now = new Date() } = {}) {
       : [...turn.holders],
   };
 }
+
+/**
+ * The words that name who holds a turn.
+ *
+ * Added 06-12-2026, walking the portal as a channel partner. A record's
+ * panel said *"This case is waiting on somebody else. Nothing here is yours
+ * to move."* — inferred from there being no button, which is not the same
+ * question. It sat directly under "Nothing is made until you do.", so the
+ * screen contradicted itself on one page, and on a case the partner was in
+ * fact waiting on nobody but themselves.
+ *
+ * A turn already knows who holds it. What it does not have is a way to say
+ * so in a person's own language, because a holder is `rel:dentist_id` or
+ * `role:accounts` and neither is a sentence. This maps each holder to a key
+ * the ten-language table already has, so a screen can say *"Waiting on the
+ * treating dentist"* and name the act as well.
+ *
+ * The relationship fields map to the role that fills them — the case's
+ * dentist is a treating dentist — because the person reading wants to know
+ * which chair or which desk, not which column. `owner_id` is the one that
+ * cannot: a non-conformance is owned by whoever was given it, of any role,
+ * so it gets a word of its own.
+ */
+const HOLDER_WORDS = {
+  'rel:dentist_id': 'role.dentist',
+  'rel:planner_id': 'role.planner',
+  'rel:partner_id': 'role.partner',
+  'rel:owner_id': 'ui.whoeverHasIt',
+  'self:_id': 'role.partner',
+};
+
+export function holderWords(turn) {
+  const out = [];
+  for (const holder of turn?.holders ?? []) {
+    const key = HOLDER_WORDS[holder]
+      ?? (holder.startsWith('role:') ? `role.${holder.slice(5)}` : null);
+    // An unmapped holder is left out rather than printed raw: a screen
+    // saying "waiting on rel:foo_id" is worse than one saying only what
+    // needs doing. The test below holds every holder in TURNS against this
+    // map, so an unmapped one is a failing suite and not a silent gap.
+    if (key && !out.includes(key)) out.push(key);
+  }
+  return out;
+}

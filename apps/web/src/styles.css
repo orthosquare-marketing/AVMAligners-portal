@@ -1728,3 +1728,31 @@ button.link:hover { text-decoration: underline; background: var(--indigo-pale); 
   .searchbox { max-width: none; }
   .pager { justify-content: space-between; }
 }
+
+/* A figure that contradicts another figure, or a turn that has run late.
+ *
+ * Not `.warn`, which is already a modifier on a tile and a queue row and
+ * sets the colour on their children; this is the paragraph itself. It is
+ * given a rule and a ground rather than red text alone, because the one
+ * place it is used so far — an invoice whose lines do not add up to its
+ * total — is a thing somebody must not read past. */
+.alert {
+  color: var(--red);
+  background: var(--red-pale);
+  border-left: 3px solid var(--red);
+  padding: 8px 12px;
+  margin: 8px 0;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+/* The references on a queue line: which records, not only how many. */
+.card.waiting .refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-basis: 100%;
+  margin: 2px 0 0;
+}
+.card.waiting .refs button.link { font-size: 12px; padding: 2px 4px; }

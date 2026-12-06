@@ -147,7 +147,27 @@ export function invoiceRoutes() {
    * already issued, and so a partner reading their own invoice can see it
    * without anybody sending it to them.
    */
-  r.post('/:ref/pay-link', authorize('money', 'create'), async (req, res, next) => {
+  /**
+   * A payment link for an invoice.
+   *
+   * Authorised on **read**, not create, and that is the point. This asked
+   * for `money:create` until 06-12-2026, which a channel partner does not
+   * have — "Channel Partner may only read money" — so the one person who
+   * actually owes the money could not raise a link to pay it. The portal
+   * chased them with "Pay the invoice" on their own screen and gave them no
+   * control to do it with.
+   *
+   * Asking for a link to settle your own invoice is not creating anything
+   * in the money book: it writes no ledger row, raises no invoice, and
+   * changes no figure. The money moves when Razorpay says it did, through
+   * the webhook, which is where the payment is actually recorded. This is
+   * the same shape as `authorizeMove`: an act that belongs to somebody who
+   * does not own the book it touches.
+   *
+   * Scope still does the rest — `req.scoped` means a partner reaches their
+   * own invoices and nobody else's.
+   */
+  r.post('/:ref/pay-link', authorize('money', 'read'), async (req, res, next) => {
     try {
       const gateway = req.app.locals.razorpay;
       if (!gateway?.configured()) {

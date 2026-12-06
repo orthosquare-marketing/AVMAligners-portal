@@ -28,7 +28,7 @@ import {
 } from '@avm/core';
 import {
   Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
-  canReach, state, useBrowse, useRows,
+  canReach, state, useBrowse, useRows, WhoseTurn,
 } from '../common.jsx';
 import { PlanFilm } from './plans.jsx';
 
@@ -210,6 +210,7 @@ export function Cases({ me, opened, drill }) {
             theCase={rows.find((c) => c._id === open)}
             patientName={nameOf(rows.find((c) => c._id === open) ?? {})}
             role={role}
+            me={me}
             onChanged={(message) => { setNote(message); reload(); }}
             onClose={() => setOpen(null)}
           />
@@ -781,7 +782,7 @@ function CaseFiles({ caseId, role, onChanged }) {
  * refuse: an empty block, or no sets named. A control that would be refused
  * is a control that should not be pressable.
  */
-function ReleaseSets({ theCase, role, onChanged }) {
+function ReleaseSets({ theCase, role, me, onChanged }) {
   const [block, setBlock] = useState(null);
   const [range, setRange] = useState({ arch: 'both', set_from: '', set_to: '' });
   const [refusal, setRefusal] = useState(null);
@@ -796,6 +797,32 @@ function ReleaseSets({ theCase, role, onChanged }) {
   const accounts = useRows(mine ? '/partners?limit=2' : null);
   const partnerRef = accounts.rows?.[0]?.ref ?? null;
 
+  // What the plan calls for.
+  //
+  // This form asked FROM SET and TO SET of a partner who had no way to know
+  // the answer: the numbers are on the approved plan, on another screen, and
+  // walking the portal as a channel partner on 06-12-2026 there was nothing
+  // on this one to say whether the case was eighteen sets or thirty. A form
+  // that asks a question it could answer itself is a form people guess at,
+  // and a guess here releases the wrong aligners against a paid block.
+  //
+  // Read through the drill-down the list already supports, so no database id
+  // is handled. A partner who cannot read plans gets nothing and the hint
+  // below says so rather than leaving the fields bare.
+  const plans = useRows(
+    mine && ready && theCase?.ref && canReach(me, 'M12')
+      ? `/plans?case=${encodeURIComponent(theCase.ref)}&limit=5`
+      : null,
+  );
+  const plan = (plans.rows ?? []).find((p) => p.state === 'approved')
+    ?? (plans.rows ?? [])[0] ?? null;
+  const upper = plan?.upper_count ?? null;
+  const lower = plan?.lower_count ?? null;
+  // The longest arch is the number of sets, because a set is a pair and the
+  // shorter arch simply stops. Releasing to the upper count on a case whose
+  // lower is shorter is the normal shape of the end of treatment.
+  const calls = Math.max(upper ?? 0, lower ?? 0) || null;
+
   useEffect(() => {
     if (!mine || !ready || !partnerRef) return;
     let gone = false;
@@ -804,6 +831,16 @@ function ReleaseSets({ theCase, role, onChanged }) {
       .catch((err) => { if (!gone) setRefusal(err.message); });
     return () => { gone = true; };
   }, [mine, ready, partnerRef, theCase?.state]);
+
+  // Offered, not imposed: the next unreleased set through the end of the
+  // plan, which is what a partner asks for nine times in ten. It fills only
+  // while both fields are empty, so it never overwrites typing.
+  useEffect(() => {
+    if (!calls) return;
+    setRange((r) => (r.set_from === '' && r.set_to === ''
+      ? { ...r, set_from: String(Math.min(releasedTo + 1, calls)), set_to: String(calls) }
+      : r));
+  }, [calls, releasedTo]);
 
   if (!mine || !ready) return null;
 
@@ -818,6 +855,10 @@ function ReleaseSets({ theCase, role, onChanged }) {
   const already = (block?.rows ?? []).filter(
     (r) => r.kind === 'consumed' && r.case_ref === theCase?.ref,
   );
+  // How far this case has got. Counted from the rows rather than kept
+  // anywhere, so it cannot disagree with the register it came from.
+  const releasedTo = already.reduce((n, r) => Math.max(n, Number(r.set_to) || 0), 0);
+  const past = calls && to > calls;
 
   const send = async () => {
     setBusy(true);
@@ -845,10 +886,28 @@ function ReleaseSets({ theCase, role, onChanged }) {
 
       <dl className="facts">
         <div><dt>{t('col.leftInBlock')}</dt><dd><b>{left}</b></dd></div>
+        {calls && (
+          <div>
+            <dt>{t('ui.planCallsFor')}</dt>
+            <dd>
+              {calls} {t('col.sets').toLowerCase()}
+              <span className="hint"> · {upper ?? '—'} / {lower ?? '—'} {t('ui.upperOverLower')}</span>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('col.sets')}</dt>
+          <dd>
+            {releasedTo > 0
+              ? t('ui.releasedUpTo').replace('{n}', releasedTo)
+              : t('ui.nothingReleasedYet')}
+          </dd>
+        </div>
         {wants > 0 && (
           <div><dt>{t('col.aligners')}</dt><dd>{wants}</dd></div>
         )}
       </dl>
+      {!calls && <p className="hint">{t('ui.planNotReadable')}</p>}
 
       <div className="formrow">
         <Field label={t('col.arch')} htmlFor="rel-arch">
@@ -864,13 +923,13 @@ function ReleaseSets({ theCase, role, onChanged }) {
         </Field>
         <Field label={t('col.setFrom')} htmlFor="rel-from">
           <input
-            id="rel-from" type="number" min="1" value={range.set_from}
+            id="rel-from" type="number" min="1" max={calls ?? undefined} value={range.set_from}
             onChange={(e) => setRange({ ...range, set_from: e.target.value })}
           />
         </Field>
         <Field label={t('col.setTo')} htmlFor="rel-to">
           <input
-            id="rel-to" type="number" min="1" value={range.set_to}
+            id="rel-to" type="number" min="1" max={calls ?? undefined} value={range.set_to}
             onChange={(e) => setRange({ ...range, set_to: e.target.value })}
           />
         </Field>
@@ -885,6 +944,12 @@ function ReleaseSets({ theCase, role, onChanged }) {
           <span className="hint">
             {t('ui.shortBy')} {wants - left}
           </span>
+        )}
+        {/* Said, not blocked. The server decides what a plan allows; this
+            is the partner finding out before they press rather than after,
+            which is the rule about a control the server would refuse. */}
+        {past && (
+          <span className="hint">{t('ui.pastThePlan').replace('{n}', calls)}</span>
         )}
       </div>
 
@@ -1014,7 +1079,7 @@ function CaseTimeline({ caseRef, onShowRecords }) {
   );
 }
 
-function OneCase({ theCase, patientName, role, onChanged, onClose }) {
+function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   const [c, setC] = useState(theCase);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -1115,14 +1180,18 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
         <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
       </div>
 
-      <ReleaseSets theCase={c} role={role} onChanged={onChanged} />
+      <ReleaseSets theCase={c} role={role} me={me} onChanged={onChanged} />
 
       {/* What happens next, and who it is waiting on. */}
       <div className="step mt">
         <h3>{t('ui.whatNext')}</h3>
-        {moves.length === 0
-          ? <p className="hint">{t('ui.waitingOnSomebodyElse')}</p>
-          : (
+        {/* Asked of the turn, not of the button table. A case at `approved`
+            has no button here on purpose — the move is the release panel
+            above — and inferring "waiting on somebody else" from that told
+            the partner the opposite of the truth. */}
+        <WhoseTurn entity="case" row={c} me={me} />
+        {moves.length > 0
+          && (
             <div className="row">
               {moves.map((m) => (
                 <button

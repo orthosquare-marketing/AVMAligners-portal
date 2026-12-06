@@ -93,6 +93,14 @@ export function metaForUser(user, { release = 'dev', outOfPhase = OUT_OF_PHASE.m
       role: user.role,
       role_name: LOGINS.find((l) => l.key === user.role)?.name ?? user.role,
       level: user.level,
+      // Who this login *is*, as the records name them. Added 06-12-2026 so a
+      // screen can answer "is this row mine?" — which is what `heldBy` asks
+      // of a turn. Without them a treating dentist reading their own case
+      // was told it was waiting on a treating dentist, in the third person.
+      // These are the reader's own identifiers and nobody else's, and they
+      // name no record the reader cannot already reach.
+      id: String(user._id ?? user.id ?? ''),
+      dentist_id: user.dentist_id ?? null,
       partner_id: user.partner_id ?? null,
       territories: user.territories ?? [],
       stations: user.stations ?? [],

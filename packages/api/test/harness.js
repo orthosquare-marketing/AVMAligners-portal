@@ -77,7 +77,7 @@ export const SEED = {
       prescription: 'rx-884',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
       declaration: true,
-      patient_name: 'Sample Patient A', cost_paise: 1850000, machine_id: 'm-t1',
+      patient_name: 'Sample Patient A', machine_id: 'm-t1',
       created_at: new Date('2026-11-20'), created_by: 'u-07',
     },
     // The planted fault: no prescription, so it cannot be marked complete.
@@ -198,7 +198,18 @@ export const SEED = {
   goods_receipts: [],
   hand_overs: [],
   tracking_events: [],
-  invoice_lines: [],
+  // The line that makes AVM-2026-0884 cost ₹18,500. It is here rather than
+  // on the case, because the case no longer carries a cost of its own: the
+  // figure is counted from these rows, which is where the money actually is.
+  // The redaction tests on `cost_paise` now prove the counted figure.
+  invoice_lines: [
+    {
+      _id: 'il-1', invoice_ref: 'INV-2026-0441', partner_id: 'p-coastal',
+      case_ref: 'AVM-2026-0884', product: 'aligner', quantity: 1,
+      rate_paise: 1850000, amount_paise: 1850000, tax_rate: 18, tax_paise: 282203,
+      at: new Date('2026-11-25'), created_by: 'u-09',
+    },
+  ],
   receipts: [],
   document_issues: [],
   // Empty on purpose. A case in the seed sits at `approved` with nothing

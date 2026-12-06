@@ -262,6 +262,28 @@ test('a reversal cannot be reversed twice', async () => {
   assert.equal(again.status, 409);
 });
 
+test('the lines an invoice hands back add up to its total', async () => {
+  const { app } = seed();
+  const inv = (await raise(app)).body;
+
+  const { status, body } = await call(app, 'GET', `/api/invoices/${inv.ref}`, { as: 'accounts' });
+  assert.equal(status, 200);
+  assert.ok(body.lines.length > 0, 'an invoice came back with no lines');
+
+  // The screen sums these and says so loudly when they disagree with the
+  // total. This is the same sum, held against the same figure, on the way
+  // out of the route — because on 06-12-2026 a channel partner on the live
+  // portal read INV-2026-9444 as ₹19,700 above six lines adding to
+  // ₹1,14,600, and nothing anywhere had noticed.
+  const lines = body.lines.reduce((n, l) => n + l.amount_paise, 0);
+  assert.equal(lines, body.total_paise, 'the lines do not add up to the total');
+
+  // And one line per request, not one per request per read: asking twice
+  // must not grow the invoice.
+  const again = await call(app, 'GET', `/api/invoices/${inv.ref}`, { as: 'accounts' });
+  assert.equal(again.body.lines.length, body.lines.length);
+});
+
 // --- statements -----------------------------------------------------------
 
 test('a statement is worked out from the registers and reconciles', async () => {
@@ -276,12 +298,17 @@ test('a statement is worked out from the registers and reconciles', async () => 
   assert.equal(status, 200);
   assert.equal(body.worked_out_from, 'registers');
   assert.equal(body.opening_paise, 0);
-  assert.equal(body.billed_paise, 2183000);
+  // ₹18,500 of this was already billed before the test ran: the harness
+  // carries one invoice line against AVM-2026-0884, which is where that
+  // case's cost now lives. It used to be a `cost_paise` on the case that
+  // nothing wrote — a case with a cost and no line to show for it was
+  // itself the inconsistency this statement is meant to catch.
+  assert.equal(body.billed_paise, 2183000 + 1850000);
   assert.equal(body.received_paise, 1000000);
   // Opening + billed − received = closing. It cannot be anything else,
   // because nothing is stored for it to disagree with.
   assert.equal(body.closing_paise, body.opening_paise + body.billed_paise - body.received_paise);
-  assert.equal(body.closing_paise, 1183000);
+  assert.equal(body.closing_paise, 3033000);
 });
 
 test('a reversal shows on the statement rather than vanishing', async () => {
@@ -298,9 +325,10 @@ test('a reversal shows on the statement rather than vanishing', async () => {
   const { body } = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
   assert.equal(body.receipts.length, 2);
   assert.ok(body.receipts.some((x) => x.reverses));
-  // Net nil received, and the invoice is owed in full again.
+  // Net nil received, and the invoice is owed in full again — alongside the
+  // ₹18,500 line the harness already carried (see the test above).
   assert.equal(body.received_paise, 0);
-  assert.equal(body.closing_paise, 2183000);
+  assert.equal(body.closing_paise, 2183000 + 1850000);
 });
 
 test('a partner reads its own statement and no other', async () => {

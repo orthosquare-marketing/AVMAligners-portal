@@ -166,6 +166,26 @@ test('Accounts sees the case reference and not the clinical content', async () =
   assert.equal(body.cost_paise, 1850000);      // Accounts does see our money
 });
 
+test('a case cost is counted from the invoice lines, not kept on the case', async () => {
+  const { app } = portal();
+
+  // AVM-2026-0884 has one line for ₹18,500 and no stored cost. Accounts
+  // reads the counted figure, in the list as well as on the record — the
+  // list is where the dash was noticed, walking the portal as a channel
+  // partner on 06-12-2026, and the record route is a different handler.
+  const one = await call(app, 'GET', '/api/cases/AVM-2026-0884', { as: 'accounts' });
+  assert.equal(one.body.cost_paise, 1850000);
+
+  const many = await call(app, 'GET', '/api/cases', { as: 'accounts' });
+  const row = many.body.rows.find((c) => c.ref === 'AVM-2026-0884');
+  assert.equal(row.cost_paise, 1850000, 'the list did not count the cost');
+
+  // A case nothing has been billed for says so with a null, not a zero: not
+  // yet billed and billed at nothing are different facts.
+  const none = many.body.rows.find((c) => c.ref === 'AVM-2026-0901');
+  assert.equal(none.cost_paise, null);
+});
+
 test('the mask is in the list as well as the record', async () => {
   const { app } = portal();
   const { body } = await call(app, 'GET', '/api/cases', { as: 'partnerA' });

@@ -221,15 +221,26 @@ test('nothing is demanded for an invoice that owes nothing', async () => {
   assert.match(r.body.error, /paid/);
 });
 
-test('a partner cannot raise a demand, and cannot reach another partner\'s invoice', async () => {
+test('the partner who owes the money can raise the link, and reaches no other invoice', async () => {
   const { app } = seed();
 
-  // Reading their own invoice is theirs; raising the demand is ours.
+  // This test said the opposite until 06-12-2026, and the portal obeyed it:
+  // the route asked for `money:create`, which a channel partner does not
+  // have, so the one person who owed the money could not raise a link to
+  // pay it — while their own home screen chased them with "Pay the invoice"
+  // and offered no control. The rule was wrong, not the code.
+  //
+  // Asking for a page to settle your own invoice writes no ledger row and
+  // changes no figure; the money is recorded when Razorpay's webhook says
+  // it moved. So it is authorised on read, and scope does the rest.
   const theirs = await call(app, 'POST', '/api/invoices/INV-2026-0001/pay-link', { as: 'partnerA' });
-  assert.equal(theirs.status, 403);
+  assert.equal(theirs.status, 201, theirs.body?.error);
+  assert.ok(theirs.body.url, 'no payment page came back');
 
+  // Somebody else's invoice is not theirs to pay, and says 404 rather than
+  // 403: a partner learns nothing about whose invoices exist.
   const other = await call(app, 'POST', '/api/invoices/INV-2026-0001/pay-link', { as: 'partnerB' });
-  assert.ok([403, 404].includes(other.status), `got ${other.status}`);
+  assert.equal(other.status, 404, `got ${other.status}`);
 });
 
 test('with no keys, both routes say so rather than half working', async () => {

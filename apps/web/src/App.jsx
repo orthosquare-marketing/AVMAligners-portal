@@ -607,7 +607,7 @@ function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, settings }) 
 
       <main>
         <div className="page">
-          {!current ? <Home me={me} onScreen={onScreen} />
+          {!current ? <Home me={me} onScreen={onScreen} drill={drill} />
             : !current.built ? <Gap module={current} />
               : BUILT[current.key] ? BUILT[current.key](me, { opened, drill })
                 : SCREENS[current.key]

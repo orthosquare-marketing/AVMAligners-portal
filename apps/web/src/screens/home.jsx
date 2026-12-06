@@ -152,6 +152,36 @@ function Waiting({ rows, onGo }) {
                 {w.late > 0 && ` · ${t('ui.andLate').replace('{n}', grouped(w.late))}`}
               </span>
             )}
+            {/* Which records, and not only how many.
+                Walking the portal as a channel partner on 06-12-2026, this
+                line read "Order the aligners — 1 order, 56 days late" and
+                the button landed on a screen of seven cases with nothing to
+                say which one was late. The refs were in the answer all
+                along — `waitingFor` has carried up to five of them since it
+                was written — and the screen threw them away.
+
+                So each is a control that opens that record. The screen
+                button stays, because more than five is a list to work
+                through rather than items to pick from. */}
+            {onGo && w.refs?.length > 0 && (
+              <span className="refs">
+                {w.refs.map((ref) => (
+                  <button
+                    key={ref}
+                    type="button"
+                    className="link"
+                    onClick={() => onGo(w, ref)}
+                  >
+                    {ref}
+                  </button>
+                ))}
+                {w.count > w.refs.length && (
+                  <span className="hint">
+                    {t('ui.andMore').replace('{n}', grouped(w.count - w.refs.length))}
+                  </span>
+                )}
+              </span>
+            )}
             {onGo && w.module && (
               <button type="button" className="plain" onClick={() => onGo(w)}>{t('ui.goThere')}</button>
             )}
@@ -236,7 +266,7 @@ function Filters({ range, filters, applied, onChange }) {
   );
 }
 
-export function Home({ me, onScreen }) {
+export function Home({ me, onScreen, drill }) {
   const [query, setQuery] = useState({ range: '30d' });
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -277,9 +307,14 @@ export function Home({ me, onScreen }) {
 
       <Waiting
         rows={data.waiting}
-        onGo={onScreen ? (w) => {
+        onGo={onScreen ? (w, ref = null) => {
+          // With a reference, straight to that record — the same door the
+          // bell uses, so a queue line and a notice about the same thing
+          // land in the same place.
+          if (ref && drill) return drill(w.module, { ref });
           const m = me.menu.find((x) => x.key === w.module);
           if (m) onScreen(m);
+          return undefined;
         } : null}
       />
 

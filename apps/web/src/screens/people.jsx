@@ -61,6 +61,18 @@ function useActing(reload) {
  * a partner's row it shows that partner's, with the partner's name in a
  * chip and one click to take it off again.
  */
+/** A chair nobody has opened a case from in six weeks.
+ *
+ *  Six weeks rather than a month: a single-chair clinic with a case every
+ *  five weeks is busy, and calling that one quiet trains people to ignore
+ *  the mark. It is a hint on a date, never a state — the dentist is active
+ *  until somebody decides otherwise. */
+const QUIET_DAYS = 42;
+const quiet = (at) => {
+  if (!at) return false;
+  return (Date.now() - new Date(at).getTime()) / 86400000 > QUIET_DAYS;
+};
+
 export function Dentists({ me, opened, drill }) {
   const partner = opened?.partner ?? null;
   const browse = useBrowse('/dentists', { filters: { partner: partner?.ref } });
@@ -135,6 +147,7 @@ export function Dentists({ me, opened, drill }) {
           { label: 'Clinic', key: 'clinic' },
           { label: 'City', key: 'city' },
           { label: 'Patients' },
+          { label: 'Cases' },
           { label: 'State', key: 'state' },
           { label: 'Action' },
         ]}
@@ -180,6 +193,22 @@ export function Dentists({ me, opened, drill }) {
                   {t('ui.seePatients')}
                 </button>
               ) : <span className="muted">—</span>}
+            </td>
+            {/* Whether this chair is producing. Counted from the cases,
+                not stored: a partner's business is keeping chairs busy, and
+                a roster of everybody marked `active` said nothing about
+                which of them had ever opened anything. */}
+            <td>
+              {d.cases_raised > 0 ? (
+                <>
+                  <b>{d.cases_raised}</b>
+                  {d.last_case_at && (
+                    <span className={quiet(d.last_case_at) ? 'warnhint' : 'hint'}>
+                      {' · '}{formatDate(d.last_case_at)}
+                    </span>
+                  )}
+                </>
+              ) : <span className="muted">{t('ui.noneYet')}</span>}
             </td>
             <td>{state(d.state)}</td>
             <td>

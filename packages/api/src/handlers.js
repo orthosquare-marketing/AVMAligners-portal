@@ -155,6 +155,14 @@ export const list = (opts = {}) => async (req, res, next) => {
       }
     }
 
+    // Figures counted from rows that exist, added before redaction so the
+    // redaction rules apply to them exactly as they do to a stored field.
+    // A case's cost is the one so far: it lives on the invoice lines, which
+    // are the evidence, and the copy the case used to carry was never
+    // written by anything — so the column showed "—" to Accounts while the
+    // invoice screen knew the figure for the same case.
+    if (opts.enrich) await opts.enrich(req, rows);
+
     const shown = rows.map((r) => req.redact(r));
     await attachParents(req, shown, opts.with);
 
@@ -177,10 +185,13 @@ export const list = (opts = {}) => async (req, res, next) => {
 };
 
 /** GET /things/:ref — one record, by the reference a person can read aloud. */
-export const get = () => async (req, res, next) => {
+export const get = (opts = {}) => async (req, res, next) => {
   try {
     const found = await req.db.findOne(req.collection, req.scoped({ ref: req.params.ref }));
     if (!found) return notYours(res);           // never 403 — see middleware
+    // The same hook the list takes, and the same reason: one counted figure,
+    // worked out in one place, whichever route the reader came through.
+    if (opts.enrich) await opts.enrich(req, [found]);
     res.json(req.redact(found));
   } catch (e) { next(e); }
 };

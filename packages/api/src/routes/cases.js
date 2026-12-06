@@ -97,6 +97,44 @@ async function latestPlan(req, caseId) {
   return rows.find((p) => p.state === 'approved') ?? rows[0] ?? null;
 }
 
+/**
+ * What a case has been billed, counted from the invoice lines.
+ *
+ * The case model carried `cost_paise` and nothing anywhere ever wrote it.
+ * Walking the portal as a channel partner on 06-12-2026, the case list
+ * showed "—" in the COST column for all seven cases while the invoice
+ * screen knew ₹19,700 for the first of them. Accounts saw the same dash,
+ * because an unwritten field redacts to nothing just as neatly as a secret
+ * one.
+ *
+ * So it is counted from R09, which is where the figure actually lives and
+ * is the evidence a dispute would be settled by — CLAUDE.md's rule that a
+ * figure countable from rows that exist is counted and not copied. One
+ * query for the whole page, not one per row.
+ *
+ * Who may see it is unchanged: `cost_paise` is `our_money` in the redaction
+ * rules, so this runs before redaction and a partner still gets the mask.
+ * The query is pinned to the refs of cases that have already come through
+ * `req.scoped`, so it can name no case the reader may not read.
+ */
+async function withCost(req, rows) {
+  const refs = rows.map((c) => c.ref).filter(Boolean);
+  if (!refs.length) return;
+
+  const { rows: lines } = await req.db.find(
+    'invoice_lines', { case_ref: { $in: refs } }, { limit: 2000 });
+
+  const billed = new Map();
+  for (const l of lines) {
+    const key = String(l.case_ref);
+    billed.set(key, (billed.get(key) ?? 0) + (l.amount_paise ?? 0));
+  }
+  // A case with no lines yet is left null rather than set to zero: nothing
+  // has been billed is a different thing from it was billed at nothing, and
+  // the screen says so by showing a dash.
+  for (const c of rows) c.cost_paise = billed.get(String(c.ref)) ?? null;
+}
+
 export function caseRoutes() {
   const r = Router();
 
@@ -113,11 +151,12 @@ export function caseRoutes() {
         partner: { from: 'partners', key: 'partner_id' },
       },
       sort: { created_at: -1 },
+      enrich: withCost,
     }));
 
   r.get('/:ref',
     authorize('cases', 'read'),
-    get());
+    get({ enrich: withCost }));
 
   /**
    * The history of this case, as the treating dentist reads it.
