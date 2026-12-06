@@ -29,7 +29,9 @@ import { redactableClassOf } from './redaction.js';
  * drill-down already does.
  */
 export const SEARCHABLE = {
-  partners: ['ref', 'name', 'city', 'gstin', 'type', 'territory'],
+  // No `type`: an account has engagements now, which is a list of
+  // objects and not a string anybody searches by typing.
+  partners: ['ref', 'name', 'city', 'gstin', 'territory'],
   dentists: ['ref', 'name', 'registration_number', 'clinic', 'city', 'mobile', 'email'],
   patients: ['ref', 'patient_code', 'patient_name'],
   cases: ['ref', 'product', 'supply_type'],
@@ -71,7 +73,7 @@ export const SEARCHABLE = {
  * field it is also a way to learn the order of values you may not read.
  */
 export const SORTABLE = {
-  partners: ['ref', 'name', 'city', 'type', 'state', 'created_at'],
+  partners: ['ref', 'name', 'city', 'state', 'created_at'],
   dentists: ['ref', 'name', 'clinic', 'city', 'state', 'created_at'],
   patients: ['ref', 'patient_code', 'patient_name', 'state', 'created_at'],
   cases: ['ref', 'state', 'needed_by', 'created_at'],

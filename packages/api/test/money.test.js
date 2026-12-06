@@ -10,10 +10,10 @@ const seed = () => portal({
     ...SEED,
     partners: [
       { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-        type: 'distributor', supply_type_default: 'full', territory: 'south',
+        engagements: [{ kind: 'distributor' }], supply_type_default: 'full', territory: 'south',
         state: 'live', created_at: new Date('2026-10-02'), created_by: 'u-06' },
       { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
-        type: 'distributor', supply_type_default: 'full', territory: 'north',
+        engagements: [{ kind: 'distributor' }], supply_type_default: 'full', territory: 'north',
         state: 'live', created_at: new Date('2026-10-01'), created_by: 'u-06' },
     ],
     price_lists: [

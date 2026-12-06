@@ -22,13 +22,13 @@ import { portal, call, SEED } from './harness.js';
 const PARTNERS = [
   {
     _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
-    type: 'distributor', territory: 'south', city: 'Chennai',
+    engagements: [{ kind: 'distributor' }], territory: 'south', city: 'Chennai',
     state: 'in_onboarding', gstin: '33AAAAA0000A1Z5', credit_limit_paise: 0,
     created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06',
   },
   {
     _id: 'p-northline', ref: 'CP-0002', name: 'Northline Dental',
-    type: 'distributor', territory: 'west', city: 'Pune',
+    engagements: [{ kind: 'distributor' }], territory: 'west', city: 'Pune',
     state: 'in_onboarding', gstin: '27BBBBB0000B1Z5', credit_limit_paise: 0,
     created_at: new Date('2026-11-05'), created_by: 'u-06', owner_id: 'u-06',
   },

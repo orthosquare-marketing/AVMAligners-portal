@@ -355,7 +355,7 @@ test('Business Development closes a lead itself and raises the account', async (
   const account = await call(app, 'POST', '/api/partners', {
     as: 'bizdev',
     body: {
-      name: 'Bright Dental', type: 'distributor', territory: 'west',
+      name: 'Bright Dental', engagements: [{ kind: 'distributor' }], territory: 'west',
       city: 'Surat', from_lead: 'l-2',
     },
   });

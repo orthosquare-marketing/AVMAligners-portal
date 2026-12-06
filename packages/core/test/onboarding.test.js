@@ -100,7 +100,7 @@ test('what an account is belongs to the program head', () => {
 });
 
 test('even the program head says why those change', () => {
-  const no = mayEdit(head, ['type'], draft);
+  const no = mayEdit(head, ['engagements'], draft);
   assert.equal(no.ok, false);
   assert.equal(no.code, 'NEEDS_REASON');
 });

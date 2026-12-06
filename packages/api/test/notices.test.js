@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { portal, call, SEED } from './harness.js';
+import { wouldRevealUs } from '../src/raise.js';
 
 const seed = () => portal({
   outOfPhase: [],
@@ -283,4 +284,65 @@ test('a chase reaches the holder and the role above, once each', async () => {
   const everyone = store._data.notices.filter((n) => n.say === 'notice.stuck');
   const to = everyone.map((n) => n.to_user_id);
   assert.equal(new Set(to).size, to.length, 'one chase per person');
+});
+
+// --- whose name is on the message ------------------------------------------
+//
+// Added 06-12-2026, on finding that the function deciding this called itself
+// instead of the spine's rule and answered `false` for everybody. Every
+// dentist of every white-label partner was being messaged from our own
+// WhatsApp sender — which is the one thing white label exists to prevent, and
+// nothing in the suite would have noticed.
+//
+// A tiny store rather than the harness: this is a question about two records
+// and the rule joining them, and the join is what broke.
+
+const store = (partners, dentists = []) => ({
+  async findOne(collection, where) {
+    const rows = collection === 'partners' ? partners : dentists;
+    return rows.find((r) => String(r._id) === String(where._id)) ?? null;
+  },
+});
+
+test('a white-label chair is never messaged from our own sender', async () => {
+  const db = store(
+    [{ _id: 'p-oem', engagements: [{ kind: 'oem', box_level: 'custom' }] }],
+    [{ _id: 'd-oem', partner_id: 'p-oem' }],
+  );
+  assert.equal(await wouldRevealUs(db, { dentist_id: 'd-oem' }), true);
+  // And the partner's own staff, reached by partner rather than by chair.
+  assert.equal(await wouldRevealUs(db, { partner_id: 'p-oem' }), true);
+});
+
+test('a distributor chair hears from us by name', async () => {
+  const db = store(
+    [{ _id: 'p-dist', engagements: [{ kind: 'distributor' }] }],
+    [{ _id: 'd-dist', partner_id: 'p-dist' }],
+  );
+  assert.equal(await wouldRevealUs(db, { dentist_id: 'd-dist' }), false);
+});
+
+test('on an account that trades both ways, the chair decides', async () => {
+  const both = [{
+    _id: 'p-both',
+    engagements: [{ kind: 'distributor' }, { kind: 'oem', box_level: 'printed' }],
+  }];
+  const db = store(both, [
+    { _id: 'd-ours', partner_id: 'p-both', engagement: 'distributor' },
+    { _id: 'd-theirs', partner_id: 'p-both', engagement: 'oem' },
+    // A chair nobody has said which way it is supplied. Withheld, because
+    // guessing here tells somebody our name once and cannot be taken back.
+    { _id: 'd-quiet', partner_id: 'p-both', engagement: null },
+  ]);
+
+  assert.equal(await wouldRevealUs(db, { dentist_id: 'd-ours' }), false);
+  assert.equal(await wouldRevealUs(db, { dentist_id: 'd-theirs' }), true);
+  assert.equal(await wouldRevealUs(db, { dentist_id: 'd-quiet' }), true);
+  // The firm's own staff, with no chair in the question at all.
+  assert.equal(await wouldRevealUs(db, { partner_id: 'p-both' }), true);
+});
+
+test('somebody with no partner and no chair is one of ours', async () => {
+  const db = store([], []);
+  assert.equal(await wouldRevealUs(db, { role: 'planner' }), false);
 });

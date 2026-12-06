@@ -125,7 +125,7 @@ test('nothing can be changed from inside a role view', async () => {
   const write = await call(app, 'POST', '/api/partners', {
     as: 'super',
     headers: as('admin'),
-    body: { name: 'Ghost Dental', type: 'distributor', territory: 'West' },
+    body: { name: 'Ghost Dental', engagements: [{ kind: 'distributor' }], territory: 'West' },
   });
   assert.equal(write.status, 403);
   assert.equal(write.body.code, 'VIEWING_AS');

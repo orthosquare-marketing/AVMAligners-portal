@@ -121,7 +121,7 @@ check('the session knows who it is', me.data.me?.role === 'super_admin');
 const partner = await call('POST', '/partners', {
   token,
   body: {
-    name: `E2E Partner ${tag}`, type: 'distributor',
+    name: `E2E Partner ${tag}`, engagements: [{ kind: 'distributor' }],
     territory: `e2e-${tag}`, city: 'Mumbai',
     gstin: '27ZZZZZ0000Z1Z5',
   },
@@ -176,7 +176,7 @@ check('an onboarding is corrected without ceremony', corrected.status === 200, c
 const bare = await call('POST', '/partners', {
   token,
   body: {
-    name: `E2E Bare ${tag}`, type: 'distributor',
+    name: `E2E Bare ${tag}`, engagements: [{ kind: 'distributor' }],
     territory: `e2e-${tag}`, city: 'Pune',
   },
 });
@@ -1353,7 +1353,7 @@ if (outboundId) {
   const partnerFromLead = await call('POST', '/partners', {
     token: programToken,
     body: {
-      name: `E2E Empanelled ${tag}`, type: 'distributor',
+      name: `E2E Empanelled ${tag}`, engagements: [{ kind: 'distributor' }],
       territory: 'West', city: 'Kolhapur', from_lead: outboundId,
     },
   });
@@ -1422,7 +1422,7 @@ if (!inboundId || !bdHeadToken) {
   const raised = await call('POST', '/partners', {
     token: bdToken,
     body: {
-      name: `E2E BD Account ${tag}`, type: 'distributor',
+      name: `E2E BD Account ${tag}`, engagements: [{ kind: 'distributor' }],
       territory: 'West', city: 'Nagpur', from_lead: inboundId,
     },
   });

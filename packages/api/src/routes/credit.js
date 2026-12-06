@@ -17,6 +17,7 @@ import { z } from 'zod';
 
 import {
   makeRef, seqKey, balanceOf, CREDIT_KINDS, NEEDS_REASON, ALIGNER, priceBlock, SETTINGS,
+  ENGAGEMENT_KINDS, engagementsOf, engagementOf,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 
@@ -48,6 +49,17 @@ const newRow = z.object({
   // no step at which somebody types the reference of an invoice that may say
   // a different figure from the block it is paying for. A correction row
   // (`credited`, `written_off`) has no invoice at all.
+  // Which way this block is bought, for pricing only.
+  //
+  // One balance for the account — Gaurav, 06-12-2026: "aligners are
+  // aligners". But a distributor block and an OEM block are not the same
+  // price, so a purchase says which way it is bought under and the live
+  // price list for that way prices it. The aligners then go into the one
+  // pool, and any case draws on it whatever brand it ships in.
+  //
+  // Left out where the account trades a single way, because then there is
+  // nothing to choose.
+  engagement: z.enum(ENGAGEMENT_KINDS).optional(),
   reason: z.string().min(5).optional(),
 });
 
@@ -254,15 +266,36 @@ export function creditRoutes() {
         let priced = null;
         let billed = null;
         if (kind === 'purchased') {
+          // Which way this is bought under. One engagement, no choice to
+          // make; two, and the purchase has to say — the two are priced
+          // from different lists and guessing picks somebody's price.
+          const held = engagementsOf(partner);
+          const asked = req.body.engagement ?? null;
+          const under = asked ?? (held.length === 1 ? held[0].kind : null);
+
+          if (!under) {
+            return res.status(400).json({
+              code: 'GUARD',
+              error: 'This account trades both as a distributor and as an OEM. '
+                + 'Say which way these aligners are bought under, so they can be priced.',
+            });
+          }
+          if (!engagementOf(partner, under)) {
+            return res.status(400).json({
+              code: 'GUARD',
+              error: `This account does not trade as a ${under}.`,
+            });
+          }
+
           const priceList = await req.db.findOne('price_lists', {
             state: 'live',
-            customer_type: partner.type,
+            customer_type: under,
             supply_type: partner.supply_type_default ?? 'full',
           });
           if (!priceList) {
             return res.status(409).json({
               code: 'GUARD',
-              error: `There is no live price list for a ${partner.type} on `
+              error: `There is no live price list for a ${under} on `
                 + `${partner.supply_type_default ?? 'full'} supply, so these aligners have no price.`,
             });
           }
@@ -282,6 +315,7 @@ export function creditRoutes() {
 
           priced = {
             ...out,
+            engagement: under,
             price_list_id: priceList._id,
             in_force_from: priceList.in_force_from,
           };
@@ -306,6 +340,10 @@ export function creditRoutes() {
             // invoice.
             rate_paise: priced?.rate_paise ?? null,
             invoice_ref: billed?.ref ?? null,
+            // Which way it was bought under. The balance is one pool, but a
+            // row that cannot say which list priced it is a row nobody can
+            // reconcile with its own invoice.
+            engagement: priced?.engagement ?? null,
             case_ref: null,
             arch: null,
             set_from: null,

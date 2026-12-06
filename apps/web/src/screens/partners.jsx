@@ -17,7 +17,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { get, post, uploadFile } from '../api.js';
-import { isWhiteLabel } from '@avm/core';
+import { isWhiteLabel, engagementsOf, engagementOf, boxLevelOf } from '@avm/core';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import {
@@ -32,7 +32,85 @@ const TYPE_KEY = {
 
 const typeName = (v) => t(TYPE_KEY[v] ?? '', v ?? '—');
 
+/**
+ * How this account trades with us, in words.
+ *
+ * A list, not a value: one firm can be our distributor and an OEM at the
+ * same time (06-12-2026). Both are named rather than reduced to one label,
+ * because "distributor" alone on an account that also sells under its own
+ * brand is exactly the half-truth the old single `type` field told.
+ */
+const waysName = (partner) => {
+  const held = engagementsOf(partner);
+  return held.length ? held.map((e) => typeName(e.kind)).join(' + ') : '—';
+};
+
 const rupees = (paise) => (paise === MASK ? MASK : formatMoney(paise));
+
+/**
+ * The ways an account trades with us, asked once and used by both forms.
+ *
+ * Two ticks rather than one list, because the account may hold both: a firm
+ * that distributes under our brand and also sells the same aligners under
+ * its own. The box way is asked only of an OEM, and only one of the three —
+ * "one option per partner, not more than one" — so it is a select and not a
+ * second set of ticks. A distributor takes our box with our brand on it and
+ * has no box way at all.
+ */
+function WaysFields({ form, set, idPrefix }) {
+  return (
+    <>
+      <Field label={t('col.type')} hint={t('ui.waysAreBoth')}>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.distributor}
+            onChange={set('distributor')}
+          />
+          {t('ui.distributor')}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={form.oem} onChange={set('oem')} />
+          {t('ui.oemPartner')}
+        </label>
+      </Field>
+
+      {form.oem && (
+        <Field
+          label={t('col.boxLevel')}
+          htmlFor={`${idPrefix}-box`}
+          hint={t('ui.boxLevelExplained')}
+        >
+          <select
+            id={`${idPrefix}-box`}
+            required
+            value={form.box_level}
+            onChange={set('box_level')}
+          >
+            <option value="">{t('ui.chooseOne')}</option>
+            <option value="plain">{t('ui.boxPlain')}</option>
+            <option value="printed">{t('ui.boxPrinted')}</option>
+            <option value="custom">{t('ui.boxCustom')}</option>
+          </select>
+        </Field>
+      )}
+    </>
+  );
+}
+
+/**
+ * Those ticks as the list the route takes.
+ *
+ * Built here rather than held in the form state, so the form never carries a
+ * half-made engagement: an OEM tick with no box way chosen yet is a `plain`
+ * nobody asked for, and the select is `required`, so the form cannot be sent
+ * in that state at all.
+ */
+const waysFrom = (form) => [
+  ...(form.distributor ? [{ kind: 'distributor' }] : []),
+  ...(form.oem ? [{ kind: 'oem', box_level: form.box_level || null }] : []),
+];
+
 
 /**
  * What an account still needs before it can go live, counted the same way
@@ -372,7 +450,7 @@ function MyAccount({ account, canSeeDentists, drill }) {
       <dl className="facts">
         <div><dt>{t('col.code')}</dt><dd className="ref">{account.ref}</dd></div>
         <div><dt>{t('col.name')}</dt><dd><b>{account.name}</b></dd></div>
-        <div><dt>{t('col.type')}</dt><dd>{typeName(account.type)}</dd></div>
+        <div><dt>{t('col.type')}</dt><dd>{waysName(account)}</dd></div>
         <div><dt>{t('col.state')}</dt><dd>{state(account.state)}</dd></div>
         <div><dt>{t('col.territory')}</dt><dd>{words(account.territory) || '—'}</dd></div>
         <div><dt>{t('col.city')}</dt><dd>{account.city ?? '—'}</dd></div>
@@ -409,9 +487,9 @@ function MyAccount({ account, canSeeDentists, drill }) {
         <div className="step mt">
           <h3>{t('ui.yourBox')}</h3>
           <p className="hint">
-            {account.box_level
-              ? t(`ui.box${account.box_level[0].toUpperCase()}${account.box_level.slice(1)}Explained`,
-                t(`ui.box${account.box_level[0].toUpperCase()}${account.box_level.slice(1)}`))
+            {boxLevelOf(account)
+              ? t(`ui.box${boxLevelOf(account)[0].toUpperCase()}${boxLevelOf(account).slice(1)}Explained`,
+                t(`ui.box${boxLevelOf(account)[0].toUpperCase()}${boxLevelOf(account).slice(1)}`))
               : t('ui.whiteLabel')}
           </p>
         </div>
@@ -527,11 +605,13 @@ export function Partners({ me, opened, drill }) {
                 {p.name}
                 {isWhiteLabel(p) && (
                   <span className="phase" style={{ marginLeft: 8 }}>
-                    {p.box_level ? t(`ui.box${p.box_level[0].toUpperCase()}${p.box_level.slice(1)}`) : t('ui.whiteLabel')}
+                    {boxLevelOf(p)
+                      ? t(`ui.box${boxLevelOf(p)[0].toUpperCase()}${boxLevelOf(p).slice(1)}`)
+                      : t('ui.whiteLabel')}
                   </span>
                 )}
               </td>
-              <td>{typeName(p.type)}</td>
+              <td>{waysName(p)}</td>
               <td>{words(p.territory)}</td>
               {/* The way down the chain. The dentists screen opens filtered
                   to this account, with its name in a chip and one click to
@@ -636,7 +716,7 @@ function ManageAccount({ partner, onChanged, onClose }) {
         <div>
           <h2>{partner?.name}</h2>
           <p className="sub">
-            {partner?.ref} · {typeName(partner?.type)} · {t(`state.${partner?.state}`)}
+            {partner?.ref} · {waysName(partner)} · {t(`state.${partner?.state}`)}
           </p>
         </div>
         <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
@@ -743,7 +823,7 @@ export function Onboarding({ me }) {
               <tr key={p.ref}>
                 <td className="ref">{p.ref}</td>
                 <td>{p.name}</td>
-                <td>{typeName(p.type)}</td>
+                <td>{waysName(p)}</td>
                 <td>{words(p.territory)}</td>
                 <td>{state(p.state)}</td>
                 <td>
@@ -804,7 +884,8 @@ export function Onboarding({ me }) {
  */
 function AddPartner({ onDone, onCancel }) {
   const [form, setForm] = useState({
-    name: '', type: 'distributor', box_level: '', territory: '', city: '',
+    name: '', distributor: true, oem: false, box_level: '',
+    territory: '', city: '',
     gstin: '', brand_profile: '', supply_type_default: 'full',
   });
   const [busy, setBusy] = useState(false);
@@ -840,10 +921,10 @@ function AddPartner({ onDone, onCancel }) {
     try {
       const out = await post('/partners', {
         name: form.name.trim(),
-        type: form.type,
-        // Only an OEM carries a level; sending one for a distributor is
-        // refused at the door, which is the point of the pair being one fact.
-        box_level: form.type === 'oem' ? form.box_level : null,
+        // One or both ways, with the box way on the OEM one. The route
+        // refuses a distributor carrying a box way and an OEM carrying none,
+        // which is why the two are sent as one list and never as two fields.
+        engagements: waysFrom(form),
         territory: form.territory.trim(),
         city: form.city.trim() || undefined,
         gstin: form.gstin.trim() || null,
@@ -899,12 +980,7 @@ function AddPartner({ onDone, onCancel }) {
         </Field>
       )}
 
-      <Field label={t('col.type')} htmlFor="p-type" hint={t('ui.typeIsFixed')}>
-        <select id="p-type" value={form.type} onChange={set('type')}>
-          <option value="distributor">{t('ui.distributor')}</option>
-          <option value="oem">{t('ui.oemPartner')}</option>
-        </select>
-      </Field>
+      <WaysFields form={form} set={set} idPrefix="p" />
 
       <Field label={t('col.territory')} htmlFor="p-territory">
         <input id="p-territory" required value={form.territory} onChange={set('territory')} />
@@ -921,21 +997,6 @@ function AddPartner({ onDone, onCancel }) {
         </select>
       </Field>
 
-      {/* White label is not a tick beside the type — it *is* the OEM type.
-          So the only thing left to ask is which of the three ways their box
-          is branded, and it is asked only of an OEM. A distributor gets our
-          brand on the box and has no level at all. */}
-      {form.type === 'oem' && (
-        <Field label={t('col.boxLevel')} htmlFor="p-box" hint={t('ui.boxLevelExplained')}>
-          <select id="p-box" required value={form.box_level} onChange={set('box_level')}>
-            <option value="">{t('ui.chooseOne')}</option>
-            <option value="plain">{t('ui.boxPlain')}</option>
-            <option value="printed">{t('ui.boxPrinted')}</option>
-            <option value="custom">{t('ui.boxCustom')}</option>
-          </select>
-        </Field>
-      )}
-
       {/* The GSTIN often arrives after the account is opened, so it is
           optional here and correctable for the life of the account. The
           agreement and the NDA are not fields at all: they are PDFs uploaded
@@ -947,7 +1008,7 @@ function AddPartner({ onDone, onCancel }) {
 
       <p className="hint">{t('ui.papersComeLater')}</p>
 
-      {form.type === 'oem' && (
+      {form.oem && (
         <Field label={t('col.brand_profile')} htmlFor="p-brand">
           <input id="p-brand" value={form.brand_profile} onChange={set('brand_profile')} />
         </Field>
@@ -1021,7 +1082,7 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
       <div className="panelhead">
         <div>
           <h2>{p?.name}</h2>
-          <p className="sub">{p?.ref} · {typeName(p?.type)} · {t(`state.${p?.state}`)}</p>
+          <p className="sub">{p?.ref} · {waysName(p)} · {t(`state.${p?.state}`)}</p>
         </div>
         <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
       </div>
@@ -1034,6 +1095,11 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
           <EditOnboarding
             partner={p}
             busy={busy}
+            // How an account trades is the program head's to change, which
+            // is the same test that lets them propose it. Anybody else sees
+            // the ways and why they are not theirs, rather than a control
+            // the server would refuse.
+            mayChangeWays={mayPropose}
             onSave={(body) => act(
               () => post(`/partners/${p.ref}`, body),
               t('ui.changesSaved'),
@@ -1199,7 +1265,7 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
  * account is, and the terms go through Accounts. A change to a live account
  * says why, and the trail names who made it.
  */
-function EditOnboarding({ partner, busy, onSave, onCancel }) {
+function EditOnboarding({ partner, busy, mayChangeWays, onSave, onCancel }) {
   const [form, setForm] = useState({
     name: partner?.name ?? '',
     territory: partner?.territory ?? '',
@@ -1207,7 +1273,14 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
     gstin: partner?.gstin ?? '',
     brand_profile: partner?.brand_profile ?? '',
     supply_type_default: partner?.supply_type_default ?? 'full',
-    box_level: partner?.box_level ?? '',
+    // The ways this account already trades, as ticks. Read off the list, so
+    // the form opens showing what is true rather than a default: this used
+    // to read a `type` field the form never carried, which meant the box
+    // field never appeared and every save sent `box_level: null` — an edit
+    // to an OEM's city quietly wiped the way its boxes are printed.
+    distributor: Boolean(engagementOf(partner, 'distributor')),
+    oem: Boolean(engagementOf(partner, 'oem')),
+    box_level: boxLevelOf(partner) ?? '',
     // Why it is changing. Required once the account is live, because a
     // correction to something other people are already working from has to
     // say what it is for.
@@ -1231,9 +1304,11 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
           gstin: form.gstin.trim() || null,
           brand_profile: form.brand_profile.trim() || null,
           supply_type_default: form.supply_type_default,
-          // Only an OEM carries a level; sending one for a distributor is
-        // refused at the door, which is the point of the pair being one fact.
-        box_level: form.type === 'oem' ? form.box_level : null,
+          // Sent only by somebody it belongs to. Left out otherwise, which
+          // is what the route expects of a partial edit: a desk correcting a
+          // city must not restate how the account trades, because restating
+          // it is how it gets changed by accident.
+          ...(mayChangeWays ? { engagements: waysFrom(form) } : {}),
           reason: form.reason.trim() || undefined,
         });
       }}
@@ -1257,16 +1332,13 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
         </select>
       </Field>
 
-      {form.type === 'oem' && (
-        <Field label={t('col.boxLevel')} htmlFor="e-box" hint={t('ui.boxLevelExplained')}>
-          <select id="e-box" required value={form.box_level} onChange={set('box_level')}>
-            <option value="">{t('ui.chooseOne')}</option>
-            <option value="plain">{t('ui.boxPlain')}</option>
-            <option value="printed">{t('ui.boxPrinted')}</option>
-            <option value="custom">{t('ui.boxCustom')}</option>
-          </select>
-        </Field>
-      )}
+      {mayChangeWays
+        ? <WaysFields form={form} set={set} idPrefix="e" />
+        : (
+          <Field label={t('col.type')} hint={t('ui.waysAreProgramHeads')}>
+            <p className="hint">{waysName(partner)}</p>
+          </Field>
+        )}
 
       <Field
         label={t('ui.whyChanging')}
@@ -1287,7 +1359,7 @@ function EditOnboarding({ partner, busy, onSave, onCancel }) {
       </Field>
 
 
-      {form.type === 'oem' && (
+      {form.oem && (
         <Field label={t('col.brand_profile')} htmlFor="e-brand">
           <input id="e-brand" value={form.brand_profile} onChange={set('brand_profile')} />
         </Field>

@@ -16,7 +16,7 @@ import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
-  PARTNER_TYPES, BOX_LEVELS,
+  ENGAGEMENT_KINDS, BOX_LEVELS,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -102,26 +102,32 @@ export const Partner = model('Partner', 'partners', {
   // is what white label means here.
   //
   // This used to read `distributor | channel_partner | oem`, on the belief —
-  // written in the comment that was here — that the three were one thing
-  // under three names, with white label a setting beside them. They are not.
-  // "Channel partner" is the umbrella the other two sit under, so offering
-  // it as a third choice meant anybody picking it had said nothing; and
-  // `white_label` as its own boolean put one fact in two places that could
-  // disagree, which is exactly what `isWhiteLabel` in rules/onboarding.js
-  // now answers off the type instead.
-  type: { type: String, enum: PARTNER_TYPES, required: true },
-
-  // How much of an OEM's own brand goes on the box. Gaurav's three ways:
-  // `plain` is a plain white box and needs no brand kit at all; `printed` is
-  // that box with their details on it, which needs their name, their lines
-  // and a support contact; `custom` is their own artwork and goes through
-  // the full packaging chain. Null on a distributor, who gets our brand.
+  // How this account trades with us — one way or both.
   //
-  // Branding is a property of the standard box alone — a pouch and a starter
-  // kit go out plain for everybody — so this field is the partner's *level*
-  // and `boxBranding(partner, packagingType)` is what any particular box
-  // actually gets.
-  box_level: { type: String, enum: BOX_LEVELS, default: null },
+  // This was a single `type`, distributor or oem, with a `box_level` beside
+  // it. Gaurav corrected it on 06-12-2026: they are not two kinds of
+  // partner, they are two ways of trading, and one firm can do both. The
+  // same account can be our distributor, selling AVMSmiles-branded
+  // aligners, and an OEM selling the same aligners under its own name.
+  //
+  // At most one engagement of each kind, and an OEM one carries exactly one
+  // box way — "one option per partner, not more than one". `engagementsAreSound`
+  // in rules/engagements.js holds both of those, and the route validates
+  // with it rather than letting a second OEM row in quietly.
+  //
+  // Which way a particular case is made and boxed is not read from here: an
+  // account holding both would be ambiguous. It is read from the chair the
+  // case came from — see `engagement` on the dentist.
+  engagements: {
+    type: [new Schema({
+      kind: { type: String, enum: ENGAGEMENT_KINDS, required: true },
+      // The box way, on an OEM engagement only. Null on a distributor,
+      // who gets our brand on our box.
+      box_level: { type: String, enum: [...BOX_LEVELS, null], default: null },
+      since: { type: Date, default: Date.now },
+    }, { _id: false })],
+    default: [],
+  },
 
   brand_profile: { type: String, default: null },
   city: { type: String, index: true },
@@ -213,6 +219,18 @@ export const Dentist = model('Dentist', 'dentists', {
   // the 36 states of India and five tests went red at once, which is the
   // cheap version of finding out.
   clinic_state: { type: String, enum: [...STATES, null], default: null, index: true },
+  // Which of their partner's engagements this chair sits under.
+  //
+  // Gaurav, 06-12-2026: when an account trades both ways, the chair decides
+  // which brand a case is made and boxed in — not the person raising it,
+  // and not a setting on the case. A dentist supplied under the partner's
+  // own name is an OEM chair and everything for them carries the partner's
+  // brand; a dentist supplied under ours is a distributor chair.
+  //
+  // Null where the account holds only one engagement, because then there is
+  // nothing to decide and a stored copy could only drift from it.
+  // `engagementOfDentist` resolves the two cases together.
+  engagement: { type: String, enum: [...ENGAGEMENT_KINDS, null], default: null, index: true },
   // Their own consent to us holding their details, with the time it was
   // given. The same rule as a lead: a tick with no time is not a record.
   consent: { type: Boolean, default: false },

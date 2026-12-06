@@ -16,8 +16,8 @@ import {
 // White label is read off the type, not stored beside it. Until 06-12-2026
 // these were `{ white_label: false }` and `{ white_label: true }`, and the
 // type was a separate field that could say anything at all.
-const ours = { type: 'distributor' };
-const theirs = { type: 'oem', box_level: 'custom' };
+const ours = { engagements: [{ kind: 'distributor' }] };
+const theirs = { engagements: [{ kind: 'oem', box_level: 'custom' }] };
 const kit = {
   state: 'approved', version: 2, brand_name: 'Coastal Clear',
   support_contact: '+91 90000 11111',
@@ -157,25 +157,25 @@ test('one named person signs off production, not a committee', () => {
 
 test('a distributor gets our brand on the box, and has no level', () => {
   assert.equal(isWhiteLabel(ours), false);
-  assert.equal(boxBranding(ours, 'standard'), 'ours');
-  assert.equal(needsBrandKit(ours, 'standard'), false);
+  assert.equal(boxBranding(ours, {}, 'standard'), 'ours');
+  assert.equal(needsBrandKit(ours, {}, 'standard'), false);
   // And the combination the old model allowed — a distributor flagged white
   // label — can no longer be expressed at all.
-  assert.equal(isWhiteLabel({ type: 'distributor', white_label: true }), false);
+  assert.equal(isWhiteLabel({ engagements: [{ kind: 'distributor' }], white_label: true }), false);
 });
 
 test('a plain white box needs no brand kit, so production is never blocked on one', () => {
-  const plain = { type: 'oem', box_level: 'plain' };
+  const plain = { engagements: [{ kind: 'oem', box_level: 'plain' }] };
   assert.equal(isWhiteLabel(plain), true, 'still white label: our name stays off it');
-  assert.equal(boxBranding(plain, 'standard'), 'plain');
-  assert.equal(needsBrandKit(plain, 'standard'), false);
+  assert.equal(boxBranding(plain, {}, 'standard'), 'plain');
+  assert.equal(needsBrandKit(plain, {}, 'standard'), false);
   assert.deepEqual(kitIncomplete(plain, null), [], 'nothing is missing, because nothing is needed');
 });
 
 test('a printed box needs the words and no artwork', () => {
-  const printed = { type: 'oem', box_level: 'printed' };
-  assert.equal(boxBranding(printed, 'standard'), 'printed');
-  assert.equal(needsBrandKit(printed, 'standard'), true);
+  const printed = { engagements: [{ kind: 'oem', box_level: 'printed' }] };
+  assert.equal(boxBranding(printed, {}, 'standard'), 'printed');
+  assert.equal(needsBrandKit(printed, {}, 'standard'), true);
 
   const needs = kitNeeds('printed');
   assert.deepEqual(needs.files, [], 'no logo, no dieline, no artwork');
@@ -193,7 +193,7 @@ test('a printed box needs the words and no artwork', () => {
 });
 
 test('a custom box goes through the full packaging chain', () => {
-  const custom = { type: 'oem', box_level: 'custom' };
+  const custom = { engagements: [{ kind: 'oem', box_level: 'custom' }] };
   const needs = kitNeeds('custom');
   assert.deepEqual(needs.stages, ['prepress', 'proof', 'sample']);
   assert.ok(needs.files.includes('artwork_file_id'));
@@ -209,18 +209,18 @@ test('a pouch and a starter kit go out plain for everybody', () => {
   // Branding is a property of the standard box alone, so an OEM on `custom`
   // ordering a pouch gets a plain pouch — and production must not sit
   // waiting for artwork that was never going to exist for it.
-  const custom = { type: 'oem', box_level: 'custom' };
+  const custom = { engagements: [{ kind: 'oem', box_level: 'custom' }] };
   for (const pack of ['pouch', 'kit']) {
-    assert.equal(boxBranding(custom, pack), 'plain', pack);
-    assert.equal(needsBrandKit(custom, pack), false, pack);
+    assert.equal(boxBranding(custom, {}, pack), 'plain', pack);
+    assert.equal(needsBrandKit(custom, {}, pack), false, pack);
   }
-  assert.equal(boxBranding(custom, 'standard'), 'custom');
+  assert.equal(boxBranding(custom, {}, 'standard'), 'custom');
 });
 
 test('an OEM with no level set is treated as plain, never as custom', () => {
   // Failing closed: the expensive mistake is printing something, not
   // printing nothing, and a level nobody chose is not a mandate to print.
-  const vague = { type: 'oem' };
-  assert.equal(boxBranding(vague, 'standard'), 'plain');
-  assert.equal(needsBrandKit(vague, 'standard'), false);
+  const vague = { engagements: [{ kind: 'oem' }] };
+  assert.equal(boxBranding(vague, {}, 'standard'), 'plain');
+  assert.equal(needsBrandKit(vague, {}, 'standard'), false);
 });
