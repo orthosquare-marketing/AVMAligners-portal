@@ -767,6 +767,28 @@ export const Consignment = model('Consignment', 'consignments', {
   delivered_at: { type: Date, default: null },
   proof_of_delivery: { type: String, default: null },
   claim_ref: { type: String, default: null },
+  // What is in the box, in money. Added 06-12-2026 with Gaurav's freight
+  // rule: we bear the courier cost at ₹5,000 or more and the partner pays
+  // the actual cost below it, so the value is what sorts a consignment into
+  // one half or the other.
+  //
+  // Written once, at hand-over, rather than recounted later. A declared
+  // value goes on the waybill and the waybill is evidence: a figure that
+  // changes afterwards because a price list changed would contradict the
+  // paper the courier holds.
+  goods_value_paise: paise(),
+  // Who bears the freight on this one, decided by rules/freight.js from the
+  // value above. Kept on the record because it is what the invoice and the
+  // courier booking both read, and because a rule re-run in March against a
+  // changed threshold would give a different answer about a parcel that has
+  // already gone.
+  freight_borne_by: { type: String, default: null, enum: ['us', 'partner', null] },
+  // What the courier actually billed. Null until their bill arrives — "actual
+  // courier cost" means the actual cost, and an estimate on a partner's
+  // invoice is a figure they cannot check and we cannot defend.
+  courier_charge_paise: paise(),
+  courier_charge_at: { type: Date, default: null },
+  freight_invoice_ref: { type: String, default: null },
 }, [
   [{ courier: 1, delivered_at: 1 }],           // the logistics follow-up list
 ]);

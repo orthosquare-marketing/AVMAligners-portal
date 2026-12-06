@@ -1434,6 +1434,20 @@ export const SETTINGS = {
    */
   einvoicing: false,                 // true once turnover crosses ₹5 crore
 
+  /**
+   * The consignment value at or above which we bear the freight.
+   *
+   * Gaurav, 06-12-2026. Asked who pays the courier he said we do — then
+   * "that has to have some minimum value, like 5000 rupees", and below it the
+   * partner pays "actual courier cost". So ₹5,000, and the rule is in
+   * rules/freight.js.
+   *
+   * A setting rather than a number in the flow, because who bears a cost is
+   * a commercial decision and the day it changes should be a settings change
+   * — the same reasoning as signing_fee_borne_by above.
+   */
+  freight_borne_by_us_above_paise: 500000,     // ₹5,000
+
   // Not decided — see docs/handover/11-decisions-log.md
   credit_limit_default: null,       // D01
   discount_limit_sales_head: null,  // D02

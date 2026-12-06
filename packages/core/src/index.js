@@ -10,6 +10,7 @@ export * from './rules/credit.js';
 export * from './rules/engagements.js';
 export * from './rules/seats.js';
 export * from './rules/branding.js';
+export * from './rules/freight.js';
 export * from './rules/pricing.js';
 export * from './rules/guards.js';
 export * from './rules/onboarding.js';

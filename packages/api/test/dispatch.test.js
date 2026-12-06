@@ -469,3 +469,118 @@ test('a part dispatch is charged per box, not per case', async () => {
   // All three against the one case, so the bill reads as what it is.
   assert.ok(lines.every((l) => l.case_ref === 'AVM-2026-0869'));
 });
+
+// --- freight ---------------------------------------------------------------
+//
+// Gaurav, 06-12-2026: we bear the courier cost on a consignment of ₹5,000 or
+// more; below that the partner pays "actual courier cost". The actual cost
+// arrives on the courier's bill days after the parcel does, so it is recorded
+// and charged on then — never estimated at hand-over.
+//
+// The box in these tests holds sets 1–18 of case AVM-2026-0869, both arches,
+// which is the aligners drawn against that case in the seed's credit rows.
+
+/** The account the seeded case belongs to. */
+const COASTAL = {
+  _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
+  engagements: [{ kind: 'distributor' }], supply_type_default: 'full',
+  territory: 'south', city: 'Chennai', state: 'live', credit_limit_paise: 0,
+  created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06',
+};
+
+/** Credit rows: a block bought at a rate, and sets drawn against this case. */
+const creditRows = (rate, drawn) => [
+  { _id: 'ac-buy', at: new Date('2026-11-20'), credit_ref: 'AC-2026-00001',
+    partner_id: 'p-coastal', kind: 'purchased', aligners: 500, rate_paise: rate,
+    invoice_ref: 'INV-2026-0438', case_ref: null, arch: null,
+    set_from: null, set_to: null, reason: null,
+    actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: 't' },
+  { _id: 'ac-use', at: new Date('2026-12-01'), credit_ref: 'AC-2026-00002',
+    partner_id: 'p-coastal', kind: 'consumed', aligners: drawn, rate_paise: null,
+    invoice_ref: null, case_ref: 'AVM-2026-0869', arch: 'both',
+    set_from: 1, set_to: drawn / 2, reason: null,
+    actor_id: 'u-07', actor_role: 'partner', created_by: 'u-07', release: 't' },
+];
+
+/** Hand over a closed box on a named waybill, and return the consignment. */
+const shipOn = async (app, waybill) => {
+  const ref = await closedBox(app);
+  return call(app, 'POST', '/api/consignments', {
+    as: 'dispatch', body: { box_ref: ref, courier: 'Bluedart', waybill },
+  });
+};
+
+test('a consignment worth ₹5,000 or more is ours to pay', async () => {
+  // 36 aligners at ₹700 is ₹25,200.
+  const { app } = portal({
+    outOfPhase: [],
+    seed: { ...DISPATCH_SEED, partners: [COASTAL], aligner_credits: creditRows(70000, 36) },
+  });
+  const r = await shipOn(app, 'BD20001');
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.goods_value_paise, 2520000);
+  assert.equal(r.body.freight_borne_by, 'us');
+});
+
+test('a small consignment is the partner`s, and nothing is charged yet', async () => {
+  // 2 aligners at ₹700 is ₹1,400.
+  const { app } = portal({
+    outOfPhase: [],
+    seed: { ...DISPATCH_SEED, partners: [COASTAL], aligner_credits: creditRows(70000, 2) },
+  });
+  const r = await shipOn(app, 'BD20002');
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.goods_value_paise, 140000);
+  assert.equal(r.body.freight_borne_by, 'partner');
+  // And no freight invoice: the courier has not billed us yet.
+  assert.equal(r.body.freight_invoice_ref, null);
+});
+
+test('the courier bill is recorded and charged on to the partner', async () => {
+  const { app, store } = portal({
+    outOfPhase: [],
+    seed: { ...DISPATCH_SEED, partners: [COASTAL], aligner_credits: creditRows(70000, 2) },
+  });
+  const cn = await shipOn(app, 'BD20003');
+
+  const r = await call(app, 'POST', `/api/consignments/${cn.body.ref}/courier-charge`, {
+    as: 'dispatch', body: { rupees: 145, reference: 'BD-BILL-8891' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.courier_charge_paise, 14500);
+  assert.match(r.body.note, /Charged on to the partner/);
+
+  const line = store._data.invoice_lines.at(-1);
+  assert.equal(line.product, 'freight');
+  assert.equal(line.amount_paise, 14500, 'what the courier charged, to the rupee');
+  assert.equal(line.price_list_id ?? null, null, 'off no price list');
+  assert.match(line.description, new RegExp(cn.body.ref));
+});
+
+test('on a consignment we bear, the courier bill is recorded and nobody is billed', async () => {
+  const { app, store } = portal({
+    outOfPhase: [],
+    seed: { ...DISPATCH_SEED, partners: [COASTAL], aligner_credits: creditRows(70000, 36) },
+  });
+  const cn = await shipOn(app, 'BD20004');
+  const before = store._data.invoice_lines.length;
+
+  const r = await call(app, 'POST', `/api/consignments/${cn.body.ref}/courier-charge`, {
+    as: 'dispatch', body: { rupees: 320 },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.courier_charge_paise, 32000, 'what our own carriage cost is worth knowing');
+  assert.match(r.body.note, /We bear the freight/);
+  assert.equal(store._data.invoice_lines.length, before, 'and nothing was billed');
+});
+
+test('a box whose value cannot be worked out still ships', async () => {
+  // No credit rows at all. A billing question must never hold a box at the
+  // loading bay — the gap is left visible instead.
+  const { app } = portal({
+    outOfPhase: [], seed: { ...DISPATCH_SEED, partners: [COASTAL], aligner_credits: [] },
+  });
+  const r = await shipOn(app, 'BD20005');
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.freight_borne_by, null);
+});
