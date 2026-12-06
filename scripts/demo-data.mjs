@@ -233,6 +233,18 @@ async function tallies(built = null) {
   // rows take a `set_id`, and until 05-12-2026 there was nothing for it to
   // point at: the sample data invented `BT-0129-S1` from the batch's own
   // reference, and the register — which is evidence — kept it forever.
+  //
+  // "Forever" is the operative word, and it is why this only judges rows
+  // that carry `set_ref`. The registers are append-only at the database
+  // user, so every scan written by every earlier seed is still there and
+  // cannot be removed. On the first deploy after the set record existed,
+  // this check reported 120 of them and will report them on every rebuild
+  // from now until the database is thrown away.
+  //
+  // A check that cries wolf on every run is a check people learn to scroll
+  // past, which is worse than not having it. `set_ref` is written only by
+  // code that had a real set to name, so a row without one predates the
+  // record and cannot be judged — it is counted and said once, not listed.
   if (!built) {
     const [trays, scans, judged] = await Promise.all([
       ALL_RECORDS.AlignerSet.find({}, { _id: 1, ref: 1, print_order_id: 1 }).lean(),
@@ -240,12 +252,21 @@ async function tallies(built = null) {
       REG.R04.find({}, { set_id: 1, set_ref: 1, batch_id: 1 }).lean(),
     ]);
     const S = by(trays);
+    let older = 0;
     for (const [what, rows] of [['a station scan', scans], ['a quality result', judged]]) {
       for (const row of rows) {
+        if (!row.set_ref) { older += 1; continue; }
         if (!S.has(String(row.set_id))) {
-          wrong.push(`${what} names a set that does not exist: ${row.set_ref ?? row.set_id}`);
+          wrong.push(`${what} names a set that does not exist: ${row.set_ref}`);
         }
       }
+    }
+    if (older) {
+      console.log(`
+  ${older} register row(s) predate the set record and name a set by a
+  made-up string. They cannot be removed — the registers are append-only —
+  and they are not judged here.
+`);
     }
   }
 
