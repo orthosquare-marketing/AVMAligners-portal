@@ -20,8 +20,9 @@ import React, { useState } from 'react';
 
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
-import { t } from '../i18n/active.js';
+import { t, words } from '../i18n/active.js';
 import { canReach, Done, Field, Opened, Refusal, Table, state, useRows, WhoseTurn } from '../common.jsx';
+import { PRODUCTS, PRODUCT_KEYS, UNPRICED_PAISE } from '@avm/core';
 
 /** Moves the invoice lifecycle allows, by role. */
 const CANCEL = {
@@ -74,6 +75,16 @@ const linesTotal = (invoice) =>
 export function PriceLists({ me }) {
   const { rows, total, refusal, reload } = useRows('/price-lists?limit=100');
   const [adding, setAdding] = useState(false);
+  // What a list actually charges, which the table never showed — it printed
+  // "Rates: 1" and left the figure itself somewhere nobody could reach.
+  // Gaurav, 06-12-2026: "I need a page where I can actually edit these
+  // prices."
+  const [open, setOpen] = useState(null);
+  // A live list is never edited, so editing means starting the next one from
+  // this one and changing the numbers. The old list stays exactly as it was,
+  // which is what lets an invoice raised in December still be explained in
+  // March.
+  const [copyOf, setCopyOf] = useState(null);
   const [note, setNote] = useState(null);
   const [denied, setDenied] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -117,8 +128,11 @@ export function PriceLists({ me }) {
 
       {adding && (
         <AddPriceList
-          onDone={(message) => { setAdding(false); setNote(message); reload(); }}
-          onCancel={() => setAdding(false)}
+          startFrom={copyOf}
+          onDone={(message) => {
+            setAdding(false); setCopyOf(null); setNote(message); reload();
+          }}
+          onCancel={() => { setAdding(false); setCopyOf(null); }}
         />
       )}
 
@@ -136,11 +150,20 @@ export function PriceLists({ me }) {
               <td className="num">{p.rates?.length ?? 0}</td>
               <td>{state(p.state)}</td>
               <td>
+                <button
+                  type="button"
+                  className="plain small"
+                  onClick={() => setOpen(open === p._id ? null : p._id)}
+                >
+                  {open === p._id ? t('ui.close') : t('ui.seeTheRates')}
+                </button>
                 {p.state === 'draft' && mayPublish && (
                   <button type="button" className="plain small" disabled={busy} onClick={() => publish(p)}>
                     {t('ui.makeItLive')}
                   </button>
                 )}
+                {/* Which list the bills actually come off. The state column
+                    says "live"; this says what live means. */}
                 {p.state === 'live' && <span className="hint">{t('ui.pricingFromThis')}</span>}
               </td>
             </tr>
@@ -148,17 +171,95 @@ export function PriceLists({ me }) {
         </Table>
       </div>
 
+      {open && (() => {
+        const list = rows?.find((p) => p._id === open);
+        if (!list) return null;
+        const by = Object.fromEntries((list.rates ?? []).map((r) => [r.product, r]));
+        return (
+          <div className="panel mt">
+            <div className="panelhead">
+              <div>
+                <h2>{list.name}</h2>
+                <p className="sub">
+                  {t(`ui.customer_${list.customer_type}`, list.customer_type)}
+                  {' · '}
+                  {t(`ui.supply_${list.supply_type}`, list.supply_type)}
+                  {' · '}
+                  {state(list.state)}
+                </p>
+              </div>
+              <button type="button" className="plain small" onClick={() => setOpen(null)}>
+                {t('ui.close')}
+              </button>
+            </div>
+
+            <Table head={[{ label: 'Product' }, { label: 'Unit' }, { label: 'Rate' }]}>
+              {PRODUCT_KEYS.map((product) => {
+                const rate = by[product];
+                const unpriced = rate && rate.rate_paise === UNPRICED_PAISE;
+                return (
+                  <tr key={product}>
+                    <td>{t(`product.${product}`, words(product))}</td>
+                    <td className="hint">{PRODUCTS[product]?.unit}</td>
+                    <td className="num">
+                      {!rate && <span className="hint">{t('ui.notOnThisList')}</span>}
+                      {/* One rupee is nobody's price. It is the placeholder
+                          Gaurav asked for, and it says so rather than
+                          looking like a decision — which is exactly how
+                          ₹18,500 an aligner survived unquestioned. */}
+                      {rate && unpriced && <span className="alert">{t('ui.notPricedYet')}</span>}
+                      {rate && !unpriced && formatMoney(rate.rate_paise)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </Table>
+
+            {mayAdd && (
+              <div className="row mt">
+                <button
+                  type="button"
+                  onClick={() => { setCopyOf(list); setAdding(true); setOpen(null); setNote(null); }}
+                >
+                  {t('ui.startNextFromThis')}
+                </button>
+                <span className="hint">{t('ui.liveListNeverEdited')}</span>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noPriceListsYet')}</div>}
     </>
   );
 }
 
 /** A new price list, in rupees. One live list per customer and supply type. */
-function AddPriceList({ onDone, onCancel }) {
+function AddPriceList({ startFrom = null, onDone, onCancel }) {
   const [form, setForm] = useState({
-    name: '', customer_type: 'distributor', supply_type: 'full', in_force_from: '',
+    name: startFrom ? `${startFrom.name} — revised` : '',
+    customer_type: startFrom?.customer_type ?? 'distributor',
+    supply_type: startFrom?.supply_type ?? 'full',
+    in_force_from: '',
   });
-  const [rates, setRates] = useState([{ product: 'aligner', rupees: '' }]);
+  // Every product the portal knows, each with a box for its rate. A list
+  // rather than rows you add by hand, because a price list that quietly
+  // omits `retainer` is a retainer nobody can sell, and nothing would say
+  // so until somebody tried.
+  const [rates, setRates] = useState(() => {
+    const by = Object.fromEntries((startFrom?.rates ?? []).map((r) => [r.product, r]));
+    return PRODUCT_KEYS.map((product) => ({
+      product,
+      // Carried across so the next list starts from what the last one
+      // charged and only the changed numbers are retyped. A rate nobody has
+      // decided comes across blank rather than as one rupee, so it is
+      // decided or left out, never inherited by accident.
+      rupees: by[product] && by[product].rate_paise !== UNPRICED_PAISE
+        ? String(Math.round(by[product].rate_paise / 100))
+        : '',
+    }));
+  });
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -206,7 +307,9 @@ function AddPriceList({ onDone, onCancel }) {
       <div className="formrow">
         <Field label={t('col.customer_type')} htmlFor="pl-customer">
           <select id="pl-customer" value={form.customer_type} onChange={set('customer_type')}>
-            <option value="channel_partner">{t('ui.customer_channel_partner')}</option>
+            {/* No `channel_partner`: it is not a way of trading any more, and
+                the model refuses it outright — so the option was an
+                immediate refusal with no explanation on screen. */}
             <option value="distributor">{t('ui.customer_distributor')}</option>
             <option value="oem">{t('ui.customer_oem')}</option>
           </select>
@@ -224,9 +327,13 @@ function AddPriceList({ onDone, onCancel }) {
 
       <h3>{t('ui.theRates')}</h3>
       {rates.map((r, i) => (
-        <div className="formrow" key={i}>
-          <Field label={t('col.product')} htmlFor={`pl-product-${i}`}>
-            <input id={`pl-product-${i}`} value={r.product} onChange={setRate(i, 'product')} />
+        <div className="formrow" key={r.product}>
+          <Field label={t('col.product')}>
+            <p className="hint">
+              <b>{t(`product.${r.product}`, words(r.product))}</b>
+              {' · '}
+              {PRODUCTS[r.product]?.unit}
+            </p>
           </Field>
           <Field label={t('col.rate')} htmlFor={`pl-rate-${i}`}>
             <input

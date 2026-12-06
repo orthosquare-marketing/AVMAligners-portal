@@ -28,7 +28,10 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock } from '@avm/core';
+import {
+  makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock,
+  PRODUCT_KEYS, UNPRICED_PAISE, ALIGNER,
+} from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
 import { hashPassword } from '@avm/api/src/auth.js';
@@ -952,12 +955,24 @@ const territories = await add(ALL_RECORDS.Territory, [
 // the offers and quantity" — when he gives the breaks, they go in here, and
 // until then the portal charges the list price rather than a guess.
 const ALIGNER_RATE = rupees(700);
+
+// Every product the portal knows, so a partner can be invoiced for the plan,
+// the refinements, the retainer and the freight rather than only for trays.
+// One rupee on each of them, as Gaurav asked on 06-12-2026: a placeholder
+// that is absurd on its face, so nobody mistakes it for a decided price the
+// way ₹18,500 was mistaken for one.
+const rateFor = (product) => ({
+  product,
+  rate_paise: product === ALIGNER ? ALIGNER_RATE : UNPRICED_PAISE,
+  slabs: [],
+});
+
 const priceList = (name, customerType, supplyType) => ({
   name,
   customer_type: customerType,
   supply_type: supplyType,
   in_force_from: day(120),
-  rates: [{ product: 'aligner', rate_paise: ALIGNER_RATE, slabs: [] }],
+  rates: PRODUCT_KEYS.map(rateFor),
   ...lived('live', day(120)),
   ...stamp(day(120)),
 });

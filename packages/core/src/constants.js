@@ -1122,6 +1122,60 @@ export const BRANDABLE_PACKAGING = ['standard'];
  * boxes those aligners will be sent in is not known on the day they are
  * bought.
  */
+/**
+ * What we sell a channel partner, besides the aligner itself.
+ *
+ * Scoped 06-12-2026, when Gaurav asked what a partner would be paying for
+ * and the honest answer was "aligners, and nothing else the portal knows
+ * about". A partner buys more than trays — the plan behind them, the
+ * refinements when teeth move differently, the retainer at the end, the
+ * freight, a scanner — and none of it could be put on an invoice, because
+ * the only product the portal had a name for was `aligner`.
+ *
+ * So this is the list of names. It is deliberately a list in the spine and
+ * not free text on a price list: the rate box asked for a product by typing
+ * until today, which means `retainer` and `Retainer` and `retianer` were
+ * three different products and two of them could never be sold. The same
+ * shape as the `customer_type` fault found an hour earlier, waiting to
+ * happen again.
+ *
+ * `unit` is what one of the thing is, in the partner's words, so an invoice
+ * line reads as something a person would say out loud.
+ */
+export const PRODUCTS = {
+  aligner:            { unit: 'per aligner (one arch)', of: 'aligners' },
+  treatment_plan:     { unit: 'per case',               of: 'planning' },
+  plan_revision:      { unit: 'per revision',           of: 'planning' },
+  refinement:         { unit: 'per aligner',            of: 'aligners' },
+  replacement_tray:   { unit: 'per tray',               of: 'aligners' },
+  retainer:           { unit: 'per arch',               of: 'aligners' },
+  express_production: { unit: 'per case',               of: 'service' },
+  freight:            { unit: 'per consignment',        of: 'service' },
+  starter_kit:        { unit: 'per kit',                of: 'goods' },
+  scanner:            { unit: 'per scanner',            of: 'goods' },
+  training:           { unit: 'per session',            of: 'service' },
+};
+
+export const PRODUCT_KEYS = Object.keys(PRODUCTS);
+
+/**
+ * A rate nobody has decided yet.
+ *
+ * Gaurav's instruction on 06-12-2026, having just been shown what an
+ * undecided number does when it is left looking plausible: put the new
+ * services in at one rupee until he prices them.
+ *
+ * One rupee is the right placeholder precisely because it is absurd. The
+ * fault found an hour earlier was ₹18,500 for one aligner — a number that
+ * looked like a price, sat in the sample data, was seeded onto the live
+ * database, and would have billed a partner ₹18.5 lakh for a block of a
+ * hundred. Nobody questioned it because it looked decided.
+ *
+ * Nothing costs one rupee. So every screen that shows a rate marks this one
+ * as not yet priced, and nobody can mistake it for a decision.
+ */
+export const UNPRICED_PAISE = 100;
+
 export const BRANDING_CHARGES = {
   plain:   { setup_paise: 0,      per_box_paise: 0 },
   printed: { setup_paise: 0,      per_box_paise: 0 },
