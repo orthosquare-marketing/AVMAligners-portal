@@ -31,7 +31,7 @@ import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
 import {
   makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock,
   PRODUCT_KEYS, UNPRICED_PAISE, ALIGNER, secondSeatIsSound, byKey,
-  OEM_PREMIUM, BOX_LEVELS, priceListKeyFor,
+  OEM_PREMIUM, BOX_LEVELS, priceListKeyFor, offerIsSound,
 } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
@@ -1047,6 +1047,42 @@ const priceLists = await add(ALL_RECORDS.PriceList, [
     `OEM ${boxWay[level]} — ${supply} supply 2026`, 'oem', supply, level,
   ))),
 ]);
+
+// Offers, 06-12-2026. Gaurav: "if there are clear offers going on, on our
+// portal... then that discount can be automatically added."
+//
+// Two of them, one running and one stopped early, so the sample data
+// exercises both — and so this check, which is the only thing that builds
+// every record against real mongoose validation, covers the Offer model at
+// all. A new model with no row here is a model nothing validates until the
+// real server tries to use it.
+const offers = await add(ALL_RECORDS.Offer, [
+  {
+    ref: 'OF-2026-001', name: 'December push (demo)',
+    kind: 'percent', percent: 10, off_paise: 0,
+    runs_from: day(30), runs_to: day(-30),
+    min_quantity: 100, partner_ids: [], customer_types: ['distributor'],
+    box_levels: [], products: [],
+    ...lived('live', day(35)), ...stamp(day(35)),
+  },
+  {
+    ref: 'OF-2026-002', name: 'Diwali week (demo)',
+    kind: 'per_unit', percent: null, off_paise: 3500,
+    runs_from: day(90), runs_to: day(60),
+    min_quantity: null, partner_ids: [], customer_types: [],
+    box_levels: [], products: [],
+    ended_reason: 'the stock it was clearing has gone',
+    ...lived('ended', day(60)), ...stamp(day(95)),
+  },
+]);
+
+// Each one has to satisfy the rule the lifecycle asks before it goes live.
+// An unsound offer in the sample data is one the portal would refuse to
+// publish, which makes the demo a demo of something we do not have.
+for (const o of offers) {
+  const sound = offerIsSound(o);
+  if (!sound.ok) throw new Error(`${o.name}: ${sound.reason}`);
+}
 
 // --- partners, dentists, patients -----------------------------------------
 

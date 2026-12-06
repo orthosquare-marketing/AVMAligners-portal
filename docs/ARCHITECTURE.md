@@ -40,11 +40,11 @@ cases, approval, production, quality, stock, dispatch, money, support.
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
-**Modules** (27) — what appears in the menu. Each belongs to one area and
+**Modules** (28) — what appears in the menu. Each belongs to one area and
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
-**Lifecycles** (19) — the states a record may be in, the moves between them,
+**Lifecycles** (20) — the states a record may be in, the moves between them,
 the roles that may make each move, and the guards each move must pass.
 
 Two further pieces sit beside them: `scope.js`, which says which records a
@@ -351,6 +351,7 @@ a price change next month must not alter what an invoice already says.
 | M24 | Tickets | support |
 | M25 | Controlled documents | quality |
 | M26 | Aligner credit | money |
+| M28 | Offers | sales |
 
 All of them are built. M03 is a list with nothing to press, because the
 audit trail is append-only and that is the point of it.

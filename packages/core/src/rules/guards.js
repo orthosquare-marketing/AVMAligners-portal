@@ -10,6 +10,7 @@
 // names the setting. It does not guess.
 
 import { SETTINGS, PHASE, guardInPhase } from '../constants.js';
+import { offerIsSound } from './offers.js';
 import { allow, deny, CODES } from './result.js';
 
 const g = (reason) => deny(CODES.GUARD, reason);
@@ -320,6 +321,20 @@ export const GUARDS = {
     rec?.proof_of_delivery
       ? allow()
       : g('A consignment is not marked delivered without proof of delivery.'),
+
+  // --- offers --------------------------------------------------------------
+
+  /**
+   * An offer is checked before it goes live, not when it is applied.
+   *
+   * An unsound offer that reached `live` would silently cover nothing, and
+   * nobody would find out until a partner asked why they had not had their
+   * discount — by which time the offer has expired and the sale is invoiced.
+   */
+  offer_is_sound: (rec) => {
+    const r = offerIsSound(rec);
+    return r.ok ? allow() : r;
+  },
 
   // --- money ---------------------------------------------------------------
 

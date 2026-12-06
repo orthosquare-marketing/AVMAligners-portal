@@ -1247,3 +1247,300 @@ function OneTicket({ ticket, role, onChanged, onClose }) {
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// M28 · Offers
+// ---------------------------------------------------------------------------
+//
+// Gaurav, 06-12-2026: "if there are clear offers going on, on our portal...
+// then that discount can be automatically added." So this screen is only for
+// setting one up and stopping it; nothing here applies a discount, because
+// the till does that by itself and a discount somebody has to remember to
+// apply is the thing he was asking to be rid of.
+//
+// Drafting is open to the sales area. Running one is the Sales Program Head's
+// alone, and the server refuses anybody else — so the buttons here are
+// disabled with the reason beside them rather than left to be pressed.
+
+export function Offers({ me }) {
+  const { rows, total, refusal, reload } = useRows('/offers?limit=100');
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [denied, setDenied] = useState(null);
+  const [stopping, setStopping] = useState(null);
+  const [why, setWhy] = useState('');
+
+  const role = me?.me?.role;
+  const held = me?.menu?.find((m) => m.key === 'M28')?.level ?? 0;
+  const mayDraft = held >= 2;
+  // The lifecycle says sales_program_head, and this agrees with it rather
+  // than guessing from the area letter — which would offer the button to
+  // every sales role and have the server refuse them.
+  const mayRun = role === 'sales_program_head';
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setDenied(null);
+    try {
+      await fn();
+      setNote(message);
+      reload();
+    } catch (err) {
+      setDenied(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** What the offer takes off, in words a partner would recognise. */
+  const takesOff = (o) => (o.kind === 'percent'
+    ? `${o.percent}%`
+    : `${formatMoney(o.off_paise)} ${t('ui.perAligner')}`);
+
+  /** Who it covers. An empty list is everybody, and says so. */
+  const covers = (o) => {
+    const bits = [];
+    if (o.partner_ids?.length) bits.push(`${o.partner_ids.length} ${t('ui.partnersCount')}`);
+    if (o.customer_types?.length) {
+      bits.push(o.customer_types.map((k) => t(`ui.customer_${k}`, k)).join(', '));
+    }
+    if (o.box_levels?.length) bits.push(o.box_levels.join(', '));
+    if (o.min_quantity) bits.push(`${o.min_quantity}+`);
+    return bits.length ? bits.join(' · ') : t('ui.everybody');
+  };
+
+  return (
+    <>
+      <h1>{t('module.M28')}</h1>
+      <p className="sub">
+        {total} {total === 1 ? t('ui.offer') : t('ui.offersCount')} {t('ui.offersExplained')}
+      </p>
+
+      <Refusal>{refusal || denied}</Refusal>
+      <Done>{note}</Done>
+
+      {mayDraft && !adding && (
+        <div className="row mt">
+          <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
+            {t('ui.addOffer')}
+          </button>
+        </div>
+      )}
+
+      {adding && (
+        <AddOffer
+          onDone={(message) => { setAdding(false); setNote(message); reload(); }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Offer' }, { label: 'Name' }, { label: 'Takes off' },
+          { label: 'Covers' }, { label: 'Runs' }, { label: 'State' }, { label: 'Action' },
+        ]}>
+          {rows?.map((o) => (
+            <tr key={o._id}>
+              <td className="ref">{o.ref}</td>
+              <td>{o.name}</td>
+              <td className="num">{takesOff(o)}</td>
+              <td className="hint">{covers(o)}</td>
+              <td>
+                {formatDate(o.runs_from)} – {formatDate(o.runs_to)}
+              </td>
+              <td>{state(o.state)}</td>
+              <td>
+                {o.state === 'draft' && (
+                  <button
+                    type="button" className="plain small"
+                    disabled={busy || !mayRun}
+                    title={mayRun ? undefined : t('ui.onlyProgramHeadRuns')}
+                    onClick={() => act(
+                      () => post(`/offers/${o.ref}/state`, { to: 'live' }),
+                      t('ui.offerIsRunning'),
+                    )}
+                  >
+                    {t('ui.runIt')}
+                  </button>
+                )}
+                {o.state === 'live' && mayRun && (
+                  <button
+                    type="button" className="plain small"
+                    disabled={busy}
+                    onClick={() => { setStopping(o.ref); setWhy(''); setDenied(null); }}
+                  >
+                    {t('ui.stopIt')}
+                  </button>
+                )}
+                {/* The reason beside the disabled control, not instead of
+                    it — CLAUDE.md — but on its own line, or the two run
+                    together and read as one nonsense sentence. */}
+                {o.state === 'draft' && !mayRun && (
+                  <div className="hint">{t('ui.onlyProgramHeadRuns')}</div>
+                )}
+                {o.state === 'ended' && o.ended_reason && (
+                  <span className="hint">{o.ended_reason}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {/* Stopping one early takes a reason, asked for on the page.
+          Deliberately not a browser prompt: a modal dialog blocks everything
+          behind it, including the screens walk, and a reason typed into a
+          grey box nobody can style is a reason nobody can read back. */}
+      {stopping && (
+        <div className="panel mt">
+          <h2>{t('ui.stopIt')} · {stopping}</h2>
+          <p className="sub">{t('ui.whyStopIt')}</p>
+          <Field label={t('col.reason')} htmlFor="of-why">
+            <input id="of-why" value={why} onChange={(e) => setWhy(e.target.value)} />
+          </Field>
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy || why.trim().length < 5}
+              onClick={() => act(
+                () => post(`/offers/${stopping}/state`, { to: 'ended', reason: why.trim() }),
+                t('ui.offerStopped'),
+              ).then(() => setStopping(null))}
+            >
+              {t('ui.stopIt')}
+            </button>
+            <button type="button" className="plain" onClick={() => setStopping(null)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noOffersYet')}</div>}
+    </>
+  );
+}
+
+/** A new offer. Drafted here; it discounts nothing until it is run. */
+function AddOffer({ onDone, onCancel }) {
+  const [form, setForm] = useState({
+    name: '', kind: 'percent', percent: '', off_rupees: '',
+    runs_from: '', runs_to: '', min_quantity: '', customer_types: [],
+  });
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const toggle = (kind) => () => setForm({
+    ...form,
+    customer_types: form.customer_types.includes(kind)
+      ? form.customer_types.filter((x) => x !== kind)
+      : [...form.customer_types, kind],
+  });
+
+  const amount = form.kind === 'percent' ? form.percent : form.off_rupees;
+  const ready = form.name.trim().length >= 2 && form.runs_from && form.runs_to
+    && Number(amount) > 0;
+
+  return (
+    <form
+      className="panel mt"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setRefusal(null);
+        try {
+          await post('/offers', {
+            name: form.name.trim(),
+            kind: form.kind,
+            percent: form.kind === 'percent' ? Number(form.percent) : null,
+            off_rupees: form.kind === 'per_unit' ? Number(form.off_rupees) : null,
+            runs_from: form.runs_from,
+            runs_to: form.runs_to,
+            min_quantity: form.min_quantity ? Number(form.min_quantity) : null,
+            customer_types: form.customer_types,
+          });
+          onDone(t('ui.offerAdded'));
+        } catch (err) {
+          setRefusal(err.message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h2>{t('ui.addOffer')}</h2>
+      <p className="sub">{t('ui.addOfferExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+
+      <Field label={t('col.name')} htmlFor="of-name" hint={t('ui.offerNameHint')}>
+        <input id="of-name" required value={form.name} onChange={set('name')} />
+      </Field>
+
+      <div className="formrow">
+        <Field label={t('col.takes_off')} htmlFor="of-kind">
+          <select id="of-kind" value={form.kind} onChange={set('kind')}>
+            <option value="percent">{t('ui.aPercentage')}</option>
+            <option value="per_unit">{t('ui.anAmountPerAligner')}</option>
+          </select>
+        </Field>
+        {form.kind === 'percent' ? (
+          <Field label={t('ui.aPercentage')} htmlFor="of-pc" hint={t('ui.percentHint')}>
+            <input
+              id="of-pc" type="number" min="1" max="50" step="0.5"
+              value={form.percent} onChange={set('percent')}
+            />
+          </Field>
+        ) : (
+          <Field label={t('ui.anAmountPerAligner')} htmlFor="of-off">
+            <input
+              id="of-off" type="number" min="1" step="1"
+              value={form.off_rupees} onChange={set('off_rupees')}
+            />
+          </Field>
+        )}
+      </div>
+
+      <div className="formrow">
+        <Field label={t('ui.runsFrom')} htmlFor="of-from">
+          <input id="of-from" type="date" required value={form.runs_from} onChange={set('runs_from')} />
+        </Field>
+        {/* Required, because the one thing everybody forgets is to turn a
+            discount off. */}
+        <Field label={t('ui.runsTo')} htmlFor="of-to" hint={t('ui.runsToHint')}>
+          <input id="of-to" type="date" required value={form.runs_to} onChange={set('runs_to')} />
+        </Field>
+        <Field label={t('ui.minQuantity')} htmlFor="of-min" hint={t('ui.minQuantityHint')}>
+          <input id="of-min" type="number" min="1" step="1" value={form.min_quantity} onChange={set('min_quantity')} />
+        </Field>
+      </div>
+
+      <Field label={t('col.customer_type')} htmlFor="of-dist" hint={t('ui.emptyMeansEverybody')}>
+        <div className="row">
+          <label htmlFor="of-dist">
+            <input
+              id="of-dist" type="checkbox"
+              checked={form.customer_types.includes('distributor')}
+              onChange={toggle('distributor')}
+            />
+            {' '}{t('ui.customer_distributor')}
+          </label>
+          <label htmlFor="of-oem">
+            <input
+              id="of-oem" type="checkbox"
+              checked={form.customer_types.includes('oem')}
+              onChange={toggle('oem')}
+            />
+            {' '}{t('ui.customer_oem')}
+          </label>
+        </div>
+      </Field>
+
+      <div className="row">
+        <button type="submit" disabled={busy || !ready}>{t('ui.saveTheDraft')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}

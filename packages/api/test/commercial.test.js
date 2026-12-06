@@ -774,3 +774,81 @@ test('the desk roster is for whoever may hand work out, and nobody else', async 
   const caller = await call(app, 'GET', '/api/leads/desk-members?desk=bizdev', { as: 'bizdev' });
   assert.equal(caller.status, 403);
 });
+
+// --- offers ----------------------------------------------------------------
+//
+// Gaurav, 06-12-2026: "if there are clear offers going on, on our portal...
+// then that discount can be automatically added", and "running offers can be
+// configured by marketing team". There is no marketing login, so drafting is
+// open to the sales area and publishing is the program head's — the same
+// authority that negotiates bulk discounts.
+
+const OFFER = {
+  name: 'December push',
+  kind: 'percent',
+  percent: 10,
+  runs_from: '2026-12-01',
+  runs_to: '2026-12-31',
+};
+
+test('a sales member may draft an offer and may not run one', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/offers', { as: 'salesMember', body: OFFER });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.match(made.body.ref, /^OF-2026-\d{3}$/);
+  assert.equal(made.body.state, 'draft');
+
+  // A live offer discounts every sale it covers, which has one owner.
+  const byMember = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'salesMember', body: { to: 'live' },
+  });
+  assert.equal(byMember.status, 403);
+
+  const byHead = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'live' },
+  });
+  assert.equal(byHead.status, 200, JSON.stringify(byHead.body));
+  assert.equal(byHead.body.state, 'live');
+});
+
+test('an offer with no end date is refused while somebody is still looking at the form', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/offers', {
+    as: 'programHead', body: { ...OFFER, runs_to: null },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /needs a date it ends/);
+});
+
+test('rupees typed for an amount offer become paise once', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/offers', {
+    as: 'programHead',
+    body: {
+      ...OFFER, kind: 'per_unit', percent: null, off_rupees: 35,
+    },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.off_paise, 3500);
+  assert.equal(r.body.percent, null, 'and a percentage is not left lying beside it');
+});
+
+test('ending an offer early needs a reason', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/offers', { as: 'programHead', body: OFFER });
+  await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'live' },
+  });
+
+  const thin = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'ended' },
+  });
+  assert.equal(thin.status, 409);
+
+  const full = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'ended', reason: 'the stock it was clearing has gone' },
+  });
+  assert.equal(full.status, 200);
+  assert.equal(full.body.state, 'ended');
+  assert.match(full.body.ended_reason, /stock it was clearing/);
+});

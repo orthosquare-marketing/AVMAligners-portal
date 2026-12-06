@@ -23,7 +23,7 @@ import { dentistRoutes, patientRoutes } from './people.js';
 import { caseRoutes } from './cases.js';
 import { fileRoutes } from './files.js';
 import { planRoutes } from './plans.js';
-import { priceListRoutes, leadRoutes, territoryRoutes } from './commercial.js';
+import { priceListRoutes, offerRoutes, leadRoutes, territoryRoutes } from './commercial.js';
 import { printOrderRoutes, batchRoutes, machineRoutes } from './production.js';
 import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './quality.js';
 import { lotRoutes, stockItemRoutes, purchaseRoutes } from './stock.js';
@@ -58,6 +58,7 @@ export function mountRoutes(app, { session = {} } = {}) {
   app.use('/api/files', fileRoutes());
   app.use('/api/plans', planRoutes());
   app.use('/api/price-lists', priceListRoutes());
+  app.use('/api/offers', offerRoutes());
   app.use('/api/leads', leadRoutes());
   app.use('/api/territories', territoryRoutes());
   app.use('/api/print-orders', printOrderRoutes());
@@ -84,7 +85,7 @@ export function mountRoutes(app, { session = {} } = {}) {
 export const MOUNTED = [
   '/api/session', '/api/users', '/api/home', '/api/notices', '/api/roles', '/api/audit',
   '/api/partners', '/api/dentists', '/api/patients', '/api/cases', '/api/files',
-  '/api/plans', '/api/price-lists', '/api/leads', '/api/territories',
+  '/api/plans', '/api/price-lists', '/api/offers', '/api/leads', '/api/territories',
   '/api/print-orders', '/api/batches', '/api/machines', '/api/quality',
   '/api/nonconformances', '/api/trace', '/api/lots', '/api/stock',
   '/api/purchase-orders', '/api/boxes', '/api/consignments', '/api/invoices',

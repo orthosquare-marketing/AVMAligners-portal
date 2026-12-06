@@ -23,6 +23,7 @@
 
 import { deny, allow, CODES } from './result.js';
 import { BOX_LEVELS } from '../constants.js';
+import { bestOffer } from './offers.js';
 
 /** The product every price list must carry. One aligner, one arch. */
 export const ALIGNER = 'aligner';
@@ -138,12 +139,31 @@ export function rateFor(priceList, product, quantity) {
  */
 export function priceBlock({
   priceList, product = ALIGNER, quantity, negotiated_paise = null, reason = null, tax_rate = 18,
+  offers = [], partnerId = null, customerType = null, boxLevel = null, on = null,
 } = {}) {
   const found = rateFor(priceList, product, quantity);
   if (!found.ok) return found;
 
   let rate = found.rate_paise;
   let source = found.from > 1 ? 'slab' : 'list';
+  let offer = null;
+
+  // A running offer, applied without anybody asking for it — Gaurav,
+  // 06-12-2026: "then that discount can be automatically added". The best
+  // one for the partner, and only one; see rules/offers.js for why two are
+  // never added together.
+  const best = bestOffer(offers, {
+    partnerId, customerType, boxLevel, product, quantity, on, ratePaise: rate,
+  });
+  if (best) {
+    rate = best.rate_paise;
+    source = 'offer';
+    offer = {
+      ref: best.offer.ref ?? null,
+      name: best.offer.name ?? null,
+      off_paise: best.off_paise,
+    };
+  }
 
   if (negotiated_paise !== null && negotiated_paise !== undefined) {
     if (!Number.isInteger(negotiated_paise) || negotiated_paise < 0) {
@@ -156,6 +176,26 @@ export function priceBlock({
         + 'A negotiated rate cannot be higher than that.',
       );
     }
+    // A negotiated rate the offer already beats is not applied, and the
+    // partner keeps the better one. Taking the negotiated rate here because
+    // somebody typed it would mean a partner paying *more* than the offer
+    // everybody else got, which is the one outcome nobody intended.
+    if (offer && negotiated_paise > rate) {
+      return {
+        ...allow(),
+        rate_paise: rate,
+        list_rate_paise: found.rate_paise,
+        slab_from: found.from,
+        source: 'offer',
+        offer,
+        quantity,
+        gross_paise: rate * quantity,
+        tax_paise: Math.round(rate * quantity * (tax_rate / 100)),
+        total_paise: rate * quantity + Math.round(rate * quantity * (tax_rate / 100)),
+        tax_rate,
+        note: `The running offer ${offer.name} is better than the rate agreed, so it was applied.`,
+      };
+    }
     if (!reason || String(reason).trim().length < 5) {
       return deny(
         CODES.GUARD,
@@ -164,6 +204,9 @@ export function priceBlock({
     }
     rate = negotiated_paise;
     source = 'negotiated';
+    // An offer that was not applied is not mentioned on the line: saying
+    // "offer X, not used" on an invoice invites an argument about why.
+    offer = null;
   }
 
   const gross = rate * quantity;
@@ -175,6 +218,7 @@ export function priceBlock({
     list_rate_paise: found.rate_paise,
     slab_from: found.from,
     source,
+    offer,
     quantity,
     gross_paise: gross,
     tax_paise: tax,

@@ -412,7 +412,7 @@ export const MODULE_COLLECTION = {
   M16: 'quality_results', M17: 'nonconformances', M18: 'material_lots',
   M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
   M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
-  M26: 'aligner_credit', M27: 'patients',
+  M26: 'aligner_credit', M27: 'patients', M28: 'offers',
 };
 
 export const MODULES = [
@@ -450,6 +450,23 @@ export const MODULES = [
   // it has spent, what is left. Phase 1, because nothing can be released for
   // production without it.
   { key: 'M26', name: 'Aligner credit',           area: 'money',      phase: 1, built: true  },
+  // Added 06-12-2026. Gaurav: "if there are clear offers going on, on our
+  // portal... then that discount can be automatically added", and "running
+  // offers can be configured by marketing team".
+  //
+  // In the **sales** area rather than money, because an offer is a
+  // commercial instrument and not a bill — and because money write would
+  // hand whoever runs offers the invoice book as well.
+  //
+  // Who owns it: he said the marketing team, and this portal has no
+  // marketing login. Rather than invent one, drafting is open to the sales
+  // area and **publishing is the Sales Program Head's alone** (the lifecycle
+  // says so), which matches the other half of the same conversation: "that
+  // should be negotiated directly by program manager". A Marketing login is
+  // one row in ACCESS_GRID and one line in LOGINS the day he wants one —
+  // that is what the grid is for — and the lifecycle's `by` list is the only
+  // thing that would change with it.
+  { key: 'M28', name: 'Offers',                   area: 'sales',      phase: 1, built: true  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -880,6 +897,25 @@ export const LIFECYCLES = {
   // A price list is drafted by Accounts and made live by Admin. The access
   // grid cannot express that on its own — both hold Full in money — so the
   // rule lives here, as data, rather than as a role name inside a route.
+  /**
+   * An offer runs for a period and then stops.
+   *
+   * Drafting is open to the sales area; making one live is the Sales Program
+   * Head's alone, because a live offer discounts every sale it covers and
+   * that is a commercial decision with one owner. Ending one early is hers
+   * too. An offer that has run its course needs nobody: the dates do it, and
+   * `ended` is for stopping one before its end date.
+   */
+  offer: {
+    start: 'draft',
+    states: ['draft', 'live', 'ended'],
+    moves: [
+      { from: ['draft'], to: 'live', by: ['sales_program_head'], needs: ['offer_is_sound'] },
+      { from: ['live'], to: 'ended', by: ['sales_program_head'], needs: ['reason_given'] },
+      { from: ['draft'], to: 'ended', by: ['sales_program_head', 'sales_head'], needs: ['reason_given'] },
+    ],
+  },
+
   price_list: {
     start: 'draft',
     states: ['draft', 'live', 'superseded'],
@@ -1482,6 +1518,7 @@ export const REFS = {
   batch:        { prefix: 'BT',   shape: 'BT-NNNN',        width: 4 },
   box:          { prefix: 'BX',   shape: 'BX-NNNN',        width: 4 },
   invoice:      { prefix: 'INV',  shape: 'INV-YYYY-NNNN',  width: 4 },
+  offer:        { prefix: 'OF',   shape: 'OF-YYYY-NNN',    width: 3 },
   receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
   ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },

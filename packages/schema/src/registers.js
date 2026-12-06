@@ -268,6 +268,11 @@ export const InvoiceLine = register('InvoiceLine', 'r09_invoice_lines', {
   quantity: { type: Number, required: true },
   rate_paise: paise({ required: true }),
   discount_paise: paise(),
+  // The offer that took the money off, where one did. Added 06-12-2026: a
+  // discount on a register row has to name its authority, the same way a
+  // rate names the price list it came from — otherwise "why is this ₹630"
+  // has no answer three months later.
+  offer_ref: { type: String, default: null, index: true },
   tax_rate: { type: Number, required: true },
   tax_paise: paise({ required: true }),
   amount_paise: paise({ required: true }),

@@ -16,7 +16,7 @@ import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
-  ENGAGEMENT_KINDS, BOX_LEVELS,
+  ENGAGEMENT_KINDS, BOX_LEVELS, OFFER_KINDS,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -871,6 +871,44 @@ export const PriceList = model('PriceList', 'price_lists', {
   [{ customer_type: 1, supply_type: 1, box_level: 1, state: 1, in_force_from: -1 }],
 ]);
 
+/**
+ * An offer: a discount the portal applies by itself while it runs.
+ *
+ * Gaurav, 06-12-2026: "if there are clear offers going on, on our portal...
+ * then that discount can be automatically added." Every narrowing field is a
+ * list, and an empty list means everybody — an offer for the whole book is
+ * the ordinary kind, and a list of every partner goes stale the next time an
+ * account is opened.
+ *
+ * The rules are in packages/core/src/rules/offers.js, and the lifecycle makes
+ * publishing the Sales Program Head's alone.
+ */
+export const Offer = model('Offer', 'offers', {
+  ...softState('offer'),
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  kind: { type: String, required: true, enum: OFFER_KINDS },
+  // One of these, by `kind`. Both are kept rather than one mixed field, so a
+  // percentage can never be read as paise: 10 meaning 10% and 10 meaning ten
+  // paise in the same column is a fault waiting for a quiet afternoon.
+  percent: { type: Number, default: null },
+  off_paise: paise(),
+  runs_from: { type: Date, required: true, index: true },
+  // Required, deliberately. An offer with no end runs for ever, and the one
+  // thing everybody forgets is to turn a discount off.
+  runs_to: { type: Date, required: true, index: true },
+  min_quantity: { type: Number, default: null },
+  partner_ids: { type: [String], default: [] },
+  customer_types: { type: [String], default: [] },
+  box_levels: { type: [String], default: [] },
+  products: { type: [String], default: [] },
+  ended_reason: { type: String, default: null },
+  approved_by: { type: String, default: null },
+}, [
+  [{ state: 1, runs_from: 1, runs_to: 1 }],    // the live-offers lookup at the till
+]);
+
 // A territory is a label scope uses, with a target against it.
 export const Territory = model('Territory', 'territories', {
   name: { type: String, required: true, unique: true },
@@ -1066,6 +1104,6 @@ export const FileRecord = model('FileRecord', 'files', {
 export const ALL_RECORDS = {
   User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
-  Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
+  Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord, Notice,
 };

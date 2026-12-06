@@ -496,3 +496,85 @@ test('an OEM box way with no live list says which list is missing', async () => 
   assert.equal(r.status, 409);
   assert.match(r.body.error, /custom box/);
 });
+
+// --- an offer applied at the till -----------------------------------------
+//
+// The whole point of an offer, in Gaurav's words: "then that discount can be
+// automatically added." Automatic means nobody types it, nobody remembers
+// it, and the invoice explains itself afterwards.
+
+const liveOffer = (over = {}) => ({
+  _id: 'of-1', ref: 'OF-2026-001', name: 'December push', state: 'live',
+  kind: 'percent', percent: 10, off_paise: 0,
+  runs_from: new Date('2026-01-01'), runs_to: new Date('2027-12-31'),
+  min_quantity: null, partner_ids: [], customer_types: [], box_levels: [], products: [],
+  created_at: new Date(), created_by: 'u-20',
+  ...over,
+});
+
+test('a running offer comes off the sale without anybody asking', async () => {
+  const { app, store } = portal({
+    seed: { ...SEED, partners: PARTNERS.map((p) => ({ ...p })), offers: [liveOffer()] },
+  });
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts', body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 10 },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.row.rate_paise, 63000, '₹630 — ten per cent off ₹700');
+
+  // And the line says why, naming the offer. "Why is this ₹630" is the
+  // question somebody asks in March.
+  const line = store._data.invoice_lines.at(-1);
+  assert.match(line.description, /offer: December push/);
+  assert.equal(line.offer_ref, 'OF-2026-001');
+  assert.equal(line.discount_paise, 70000, '₹7 an aligner on ten of them');
+});
+
+test('a draft offer takes nothing off', async () => {
+  // The state is the whole safety rail: an offer being drafted must never
+  // reach a bill.
+  const { app } = portal({
+    seed: {
+      ...SEED, partners: PARTNERS.map((p) => ({ ...p })),
+      offers: [liveOffer({ state: 'draft' })],
+    },
+  });
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts', body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 10 },
+  });
+  assert.equal(r.body.row.rate_paise, 70000);
+});
+
+test('an offer for another partner takes nothing off this one', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED, partners: PARTNERS.map((p) => ({ ...p })),
+      offers: [liveOffer({ partner_ids: ['p-northline'] })],
+    },
+  });
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts', body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 10 },
+  });
+  assert.equal(r.body.row.rate_paise, 70000);
+});
+
+test('an offer below its minimum quantity takes nothing off', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED, partners: PARTNERS.map((p) => ({ ...p })),
+      offers: [liveOffer({ min_quantity: 100 })],
+    },
+  });
+  const small = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts', body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 10 },
+  });
+  assert.equal(small.body.row.rate_paise, 70000);
+
+  const big = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts', body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 100 },
+  });
+  // ₹675 at the slab. Ten per cent of that is ₹67.50, and the discount is
+  // rounded to the rupee — ₹68 — because a price list quotes whole rupees
+  // and ₹607.50 an aligner is a figure nobody reads down a telephone.
+  assert.equal(big.body.row.rate_paise, 60700, '₹607');
+});

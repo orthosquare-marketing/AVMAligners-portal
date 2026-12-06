@@ -35,7 +35,7 @@ import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { Stock, Purchase } from './screens/stock.jsx';
 import { Boxes, Consignments } from './screens/dispatch.jsx';
 import { PriceLists, Invoices, Statements, AlignerCredit } from './screens/money.jsx';
-import { Leads, Territories, Tickets } from './screens/commercial.jsx';
+import { Leads, Territories, Tickets, Offers } from './screens/commercial.jsx';
 import { Home } from './screens/home.jsx';
 import { MASK, col, state, useRows, Table } from './common.jsx';
 
@@ -81,6 +81,7 @@ const BUILT = {
   M06: (me, nav) => <PriceLists me={me} {...nav} />,
   M07: (me, nav) => <Leads me={me} {...nav} />,
   M09: (me, nav) => <Territories me={me} {...nav} />,
+  M28: (me, nav) => <Offers me={me} {...nav} />,
   M24: (me, nav) => <Tickets me={me} {...nav} />,
   M22: (me, nav) => <Invoices me={me} {...nav} />,
   M23: (me, nav) => <Statements me={me} {...nav} />,

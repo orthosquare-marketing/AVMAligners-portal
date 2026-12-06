@@ -68,6 +68,11 @@ export function scopeFor(user, collection) {
     case 'territory':
       if (!user.territories?.length) return MATCH_NOTHING;
       if (!SALES_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      // An offer belongs to no territory. Without this the fragment below
+      // would ask for `territory: { $in: [...] }` on a record that has no
+      // such field, and every offer would be invisible to the very roles
+      // that draft and run them.
+      if (collection === 'offers') return {};
       // A territory record is named by the territory, not tagged with one.
       if (collection === 'territories') return { name: { $in: user.territories } };
       return { territory: { $in: user.territories } };
@@ -80,6 +85,9 @@ export function scopeFor(user, collection) {
     case 'own_records':
       if (!user.id) return MATCH_NOTHING;
       if (!SALES_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      // Nobody owns an offer, so a sales member sees all of them — and may
+      // draft one that only the program head can run.
+      if (collection === 'offers') return {};
       if (collection === 'leads') {
         return { $or: [{ owner_id: user.id }, { sourced_by: user.id }] };
       }
@@ -240,7 +248,11 @@ const MONEY_VISIBLE = [
 // the same set the access grid gives any access to at all.
 // Territories and targets. A sales head sees their own; Admin and Management
 // see all of them.
-const SALES_VISIBLE = ['territories', 'leads', 'partners'];
+// `offers` added 06-12-2026. An offer is a global commercial instrument, not
+// one partner's record, so the sales roles see all of them — and the
+// territory and own-records scopes below return {} for it rather than a
+// fragment, because there is nothing to narrow it by.
+const SALES_VISIBLE = ['territories', 'leads', 'partners', 'offers'];
 
 // What the Business Development desk reaches. Leads, and the partner
 // accounts that came out of them — not territories, which are the sales

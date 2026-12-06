@@ -141,9 +141,21 @@ async function invoiceForBlock(req, { partner, priced, now }) {
     partner_id: String(partner._id),
     case_ref: null,
     product: ALIGNER,
-    description: priced.source === 'negotiated'
-      ? `${priced.quantity} aligners at a negotiated rate`
-      : `${priced.quantity} aligners`,
+    // The line says how it was priced, in words, because "why is this ₹630"
+    // is the question somebody asks three months later. An offer is named:
+    // Gaurav asked for the discount to be added automatically, and a
+    // discount that appears with no explanation is one the partner has to
+    // ring up about.
+    description: (() => {
+      if (priced.source === 'negotiated') {
+        return `${priced.quantity} aligners at a negotiated rate`;
+      }
+      if (priced.source === 'offer' && priced.offer) {
+        return `${priced.quantity} aligners, offer: ${priced.offer.name}`;
+      }
+      return `${priced.quantity} aligners`;
+    })(),
+    offer_ref: priced.offer?.ref ?? null,
     quantity: priced.quantity,
     rate_paise: priced.rate_paise,
     // What the slab or the list would have charged, less what was charged.
@@ -327,10 +339,24 @@ export function creditRoutes() {
             });
           }
 
+          // Every offer that is running, read unscoped: an offer belongs to
+          // nobody, and Accounts selling a block holds nothing in the sales
+          // area where offers live. The rule decides which of them covers
+          // this sale — this route does not know and should not.
+          //
+          // Gaurav, 06-12-2026: "then that discount can be automatically
+          // added". Automatic means nobody has to remember, which means it
+          // has to be read here rather than typed on a form.
+          const { rows: offers } = await req.db.find('offers', { state: 'live' }, { limit: 200 });
+
           const out = priceBlock({
             priceList,
             product: ALIGNER,
             quantity: aligners,
+            offers,
+            partnerId: String(partner._id),
+            customerType: under,
+            boxLevel: boxWay,
             negotiated_paise: req.body.rate_rupees === undefined
               ? null
               : Math.round(req.body.rate_rupees * 100),

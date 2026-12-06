@@ -460,6 +460,30 @@ const store = memoryStore({
       rates: devRates('oem', 'custom'), superseded_by: 'prl-6',
       created_at: new Date('2026-06-20'), created_by: 'u-18' },
   ],
+  // Offers, 06-12-2026. One running, one drafted and one that was stopped
+  // early, so the screen shows all three states and the till has something
+  // real to apply.
+  offers: [
+    { _id: 'of-1', ref: 'OF-2026-001', name: 'December push', state: 'live',
+      kind: 'percent', percent: 10, off_paise: 0,
+      runs_from: new Date('2026-12-01'), runs_to: new Date('2026-12-31'),
+      min_quantity: 100, partner_ids: [], customer_types: ['distributor'],
+      box_levels: [], products: [], approved_by: 'u-20',
+      created_at: new Date('2026-11-28'), created_by: 'u-20' },
+    { _id: 'of-2', ref: 'OF-2026-002', name: 'New year, new chairs', state: 'draft',
+      kind: 'per_unit', percent: null, off_paise: 3500,
+      runs_from: new Date('2027-01-01'), runs_to: new Date('2027-01-31'),
+      min_quantity: null, partner_ids: [], customer_types: [],
+      box_levels: [], products: [],
+      created_at: new Date('2026-12-04'), created_by: 'u-06' },
+    { _id: 'of-3', ref: 'OF-2026-003', name: 'Diwali week', state: 'ended',
+      kind: 'percent', percent: 7.5, off_paise: 0,
+      runs_from: new Date('2026-10-15'), runs_to: new Date('2026-11-15'),
+      min_quantity: null, partner_ids: [], customer_types: [],
+      box_levels: [], products: [], approved_by: 'u-20',
+      ended_reason: 'the stock it was clearing has gone',
+      created_at: new Date('2026-10-10'), created_by: 'u-20' },
+  ],
   territories: [
     { _id: 'tr-west', name: 'West', owner_id: 'u-05', target_paise: 400000000, period: '2026-Q4',
       created_at: new Date('2026-10-01'), created_by: 'u-03' },
