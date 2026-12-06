@@ -177,6 +177,22 @@ export const Partner = model('Partner', 'partners', {
       signed_by_name: { type: String, default: null },
       file_id: { type: String, default: null },
       sandbox: { type: Boolean, default: true },
+      // A paper signed on paper, outside the portal, and recorded here.
+      //
+      // Gaurav, 07-12-2026: "for this agreement, you just keep status
+      // currently, don't use this upload — make it 100% that agreement went
+      // through." Most of these agreements are signed in a room, and the
+      // portal has to be able to say so without a PDF.
+      //
+      // This is deliberately not the free-text field of 05-12-2026 that let
+      // an account go live on the word "yes". It is one named person saying,
+      // in an audited act, that this paper is signed and they hold it — with
+      // who and when kept beside it. The signed copy comes in later, through
+      // the e-sign path, and then `file_id` is filled in as usual.
+      signed_outside: { type: Boolean, default: false },
+      noted_by: { type: String, default: null },
+      noted_at: { type: Date, default: null },
+      note: { type: String, default: null },
     }],
     default: [],
   },

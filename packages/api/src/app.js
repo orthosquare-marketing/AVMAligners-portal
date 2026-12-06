@@ -334,6 +334,20 @@ export function createApi({
       body.seats = { holds: req.seat.holds, acting_as: req.seat.acting_as };
     }
 
+    // What this deployment is wired to, so a screen can disable a control
+    // the server would refuse and say why beside it.
+    //
+    // Added 07-12-2026. Without it the partner's Pay button opened a window
+    // onto a 503 and the papers stage offered a Send that could not send:
+    // both are the "a control the server would refuse is disabled with the
+    // reason beside it" rule, and neither screen had any way to know. It
+    // says only whether a gateway is set up — never a key, a mode or an
+    // account name.
+    body.setup = {
+      signing: Boolean(app.locals.leegality?.configured?.()),
+      payments: Boolean(app.locals.razorpay?.configured?.()),
+    };
+
     if (req.viewing_as) {
       body.viewing_as = {
         role: req.viewing_as.key,

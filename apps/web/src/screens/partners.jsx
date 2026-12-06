@@ -120,7 +120,7 @@ const waysFrom = (form) => [
  * on the strength of a word somebody typed.
  */
 const signedPaper = (p, paper) => (p?.esigns ?? []).some(
-  (e) => e.paper === paper && e.state === 'signed' && e.file_id,
+  (e) => e.paper === paper && e.state === 'signed' && (e.file_id || e.signed_outside),
 );
 const paperOut = (p, paper) => (p?.esigns ?? []).some(
   (e) => e.paper === paper && e.state === 'sent',
@@ -1124,6 +1124,103 @@ function AddPartner({ onDone, onCancel }) {
  * step it is not. What they cannot do is still visible; it is simply not
  * theirs to press.
  */
+/**
+ * The agreement and the NDA: their status, and who said so.
+ *
+ * Walked through the screens on 07-12-2026 from the sign-in page onwards,
+ * `POST /partners/:ref/esign` turned out to have existed since the
+ * onboarding was built, with its tests, and **no screen anywhere offered
+ * it** — so the panel showed "Agreement: Not yet", disabled "Propose the
+ * account to Admin" with the reason, and gave nobody a way to fix either. No
+ * channel partner created in the portal could ever go live. The rule allowed
+ * it; nothing offered it.
+ *
+ * Gaurav's answer to how it should be offered: "you just keep status
+ * currently, don't use this upload — make it 100% that agreement went
+ * through." These papers are signed across a table far more often than
+ * through a signing link, so this stage records that act and nothing else.
+ * No upload, no signer fields, no gateway: one button per paper, and the
+ * trail keeps who pressed it and when.
+ *
+ * Where a paper did go out through Leegality, this shows that instead, and
+ * the signed copy coming back is the better evidence of the two. The screen
+ * says which it is holding, because "signed, we have the PDF" and "signed,
+ * Namrata says so" are different facts and a reader must be able to tell.
+ */
+function Papers({ partner, mayEdit, onChanged, onPartner }) {
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const act = async (fn) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const out = await fn();
+      // The panel keys its own copy on the reference, so a fresh object with
+      // the same reference would not reach it: hand the new one up directly.
+      // Without this, marking a paper signed left the stage looking
+      // untouched and the Propose button still disabled.
+      if (out?.ref) onPartner?.(out);
+      onChanged();
+      return true;
+    } catch (e) { setRefusal(e.message); return false; }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <section className="step mt">
+      <h3>{t('ui.thePapers')}</h3>
+      <p className="hint">{t('ui.thePapersExplained')}</p>
+      <Refusal>{refusal}</Refusal>
+
+      {['agreement', 'nda'].map((paper) => {
+        const row = (partner?.esigns ?? []).find(
+          (e) => e.paper === paper && e.state === 'signed',
+        );
+        const out = (partner?.esigns ?? []).find((e) => e.paper === paper && e.state === 'sent');
+
+        return (
+          <div className="step" key={paper}>
+            <h4>{t(`col.${paper}`)}</h4>
+
+            {row && (
+              <p className="hint">
+                {t('ui.paperSigned')}
+                {row.signed_at ? ` · ${formatDate(row.signed_at)}` : ''}
+                {' · '}
+                {row.signed_outside ? t('ui.paperOnPaper') : t('ui.paperCopyHeld')}
+              </p>
+            )}
+
+            {!row && out && <p className="hint">{t('ui.paperOut')}</p>}
+
+            {!row && !out && (
+              mayEdit
+                ? (
+                  <>
+                    <p className="hint">{t('ui.notYet')}</p>
+                    <div className="row">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act(
+                          () => post(`/partners/${partner.ref}/paper-received`, { paper }),
+                        )}
+                      >
+                        {t('ui.markPaperSigned')}
+                      </button>
+                    </div>
+                  </>
+                )
+                : <p className="hint">{t('ui.notYet')}</p>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 function OneOnboarding({ partner, me, onChanged, onClose }) {
   const [p, setP] = useState(partner);
   const [editing, setEditing] = useState(false);
@@ -1236,6 +1333,15 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
           account whose boxes cannot be printed is not ready, whatever its
           papers say. */}
       <BrandKit partner={p} mayBuild={mayEdit} onChanged={() => onChanged(null)} />
+
+      {/* The papers, at their own stage, which is what the Add partner form
+          promises when it says they are not fields. */}
+      <Papers
+        partner={p}
+        mayEdit={mayEdit}
+        onChanged={() => onChanged(null)}
+        onPartner={setP}
+      />
 
       {/* 2 · the review */}
       <div className="step mt">

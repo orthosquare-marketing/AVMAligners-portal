@@ -15,6 +15,7 @@
 
 import React, { useState } from 'react';
 
+import { nextStates } from '@avm/core';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
@@ -1271,13 +1272,25 @@ export function Offers({ me }) {
   const [stopping, setStopping] = useState(null);
   const [why, setWhy] = useState('');
 
-  const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M28')?.level ?? 0;
   const mayDraft = held >= 2;
-  // The lifecycle says sales_program_head, and this agrees with it rather
-  // than guessing from the area letter — which would offer the button to
-  // every sales role and have the server refuse them.
-  const mayRun = role === 'sales_program_head';
+
+  /**
+   * Which moves this person may make on this offer — asked of the lifecycle
+   * itself rather than named here.
+   *
+   * This read `role === 'sales_program_head'` for a day, and the day after,
+   * running an offer became Marketing's. A screen that keeps its own copy of
+   * an authority is a screen that disagrees with the server the first time
+   * the authority moves — and it disagrees silently, by offering a button
+   * that is refused or hiding one that would work.
+   *
+   * `nextStates` keeps the moves a guard blocks, so an offer that is not
+   * sound still shows its button with the refusal behind it, and drops only
+   * the moves this person may not make at all.
+   */
+  const movesOn = (offer) => nextStates('offer', offer, me?.me ?? {})
+    .reduce((m, x) => ({ ...m, [x.to]: x }), {});
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -1350,39 +1363,47 @@ export function Offers({ me }) {
                 {formatDate(o.runs_from)} – {formatDate(o.runs_to)}
               </td>
               <td>{state(o.state)}</td>
-              <td>
-                {o.state === 'draft' && (
-                  <button
-                    type="button" className="plain small"
-                    disabled={busy || !mayRun}
-                    title={mayRun ? undefined : t('ui.onlyProgramHeadRuns')}
-                    onClick={() => act(
-                      () => post(`/offers/${o.ref}/state`, { to: 'live' }),
-                      t('ui.offerIsRunning'),
+              <td>{(() => {
+                const moves = movesOn(o);
+                return (
+                  <>
+                    {o.state === 'draft' && moves.live && (
+                      <button
+                        type="button" className="plain small"
+                        disabled={busy || !moves.live.ok}
+                        title={moves.live.ok ? undefined : moves.live.reason}
+                        onClick={() => act(
+                          () => post(`/offers/${o.ref}/state`, { to: 'live' }),
+                          t('ui.offerIsRunning'),
+                        )}
+                      >
+                        {t('ui.runIt')}
+                      </button>
                     )}
-                  >
-                    {t('ui.runIt')}
-                  </button>
-                )}
-                {o.state === 'live' && mayRun && (
-                  <button
-                    type="button" className="plain small"
-                    disabled={busy}
-                    onClick={() => { setStopping(o.ref); setWhy(''); setDenied(null); }}
-                  >
-                    {t('ui.stopIt')}
-                  </button>
-                )}
-                {/* The reason beside the disabled control, not instead of
-                    it — CLAUDE.md — but on its own line, or the two run
-                    together and read as one nonsense sentence. */}
-                {o.state === 'draft' && !mayRun && (
-                  <div className="hint">{t('ui.onlyProgramHeadRuns')}</div>
-                )}
-                {o.state === 'ended' && o.ended_reason && (
-                  <span className="hint">{o.ended_reason}</span>
-                )}
-              </td>
+                    {o.state === 'live' && moves.ended && (
+                      <button
+                        type="button" className="plain small"
+                        disabled={busy}
+                        onClick={() => { setStopping(o.ref); setWhy(''); setDenied(null); }}
+                      >
+                        {t('ui.stopIt')}
+                      </button>
+                    )}
+                    {/* The reason beside the control rather than instead of
+                        it — CLAUDE.md — on its own line, or the two run
+                        together and read as one nonsense sentence. */}
+                    {o.state === 'draft' && !moves.live && (
+                      <div className="hint">{t('ui.onlyMarketingRuns')}</div>
+                    )}
+                    {o.state === 'draft' && moves.live && !moves.live.ok && (
+                      <div className="hint">{moves.live.reason}</div>
+                    )}
+                    {o.state === 'ended' && o.ended_reason && (
+                      <span className="hint">{o.ended_reason}</span>
+                    )}
+                  </>
+                );
+              })()}</td>
             </tr>
           ))}
         </Table>

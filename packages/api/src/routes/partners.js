@@ -392,6 +392,88 @@ export function partnerRoutes() {
    * Recording who reviewed it is what makes the next step attributable.
    */
   /**
+   * A paper signed outside the portal, recorded here.
+   *
+   * Gaurav, 07-12-2026, having watched the onboarding walked through the
+   * screens: keep the status, leave the upload alone for now, and let
+   * somebody say the agreement went through. Most of these are signed across
+   * a table, and until today an account whose papers were signed on paper
+   * could not go live at all — the only road to a signed row was Leegality,
+   * and a deployment without Leegality had no road.
+   *
+   * What makes this not the free-text field of 05-12-2026: it is a named
+   * person's own act, audited, with the paper named and the time kept. The
+   * row says `signed_outside`, so a reader can always tell which papers the
+   * portal holds a signed PDF for and which it has somebody's word for.
+   *
+   * A paper already signed is not signed twice, and a paper out for
+   * signature is left alone — collecting the signed copy from Leegality is
+   * the better evidence, and two rows claiming the same paper would leave
+   * nothing to say which one the account went live on.
+   */
+  r.post('/:ref/paper-received',
+    authorize('partners', 'update'),
+    validate(z.object({
+      paper: z.enum(['agreement', 'nda']),
+      note: z.string().max(500).optional(),
+    })),
+    async (req, res, next) => {
+      try {
+        const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+        if (!partner) return notYours(res);
+
+        const rows = partner.esigns ?? [];
+        const already = rows.find((e) => e.paper === req.body.paper && e.state === 'signed');
+        if (already) {
+          return res.status(409).json({
+            error: `The ${req.body.paper} is already recorded as signed.`,
+            code: 'ALREADY_SIGNED',
+          });
+        }
+        const out = rows.find((e) => e.paper === req.body.paper && e.state === 'sent');
+        if (out) {
+          return res.status(409).json({
+            error: `The ${req.body.paper} is out for signature — collect the signed copy instead.`,
+            code: 'ALREADY_SENT',
+          });
+        }
+
+        const now = new Date();
+        const updated = await req.db.update('partners', { _id: partner._id }, {
+          esigns: [...rows, {
+            paper: req.body.paper,
+            // Not a Leegality handle, and says so. The field is required, so
+            // it carries something a reader can place rather than a blank.
+            document_id: `outside:${req.params.ref}:${req.body.paper}`,
+            state: 'signed',
+            sent_at: now,
+            sent_by: req.user.id,
+            signed_at: now,
+            signed_by_name: null,
+            file_id: null,
+            sandbox: false,
+            signed_outside: true,
+            noted_by: req.user.id,
+            noted_at: now,
+            note: req.body.note?.trim() || null,
+          }],
+          updated_at: now,
+          updated_by: req.user.id,
+        });
+
+        await req.audit('partner.paper_received', 'partner', partner.ref, {
+          after: {
+            paper: req.body.paper,
+            signed_outside: true,
+            note: req.body.note?.trim() || null,
+          },
+        });
+
+        res.status(201).json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
    * Send a paper out to be signed.
    *
    * The draft is a PDF already uploaded against this partner — the same

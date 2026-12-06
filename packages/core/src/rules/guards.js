@@ -71,8 +71,14 @@ export const GUARDS = {
   // can be counted from the rows that exist, count it. A label beside the
   // evidence is a second copy, and the day the two disagree is the day an
   // account goes live on a paper nobody signed.
+  // 07-12-2026: a paper signed in a room counts too, where somebody has
+  // said so themselves and the trail holds who and when (`signed_outside`).
+  // That is not the free-text field this comment is about: it is an audited
+  // act by a named person, and the signed copy still arrives later.
   documents_complete: (rec) => {
-    const signed = (rec?.esigns ?? []).filter((e) => e.state === 'signed' && e.file_id);
+    const signed = (rec?.esigns ?? []).filter(
+      (e) => e.state === 'signed' && (e.file_id || e.signed_outside),
+    );
     const gaps = [];
     if (!rec?.gstin) gaps.push('a GSTIN');
     for (const paper of ['agreement', 'nda']) {

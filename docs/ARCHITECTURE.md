@@ -36,7 +36,7 @@ nothing about HTTP. Four things live there:
 **Areas** (12) — the books of the business: access, partners, leads, sales,
 cases, approval, production, quality, stock, dispatch, money, support.
 
-**Logins** (22) over 17 roles, each with one row in `ACCESS_GRID`: twelve
+**Logins** (23) over 17 roles, each with one row in `ACCESS_GRID`: twelve
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 

@@ -53,6 +53,19 @@ export const LOGINS = [
   // logins, the grid and the audit trail stay with Admin and Management.
   { key: 'sales_program_head', no: '19', name: 'Sales — Program Head',  level: 70,  scope: 'all' },
   { key: 'sales_member',  no: '06', name: 'Sales Team — Member',       level: 40,  scope: 'own_records' },
+  // Marketing, added 07-12-2026. Gaurav, asked whether the program head
+  // should keep running offers or Marketing should have its own login:
+  // "Marketing has its own login."
+  //
+  // One screen, and deliberately one: Offers. The sales area holds two
+  // modules and the other is Territories and targets, which is the program
+  // head's — so M09 is in NOT_IN_MENU below, which takes it off the menu and
+  // refuses its routes. A letter wide enough for the area and a list that
+  // narrows it is how this grid says "this screen and not that one"; the
+  // alternative was a thirteenth area, and an area is a column on every row.
+  //
+  // Not in the access area, at any level, like every other role here.
+  { key: 'marketing',     no: '23', name: 'Marketing',                 level: 45,  scope: 'own_records' },
   { key: 'partner',       no: '07', name: 'Channel Partner',           level: 20,  scope: 'partner' },
   // The treating dentist — the clinician who actually sees the patient, and
   // from 03-12-2026 the one who seals the medicolegal approval. They work
@@ -162,6 +175,13 @@ export const JOURNEY = [
  * areas are drawn wrong and the fix is the grid, not this.
  */
 export const NOT_IN_MENU = {
+  // Marketing holds Write on the sales area so it can draft an offer. The
+  // area's other module is Territories and targets, which belongs to the
+  // program head — her targets, her territories — so it is taken away by
+  // name here. Off the menu and refused by the routes, which is the only
+  // version of "hidden" worth having.
+  marketing: ['M09'],
+
   // Namrata Dholabhai walked her own menu on 04-12-2026 and named four
   // screens she will never open. She runs the sales programme and
   // coordinates with the factory; she is not in it.
@@ -204,7 +224,36 @@ export const NOT_IN_MENU = {
 
   // Accounts also had the consignment list, which is the courier's business
   // and not the ledger's.
-  accounts:        ['M04', 'M27', 'M21'],
+  // Accounts, trimmed to the money on 07-12-2026. Gaurav, having walked the
+  // seat: "in accounts there are many redundant modules which the accounts
+  // team is not interested in — remove them from their view."
+  //
+  // What goes, and why neither is the accountant's work: the onboarding
+  // build (M08) is Sales', the sales head's and Admin's four steps, with no
+  // accounts step in it; packing a box (M20) is Dispatch's, and the courier
+  // charge that lands on a partner's bill is recorded there on
+  // dispatch:update, which Accounts does not hold.
+  //
+  // Cases (M10) and treatment plans (M11) stay, against the first instinct,
+  // and the tests are why. Hiding a module here also refuses its routes —
+  // deliberately, so a hidden screen cannot quietly still work — and
+  // Accounts reaches a case and a plan **by name**, because an invoice is
+  // raised against one: `GET /api/plans/pl-1` as Accounts answers 200 with
+  // the plan's case and state and the clinical content masked. Take the
+  // module away and that masking becomes dead code and the money screens
+  // lose the records they name.
+  //
+  // So the redundancy Gaurav saw in this seat is a menu question, not an
+  // access one: these two want to come off the list of places an accountant
+  // browses while still answering when an invoice names one. That needs a
+  // "reached by reference, never browsed" level, which is its own change
+  // with its own tests — not this list, which only subtracts.
+  //
+  // What stays, and is the whole of the money and the account it hangs on:
+  // partner accounts (M05, where the credit limit and the payment terms
+  // live), price lists (M06), invoices and payments (M22), statements (M23)
+  // and the aligner credit register (M26).
+  accounts:        ['M04', 'M27', 'M21', 'M08', 'M20'],
 
   // Support answers tickets. A treatment plan is clinical, and support has
   // no scope reaching one.
@@ -282,6 +331,10 @@ const GRID = {
   sales_head:      '-FFF--------',
   sales_program_head: '-FFFRRRRRRRR',
   sales_member:    '-WWF--------',
+  // Write on sales is Offers and nothing else: the area's other module is
+  // taken away by name in NOT_IN_MENU. Drafting an offer is a write;
+  // *running* one is a lifecycle move, and the offer lifecycle names who.
+  marketing:       '---W--------',
   // Commercial, not clinical. On 03-12-2026 the case itself moved to the
   // treating dentist — they raise it, upload the records and approve the
   // plan — and the partner's part is the account, the money and the
@@ -458,14 +511,14 @@ export const MODULES = [
   // commercial instrument and not a bill — and because money write would
   // hand whoever runs offers the invoice book as well.
   //
-  // Who owns it: he said the marketing team, and this portal has no
-  // marketing login. Rather than invent one, drafting is open to the sales
-  // area and **publishing is the Sales Program Head's alone** (the lifecycle
-  // says so), which matches the other half of the same conversation: "that
-  // should be negotiated directly by program manager". A Marketing login is
-  // one row in ACCESS_GRID and one line in LOGINS the day he wants one —
-  // that is what the grid is for — and the lifecycle's `by` list is the only
-  // thing that would change with it.
+  // Who owns it: the marketing team. Asked on 07-12-2026 whether the program
+  // head should keep running offers or Marketing should have its own login,
+  // Gaurav said "Marketing has its own login" — so there is one, and the
+  // lifecycle gives it the move that makes an offer live.
+  //
+  // It was the program head's for a day, which is what the grid is for: the
+  // whole change was a row in ACCESS_GRID, a line in LOGINS and a name in
+  // the lifecycle's `by` list.
   { key: 'M28', name: 'Offers',                   area: 'sales',      phase: 1, built: true  },
 ];
 
@@ -910,9 +963,16 @@ export const LIFECYCLES = {
     start: 'draft',
     states: ['draft', 'live', 'ended'],
     moves: [
-      { from: ['draft'], to: 'live', by: ['sales_program_head'], needs: ['offer_is_sound'] },
-      { from: ['live'], to: 'ended', by: ['sales_program_head'], needs: ['reason_given'] },
-      { from: ['draft'], to: 'ended', by: ['sales_program_head', 'sales_head'], needs: ['reason_given'] },
+      // Running one is Marketing's, from 07-12-2026: "Marketing has its own
+      // login." It was the program head's for a day, because there was no
+      // Marketing login to give it to.
+      { from: ['draft'], to: 'live', by: ['marketing'], needs: ['offer_is_sound'] },
+      // Stopping one early is Marketing's too — and the program head's, who
+      // owns the commercial side and should not have to find somebody to
+      // turn a running discount off. Everything else about an offer stays
+      // with the people who made it.
+      { from: ['live'], to: 'ended', by: ['marketing', 'sales_program_head'], needs: ['reason_given'] },
+      { from: ['draft'], to: 'ended', by: ['marketing', 'sales_program_head', 'sales_head'], needs: ['reason_given'] },
     ],
   },
 

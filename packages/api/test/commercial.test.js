@@ -791,7 +791,11 @@ const OFFER = {
   runs_to: '2026-12-31',
 };
 
-test('a sales member may draft an offer and may not run one', async () => {
+test('a sales member may draft an offer and only Marketing may run one', async () => {
+  // Rewritten 07-12-2026. Running an offer was the program head's for a day,
+  // because there was no Marketing login to give it to. Gaurav, asked which
+  // it should be: "Marketing has its own login." So there is one, and this
+  // move is theirs.
   const { app } = seed();
   const made = await call(app, 'POST', '/api/offers', { as: 'salesMember', body: OFFER });
   assert.equal(made.status, 201, JSON.stringify(made.body));
@@ -799,16 +803,59 @@ test('a sales member may draft an offer and may not run one', async () => {
   assert.equal(made.body.state, 'draft');
 
   // A live offer discounts every sale it covers, which has one owner.
-  const byMember = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-    as: 'salesMember', body: { to: 'live' },
-  });
-  assert.equal(byMember.status, 403);
+  for (const who of ['salesMember', 'salesHead', 'programHead', 'accounts']) {
+    const no = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+      as: who, body: { to: 'live' },
+    });
+    assert.ok(no.status === 403 || no.status === 404, `${who} got ${no.status}`);
+  }
 
-  const byHead = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-    as: 'programHead', body: { to: 'live' },
+  const byMarketing = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'marketing', body: { to: 'live' },
   });
-  assert.equal(byHead.status, 200, JSON.stringify(byHead.body));
-  assert.equal(byHead.body.state, 'live');
+  assert.equal(byMarketing.status, 200, JSON.stringify(byMarketing.body));
+  assert.equal(byMarketing.body.state, 'live');
+});
+
+test('the program head can still stop a running offer', async () => {
+  // She owns the commercial side and should not have to find somebody to
+  // turn a running discount off.
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/offers', { as: 'marketing', body: OFFER });
+  await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'marketing', body: { to: 'live' },
+  });
+  const r = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead',
+    body: { to: 'ended', reason: 'the margin on this cannot hold another week' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.state, 'ended');
+});
+
+test('Marketing has one screen, and the territories beside it are refused', async () => {
+  // The sales area holds two modules. Marketing holds Write on the area for
+  // the first and is refused the second by name — off the menu *and* off the
+  // routes, because a hidden screen whose routes still answer is not hidden.
+  const { app } = seed();
+  const me = await call(app, 'GET', '/api/me', { as: 'marketing' });
+  assert.equal(me.status, 200);
+  const keys = (me.body.menu ?? []).map((m) => m.key);
+  assert.deepEqual(keys, ['M28'], `Marketing's menu is ${keys.join(', ')}`);
+
+  const offers = await call(app, 'GET', '/api/offers', { as: 'marketing' });
+  assert.equal(offers.status, 200);
+
+  const territories = await call(app, 'GET', '/api/territories', { as: 'marketing' });
+  assert.equal(territories.status, 404, 'the targets are the program head\'s');
+});
+
+test('Marketing is nowhere near the money or the access area', async () => {
+  const { app } = seed();
+  for (const path of ['/api/invoices', '/api/price-lists', '/api/users', '/api/partners', '/api/leads']) {
+    const r = await call(app, 'GET', path, { as: 'marketing' });
+    assert.ok(r.status === 403 || r.status === 404, `${path} answered ${r.status}`);
+  }
 });
 
 test('an offer with no end date is refused while somebody is still looking at the form', async () => {
@@ -835,18 +882,18 @@ test('rupees typed for an amount offer become paise once', async () => {
 
 test('ending an offer early needs a reason', async () => {
   const { app } = seed();
-  const made = await call(app, 'POST', '/api/offers', { as: 'programHead', body: OFFER });
+  const made = await call(app, 'POST', '/api/offers', { as: 'marketing', body: OFFER });
   await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-    as: 'programHead', body: { to: 'live' },
+    as: 'marketing', body: { to: 'live' },
   });
 
   const thin = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-    as: 'programHead', body: { to: 'ended' },
+    as: 'marketing', body: { to: 'ended' },
   });
   assert.equal(thin.status, 409);
 
   const full = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-    as: 'programHead', body: { to: 'ended', reason: 'the stock it was clearing has gone' },
+    as: 'marketing', body: { to: 'ended', reason: 'the stock it was clearing has gone' },
   });
   assert.equal(full.status, 200);
   assert.equal(full.body.state, 'ended');

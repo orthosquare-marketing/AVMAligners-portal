@@ -45,6 +45,8 @@ const devRates = (customerType = 'distributor', boxLevel = null) => {
 };
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 import { memoryFiles } from '../packages/api/src/files.js';
+import { memoryGateway } from '../packages/api/src/razorpay.js';
+import { memoryLeegality } from '../packages/api/src/leegality.js';
 import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF, SAMPLE_RECORD_JPG } from './sample-files.mjs';
 
 /** Papers actually signed, which is what the go-live guard counts now. A
@@ -171,6 +173,10 @@ const store = memoryStore({
     person('u-18', 'Accounts', 'accounts@avmsmiles.com', 'accounts'),
     person('u-09', 'Dr. A', 'planninglead@avmsmiles.com', 'planning_lead'),
     // The treating dentist, who seals the approval from 03-12-2026.
+    // Marketing, 07-12-2026: one screen, and the offers on it are theirs to
+    // run. Here so the screens walk opens it — a login nobody opens is a
+    // login nobody has looked at.
+    person('u-23', 'Marketing', 'marketing@avmsmiles.com', 'marketing'),
     person('u-22', 'Dr. A. Rao', 'dentist@example.com', 'dentist', { dentist_id: 'd-1' }),
     // A dentist who also buys from us, 06-12-2026. Gaurav asked whether a
     // dentist can become a channel partner — yes — and then asked not to make
@@ -885,15 +891,58 @@ for (const f of CASE_RECORDS) {
   await once(SAMPLE_RECORD_JPG, `${f.view}.jpg`, 'image/jpeg')(f);
 }
 
+// The two gateways, in their from-memory form.
+//
+// Added 07-12-2026. Until then the dev portal passed neither, so
+// `app.locals.razorpay` and `app.locals.leegality` were null and every route
+// that takes money or sends a paper for signature answered 503 — which meant
+// the two journeys the portal exists for, a partner paying an invoice and an
+// agreement being signed, could not be walked at all before a deploy. The
+// fakes were written for exactly this and the unit tests already use them.
+// They verify the same signatures the real ones do, so a forged webhook is
+// refused here as it would be in production.
+const razorpay = memoryGateway({ webhookSecret: 'dev-webhook-secret' });
+const leegality = memoryLeegality({ salt: 'dev-salt' });
+
 const app = createApi({
   store,
   files,
+  razorpay,
+  leegality,
   release: '0.1.0-dev',
   verifyToken: verifyAccess,
   webRoot: path.resolve('apps/web/dist'),
 });
 
 mountRoutes(app, { session: { rateLimited: false } });
+
+// Dev-only: stand in for the two things that happen outside the portal —
+// somebody paying on Razorpay's page, and somebody signing on Leegality's.
+// Each one asks the fake gateway for the body and signature that provider
+// would post, and then posts it to the portal's own webhook, so the walk
+// goes through the real route, the real signature check and the real amount
+// check. Nothing here is reachable on a deployed portal: it is in this
+// script, which only ever runs without a database.
+app.post('/dev/razorpay-paid', async (req, res) => {
+  const { invoiceRef, amountPaise } = req.body ?? {};
+  const { body, signature } = razorpay._paid({ invoiceRef, amountPaise });
+  const out = await fetch(`http://localhost:${port}/api/payments/razorpay/webhook`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature },
+    body,
+  });
+  res.status(out.status).json(await out.json().catch(() => ({})));
+});
+
+app.post('/dev/leegality-signed', async (req, res) => {
+  const { body } = leegality._signedBy({ documentId: req.body?.documentId });
+  const out = await fetch(`http://localhost:${port}/api/partners/esign/webhook`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+  });
+  res.status(out.status).json(await out.json().catch(() => ({})));
+});
 
 
 app.finish();
