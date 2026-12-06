@@ -35,4 +35,6 @@ Also run `node scripts/demo-data.mjs --check` after any change to a model. It is
 
 `npm run lint` is one rule — `no-undef` — and is not a style guide. A name used and never declared is a screen that crashes on open, and `npm run build` cannot see it: a bundler resolves imports, not identifiers. It has caught seven.
 
+`npm run digest --check` prints the morning digest for everybody without sending it, which is how a wording change is read before it goes out to twenty-two people.
+
 `npm run walk` (and `WALK=phone npm run walk`) opens every screen in every role's own menu against the running dev portal and fails on anything thrown. It is the screens check, done by a browser rather than by eye. A run that opens fewer than five screens per login fails: a check that cannot fire is worse than no check, because it reports success.

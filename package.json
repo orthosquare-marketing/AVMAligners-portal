@@ -19,7 +19,8 @@
     "seed": "node scripts/seed.mjs",
     "demo": "node scripts/demo-data.mjs",
     "lint": "eslint .",
-    "walk": "node scripts/walk-screens.mjs"
+    "walk": "node scripts/walk-screens.mjs",
+    "digest": "node scripts/digest.mjs"
   },
   "engines": {
     "node": ">=20"
