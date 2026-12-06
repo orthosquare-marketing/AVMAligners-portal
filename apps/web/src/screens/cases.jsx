@@ -34,7 +34,6 @@ import { PlanFilm } from './plans.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
 
-const money = (paise) => (paise === MASK || paise == null ? '—' : formatMoney(paise));
 
 /** What the case lifecycle allows, by who is asking. */
 const MOVES = {
@@ -165,7 +164,7 @@ export function Cases({ me, opened, drill }) {
             { label: 'Supply' },
             { label: 'State', key: 'state' },
             { label: 'Needed by', key: 'needed_by' },
-            { label: 'Cost', num: true },
+            { label: 'Aligners', num: true },
             { label: 'Action' },
           ]}
         >
@@ -187,7 +186,12 @@ export function Cases({ me, opened, drill }) {
               <td>{t(SUPPLY[c.supply_type] ?? '', c.supply_type ?? '—')}</td>
               <td>{state(c.state)}</td>
               <td>{c.needed_by ? formatDate(c.needed_by) : '—'}</td>
-              <td className="num">{money(c.cost_paise)}</td>
+              {/* What this case has drawn from the block, not what it
+                  cost: we sell aligners, not cases, so the money is on the
+                  block's invoice. The column read COST and showed a dash on
+                  every row to every role, because `cost_paise` was declared
+                  and never written. */}
+              <td className="num">{c.aligners_used ?? 0}</td>
               <td>
                 <button
                   type="button"

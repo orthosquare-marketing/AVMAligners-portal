@@ -370,17 +370,31 @@ const store = memoryStore({
       created_at: new Date('2026-11-24'), created_by: 'u-06' },
   ],
   price_lists: [
+    // One aligner is one arch: ₹700, less by quantity. These said ₹18,500
+    // for one "aligner" until 06-12-2026 — a whole case wearing the name of
+    // a unit.
     { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',
       supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-      rates: [{ product: 'aligner', rate_paise: 1850000 }, { product: 'retainer', rate_paise: 325000 }],
+      rates: [
+        { product: 'aligner', rate_paise: 70000,
+          slabs: [{ from: 100, rate_paise: 67500 }, { from: 500, rate_paise: 65000 }] },
+        { product: 'retainer', rate_paise: 325000 },
+      ],
       approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
     { _id: 'prl-2', name: 'Distributor full 2026-12', customer_type: 'distributor',
       supply_type: 'full', state: 'draft', in_force_from: new Date('2026-12-01'),
-      rates: [{ product: 'aligner', rate_paise: 1950000 }],
+      rates: [{ product: 'aligner', rate_paise: 72500,
+        slabs: [{ from: 100, rate_paise: 70000 }, { from: 500, rate_paise: 67500 }] }],
       created_at: new Date('2026-11-25'), created_by: 'u-18' },
+    // A white-label partner buys the same aligners in their own box.
+    { _id: 'prl-4', name: 'OEM full 2026-10', customer_type: 'oem',
+      supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
+      rates: [{ product: 'aligner', rate_paise: 74000,
+        slabs: [{ from: 100, rate_paise: 71500 }, { from: 500, rate_paise: 69000 }] }],
+      approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
     { _id: 'prl-3', name: 'OEM phased 2026-07', customer_type: 'oem',
       supply_type: 'phased', state: 'superseded', in_force_from: new Date('2026-07-01'),
-      rates: [{ product: 'aligner', rate_paise: 1740000 }], superseded_by: 'prl-1',
+      rates: [{ product: 'aligner', rate_paise: 76500 }], superseded_by: 'prl-4',
       created_at: new Date('2026-06-20'), created_by: 'u-18' },
   ],
   territories: [
@@ -578,39 +592,79 @@ const store = memoryStore({
       consignment_id: 'cn-1', actor_id: 'u-17', actor_role: 'logistics',
       created_by: 'u-17', release: '0.1.0-dev' },
   ],
+  // Two blocks of aligners, which is the only thing we invoice. These were
+  // raised per case at ₹18,500 until 06-12-2026, against aligners the
+  // partner had already paid for in their block — the same trays billed
+  // twice.
+  //
+  // 200 at the ₹675 slab: ₹1,35,000 and ₹1,59,300 with GST.
+  // 500 at the ₹650 slab: ₹3,25,000 and ₹3,83,500 with GST.
   invoices: [
-    { _id: 'inv-1', ref: 'INV-2026-0438', partner_id: 'p-coastal', case_id: 'c-884',
-      plan_id: 'pl-3', einvoice_number: '112026000438', total_paise: 2183000,
-      tax_paise: 333000, paid_paise: 2183000, state: 'paid',
+    { _id: 'inv-1', ref: 'INV-2026-0438', partner_id: 'p-coastal',
+      einvoice_number: '112026000438', total_paise: 15930000,
+      tax_paise: 2430000, paid_paise: 15930000, state: 'paid',
       created_at: new Date('2026-11-20'), created_by: 'u-18' },
-    { _id: 'inv-2', ref: 'INV-2026-0441', partner_id: 'p-coastal', case_id: 'c-869',
-      plan_id: 'pl-1', einvoice_number: null, total_paise: 2183000,
-      tax_paise: 333000, paid_paise: 0, state: 'raised',
+    { _id: 'inv-2', ref: 'INV-2026-0441', partner_id: 'p-coastal',
+      einvoice_number: null, total_paise: 38350000,
+      tax_paise: 5850000, paid_paise: 0, state: 'raised',
       created_at: new Date('2026-11-29'), created_by: 'u-18' },
   ],
+  // A block is bought against the account, so the line names no case.
   invoice_lines: [
     { _id: 'il-1', at: new Date('2026-11-20'), invoice_ref: 'INV-2026-0438',
-      partner_id: 'p-coastal', case_ref: 'AVM-2026-0884', product: 'aligner',
-      quantity: 1, rate_paise: 1850000, discount_paise: 0, tax_rate: 18,
-      tax_paise: 333000, amount_paise: 2183000, price_list_id: 'prl-1',
-      price_list_in_force_from: new Date('2026-10-01'), case_id: 'c-884',
+      partner_id: 'p-coastal', case_ref: null, product: 'aligner',
+      description: '200 aligners',
+      quantity: 200, rate_paise: 67500, discount_paise: 0, tax_rate: 18,
+      tax_paise: 2430000, amount_paise: 15930000, price_list_id: 'prl-1',
+      price_list_in_force_from: new Date('2026-10-01'),
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
     { _id: 'il-2', at: new Date('2026-11-29'), invoice_ref: 'INV-2026-0441',
-      partner_id: 'p-coastal', case_ref: 'AVM-2026-0869', product: 'aligner',
-      quantity: 1, rate_paise: 1850000, discount_paise: 0, tax_rate: 18,
-      tax_paise: 333000, amount_paise: 2183000, price_list_id: 'prl-1',
-      price_list_in_force_from: new Date('2026-10-01'), case_id: 'c-869',
+      partner_id: 'p-coastal', case_ref: null, product: 'aligner',
+      description: '500 aligners',
+      quantity: 500, rate_paise: 65000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 5850000, amount_paise: 38350000, price_list_id: 'prl-1',
+      price_list_in_force_from: new Date('2026-10-01'),
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
+  ],
+  // The block, which is what those invoices bought.
+  //
+  // The dev portal had no credit rows at all until 06-12-2026, so a partner
+  // signing in here had an empty block and the release panel refused
+  // everything with a shortfall — the one flow a channel partner is for.
+  //
+  // Two purchases against the two invoices, and one case drawing on them,
+  // so the balance on screen is a figure with rows behind it rather than a
+  // round number somebody typed.
+  aligner_credits: [
+    { _id: 'ac-1', at: new Date('2026-11-20'), credit_ref: 'AC-2026-00001',
+      partner_id: 'p-coastal', kind: 'purchased', aligners: 200, rate_paise: 67500,
+      invoice_ref: 'INV-2026-0438', case_ref: null, arch: null,
+      set_from: null, set_to: null, reason: null,
+      actor_id: 'u-18', actor_role: 'accounts', actor_name: 'Accounts',
+      created_by: 'u-18', release: '0.1.0-dev' },
+    { _id: 'ac-2', at: new Date('2026-11-29'), credit_ref: 'AC-2026-00002',
+      partner_id: 'p-coastal', kind: 'purchased', aligners: 500, rate_paise: 65000,
+      invoice_ref: 'INV-2026-0441', case_ref: null, arch: null,
+      set_from: null, set_to: null, reason: null,
+      actor_id: 'u-18', actor_role: 'accounts', actor_name: 'Accounts',
+      created_by: 'u-18', release: '0.1.0-dev' },
+    // Sets 1 to 10 of AVM-2026-0884, both arches: twenty aligners.
+    { _id: 'ac-3', at: new Date('2026-12-01'), credit_ref: 'AC-2026-00003',
+      partner_id: 'p-coastal', kind: 'consumed', aligners: 20, rate_paise: null,
+      invoice_ref: null, case_ref: 'AVM-2026-0884', arch: 'both',
+      set_from: 1, set_to: 10, reason: null,
+      actor_id: 'u-07', actor_role: 'partner', actor_name: 'Coastal Dental Supplies',
+      created_by: 'u-07', release: '0.1.0-dev' },
   ],
   receipts: [
     { _id: 'rc-1', at: new Date('2026-11-25'), receipt_ref: 'RCP-2026-0012',
       partner_id: 'p-coastal', method: 'neft', bank_reference: 'NEFT88120',
-      amount_paise: 2183000, matched_to: ['INV-2026-0438'],
+      amount_paise: 15930000, matched_to: ['INV-2026-0438'],
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
   ],
   payments: [
     { _id: 'pm-1', partner_id: 'p-coastal', method: 'neft', reference: 'NEFT88120',
-      amount_paise: 2183000, received_at: new Date('2026-11-25'),
+      amount_paise: 15930000, received_at: new Date('2026-11-25'),
       matched_to: ['INV-2026-0438'], receipt_ref: 'RCP-2026-0012', state: 'matched',
       created_at: new Date(), created_by: 'u-18' },
   ],

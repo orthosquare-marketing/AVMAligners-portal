@@ -229,7 +229,29 @@ export const SEED = {
   purchase_orders: [],
   nonconformances: [],
   documents: [],
-  price_lists: [],
+  // A live list for a distributor on full supply, at the real price.
+  //
+  // Empty until 06-12-2026, which was survivable only because an invoice was
+  // raised per approved plan and most tests never raised one. Selling a
+  // block prices itself off this list, so without it every purchase is
+  // correctly refused — aligners with no price are not sellable.
+  //
+  // ₹700 for one aligner, ₹675 from a hundred, ₹650 from five hundred, as
+  // Gaurav set out. One aligner is one arch; two make a set.
+  price_lists: [
+    {
+      _id: 'prl-live', name: 'Distributor full 2026-12',
+      customer_type: 'distributor', supply_type: 'full',
+      state: 'live', in_force_from: new Date('2026-12-01'),
+      rates: [{
+        product: 'aligner',
+        rate_paise: 70000,
+        slabs: [{ from: 100, rate_paise: 67500 }, { from: 500, rate_paise: 65000 }],
+      }],
+      approved_by: 'u-02',
+      created_at: new Date('2026-11-25'), created_by: 'u-09',
+    },
+  ],
   leads: [],
   territories: [],
   // The reference counters, set past the sample data.

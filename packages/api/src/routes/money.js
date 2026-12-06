@@ -14,7 +14,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, SETTINGS , seqKey } from '@avm/core';
+import { move, makeRef, seqKey } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -129,6 +129,34 @@ async function receiveMoney(req, {
 // M22 · Invoices and payments
 // ---------------------------------------------------------------------------
 
+/**
+ * How many aligners each of these invoices is for.
+ *
+ * Counted from its lines rather than stored on the invoice, for the usual
+ * reason: a quantity kept in two places is a quantity that can disagree with
+ * itself, and this one has already done so once — a re-seed appending lines
+ * to invoices it recreated under the same references left INV-2026-9444
+ * showing a total of ₹19,700 above six lines adding to ₹1,14,600.
+ *
+ * The list showed a CASE column before 06-12-2026, which is a dash on every
+ * row now that an invoice is for a block bought against the account rather
+ * than for a case.
+ */
+async function withQuantity(req, rows) {
+  const refs = rows.map((i) => i.ref).filter(Boolean);
+  if (!refs.length) return;
+
+  const { rows: lines } = await req.db.find(
+    'invoice_lines', { invoice_ref: { $in: refs } }, { limit: 4000 });
+
+  const counted = new Map();
+  for (const l of lines) {
+    const key = String(l.invoice_ref);
+    counted.set(key, (counted.get(key) ?? 0) + (l.quantity ?? 0));
+  }
+  for (const i of rows) i.aligners = counted.get(String(i.ref)) ?? null;
+}
+
 export function invoiceRoutes() {
   const r = Router();
   r.use(needsModule('M22'), withScope('invoices'));
@@ -218,6 +246,7 @@ export function invoiceRoutes() {
       with: ['partner'],
       byRef: { partner: { from: 'partners', key: 'partner_id' } },
       sort: { due_date: 1 },
+      enrich: withQuantity,
     }));
 
   r.get('/:ref', authorize('money', 'read'), async (req, res, next) => {
@@ -233,154 +262,21 @@ export function invoiceRoutes() {
   });
 
   /**
-   * Raising an invoice against an approved plan.
+   * There is no route here that raises an invoice.
    *
-   * The rate is copied from the price list that is in force today, onto the
-   * line in R09, and never looked up again. A price change next month must
-   * not alter what this invoice says.
+   * There was one until 06-12-2026: POST /invoices, against an approved
+   * plan, pricing the case off a list that charged ₹18,500 for one
+   * "aligner". Gaurav set out what is actually sold — one aligner, one
+   * arch, ₹700 + GST, bought by the hundred — and under that model a case
+   * is never invoiced at all. The partner has already paid for the block;
+   * the case draws it down. Invoicing the case as well billed twice for the
+   * same trays.
+   *
+   * So the invoice is raised by the act that sells the aligners, in
+   * `routes/credit.js`. One act, one price, one figure. Everything else an
+   * invoice does — filing it, sending it, a payment page, a payment, the
+   * statement — is still here, because none of that changed.
    */
-  r.post('/', authorize('money', 'create'),
-    validate(z.object({
-      case_id: z.string().min(1),
-      plan_id: z.string().min(1),
-      lines: z.array(z.object({
-        product: z.string().min(1),
-        description: z.string().optional(),
-        quantity: z.number().positive(),
-        discount_rupees: z.number().nonnegative().default(0),
-      })).min(1),
-      tax_rate: z.number().min(0).max(100).default(18),
-    })),
-    async (req, res, next) => {
-      try {
-        const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
-        if (!theCase) return res.status(400).json({ error: 'No such case.' });
-
-        const plan = await req.db.findOne('plans', { _id: req.body.plan_id });
-        if (!plan || plan.state !== 'approved' || !plan.approval_id) {
-          return res.status(409).json({
-            error: 'An invoice is raised when a plan is approved, and this one is not.',
-            code: 'GUARD',
-          });
-        }
-
-        const existing = await req.db.findOne('invoices', { plan_id: String(plan._id) });
-        if (existing) {
-          return res.status(409).json({
-            error: `This plan has already been invoiced, on ${existing.ref}.`,
-            code: 'CONFLICT',
-          });
-        }
-
-        const partner = await req.db.findOne('partners', { _id: theCase.partner_id });
-        if (!partner) return res.status(400).json({ error: 'No such partner.' });
-
-        const priceList = await req.db.findOne('price_lists', {
-          state: 'live',
-          customer_type: partner.type,
-          supply_type: theCase.supply_type ?? partner.supply_type_default ?? 'full',
-        });
-        if (!priceList) {
-          return res.status(409).json({
-            error: `There is no live price list for a ${partner.type} on ${theCase.supply_type} supply.`,
-            code: 'GUARD',
-          });
-        }
-
-        const now = new Date();
-        const year = now.getFullYear();
-        const seq = await req.db.nextSeq(seqKey('invoice', now));
-        const ref = makeRef('invoice', seq, { year });
-
-        let total = 0;
-        let taxTotal = 0;
-        const written = [];
-
-        for (const line of req.body.lines) {
-          const rate = priceList.rates?.find((x) => x.product === line.product);
-          if (!rate) {
-            return res.status(409).json({
-              error: `${line.product} is not on price list ${priceList.name}.`,
-            });
-          }
-          const discount = rupeesToPaise(line.discount_rupees);
-          const gross = rate.rate_paise * line.quantity - discount;
-          const tax = Math.round(gross * (req.body.tax_rate / 100));
-          const amount = gross + tax;
-
-          written.push({
-            at: now,
-            invoice_ref: ref,
-            partner_id: partner._id,
-            case_ref: theCase.ref,
-            product: line.product,
-            description: line.description ?? null,
-            quantity: line.quantity,
-            rate_paise: rate.rate_paise,
-            discount_paise: discount,
-            tax_rate: req.body.tax_rate,
-            tax_paise: tax,
-            amount_paise: amount,
-            // Copied, not referenced. This is the whole point.
-            price_list_id: String(priceList._id),
-            price_list_in_force_from: priceList.in_force_from,
-            case_id: String(theCase._id),
-            actor_id: req.user.id,
-            actor_role: req.user.role,
-            actor_name: req.user.name,
-            created_by: req.user.id,
-            release: req.release,
-          });
-
-          total += amount;
-          taxTotal += tax;
-        }
-
-        for (const line of written) await req.db.insert('invoice_lines', line);
-
-        // This partner's own terms first, the house default second.
-        //
-        // It read the other way round until 05-12-2026, and the fault was
-        // invisible because the default has never been set: a global null
-        // fell through to the partner, so the partner appeared to win. The
-        // day somebody decides a house default, every individually
-        // negotiated term would have stopped working — silently, on every
-        // invoice raised afterwards, with nothing to say why.
-        //
-        // Terms are agreed with a partner one at a time. A default is what
-        // you use when nobody agreed anything.
-        const days = partner.payment_terms_days ?? SETTINGS.payment_terms_days;
-        const invoice = await req.db.insert('invoices', {
-          ref,
-          partner_id: partner._id,
-          case_id: String(theCase._id),
-          plan_id: String(plan._id),
-          einvoice_number: null,
-          total_paise: total,
-          tax_paise: taxTotal,
-          paid_paise: 0,
-          // Null until somebody decides D-payment terms. A due date invented
-          // here would start a reminder clock nobody agreed to.
-          due_date: days ? new Date(now.getTime() + days * 86400000) : null,
-          state: 'raised',
-          state_changed_at: now,
-          state_changed_by: req.user.id,
-          created_at: now,
-          created_by: req.user.id,
-          updated_at: now,
-          updated_by: req.user.id,
-        });
-
-        await req.audit('invoice.raise', 'invoice', ref, { after: { total_paise: total } });
-
-        res.status(201).json({
-          ...req.redact(invoice),
-          lines: written.length,
-          note: days ? undefined
-            : 'No due date: payment_terms_days has not been decided, and neither has this partner\'s own terms.',
-        });
-      } catch (e) { next(e); }
-    });
 
   /**
    * Filing with the e-invoicing provider.

@@ -152,6 +152,9 @@ function Waiting({ rows, onGo }) {
                 {w.late > 0 && ` · ${t('ui.andLate').replace('{n}', grouped(w.late))}`}
               </span>
             )}
+            {onGo && w.module && (
+              <button type="button" className="plain" onClick={() => onGo(w)}>{t('ui.goThere')}</button>
+            )}
             {/* Which records, and not only how many.
                 Walking the portal as a channel partner on 06-12-2026, this
                 line read "Order the aligners — 1 order, 56 days late" and
@@ -181,9 +184,6 @@ function Waiting({ rows, onGo }) {
                   </span>
                 )}
               </span>
-            )}
-            {onGo && w.module && (
-              <button type="button" className="plain" onClick={() => onGo(w)}>{t('ui.goThere')}</button>
             )}
           </li>
         ))}

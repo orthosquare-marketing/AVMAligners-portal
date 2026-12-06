@@ -98,41 +98,47 @@ async function latestPlan(req, caseId) {
 }
 
 /**
- * What a case has been billed, counted from the invoice lines.
+ * What a case has drawn from the block, counted from the register.
  *
- * The case model carried `cost_paise` and nothing anywhere ever wrote it.
- * Walking the portal as a channel partner on 06-12-2026, the case list
- * showed "—" in the COST column for all seven cases while the invoice
- * screen knew ₹19,700 for the first of them. Accounts saw the same dash,
- * because an unwritten field redacts to nothing just as neatly as a secret
- * one.
+ * A case has no price, and that is not an omission. Gaurav set out on
+ * 06-12-2026 what is actually sold: one aligner, one arch, ₹700 + GST,
+ * bought by the hundred. The partner pays for a block and the case draws it
+ * down — so the money is on the block's invoice and a figure on the case
+ * would be a second, softer copy of it, which is the thing CLAUDE.md says
+ * not to keep.
  *
- * So it is counted from R09, which is where the figure actually lives and
- * is the evidence a dispute would be settled by — CLAUDE.md's rule that a
- * figure countable from rows that exist is counted and not copied. One
- * query for the whole page, not one per row.
+ * What a case does have is a count: how many aligners have gone out for it.
+ * That is the figure a partner is actually watching, because it is their
+ * block being spent, and it is countable from R13 — the same rows the
+ * balance is read from, so the two can never disagree.
  *
- * Who may see it is unchanged: `cost_paise` is `our_money` in the redaction
- * rules, so this runs before redaction and a partner still gets the mask.
- * The query is pinned to the refs of cases that have already come through
- * `req.scoped`, so it can name no case the reader may not read.
+ * The model's `cost_paise` was removed in the same pass. It was declared
+ * and nothing ever wrote it, so every reader saw a dash, Accounts included:
+ * an unwritten field masks exactly as neatly as a withheld one.
+ *
+ * Scoped, through `req.scopedFor`, and pinned to the references of cases
+ * that have already been through `req.scoped` — so it can name no case the
+ * reader may not read.
  */
-async function withCost(req, rows) {
+async function withAligners(req, rows) {
   const refs = rows.map((c) => c.ref).filter(Boolean);
   if (!refs.length) return;
 
-  const { rows: lines } = await req.db.find(
-    'invoice_lines', { case_ref: { $in: refs } }, { limit: 2000 });
+  const { rows: spent } = await req.db.find(
+    'aligner_credits',
+    req.scopedFor('aligner_credits', { case_ref: { $in: refs }, kind: 'consumed' }),
+    { limit: 4000 },
+  );
 
-  const billed = new Map();
-  for (const l of lines) {
-    const key = String(l.case_ref);
-    billed.set(key, (billed.get(key) ?? 0) + (l.amount_paise ?? 0));
+  const used = new Map();
+  for (const row of spent) {
+    const key = String(row.case_ref);
+    used.set(key, (used.get(key) ?? 0) + (row.aligners ?? 0));
   }
-  // A case with no lines yet is left null rather than set to zero: nothing
-  // has been billed is a different thing from it was billed at nothing, and
-  // the screen says so by showing a dash.
-  for (const c of rows) c.cost_paise = billed.get(String(c.ref)) ?? null;
+
+  // Zero, not null: nothing has been released for this case yet is a real
+  // and useful answer, unlike a cost that was never written.
+  for (const c of rows) c.aligners_used = used.get(String(c.ref)) ?? 0;
 }
 
 export function caseRoutes() {
@@ -151,12 +157,12 @@ export function caseRoutes() {
         partner: { from: 'partners', key: 'partner_id' },
       },
       sort: { created_at: -1 },
-      enrich: withCost,
+      enrich: withAligners,
     }));
 
   r.get('/:ref',
     authorize('cases', 'read'),
-    get({ enrich: withCost }));
+    get({ enrich: withAligners }));
 
   /**
    * The history of this case, as the treating dentist reads it.

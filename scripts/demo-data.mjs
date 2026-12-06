@@ -28,7 +28,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress } from '@avm/core';
+import { makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
 import { hashPassword } from '@avm/api/src/auth.js';
@@ -914,13 +914,62 @@ const priceLists = await add(ALL_RECORDS.PriceList, [
   {
     name: 'Channel partner — full supply 2026', customer_type: 'distributor',
     supply_type: 'full', in_force_from: day(120),
-    rates: [{ product: 'aligner', rate_paise: rupees(18500) }],
+    // One aligner is one arch. ₹700, less by quantity.
+    //
+    // These lists said ₹18,500 and ₹17,400 for one "aligner" until
+    // 06-12-2026 — a whole case wearing the name of a unit. A partner
+    // ordering a hundred would have been billed ₹18.5 lakh.
+    rates: [{
+      product: 'aligner',
+      rate_paise: rupees(700),
+      slabs: [
+        { from: 100, rate_paise: rupees(675) },
+        { from: 500, rate_paise: rupees(650) },
+      ],
+    }],
     ...lived('live', day(120)), ...stamp(day(120)),
   },
   {
     name: 'Channel partner — phased supply 2026', customer_type: 'distributor',
     supply_type: 'phased', in_force_from: day(120),
-    rates: [{ product: 'aligner', rate_paise: rupees(17400) }],
+    rates: [{
+      product: 'aligner',
+      rate_paise: rupees(725),
+      slabs: [
+        { from: 100, rate_paise: rupees(700) },
+        { from: 500, rate_paise: rupees(675) },
+      ],
+    }],
+    ...lived('live', day(120)), ...stamp(day(120)),
+  },
+  // And the same two for an OEM, because a white-label partner buys the
+  // same aligners in their own box. Without these the portal correctly
+  // refuses to sell them anything — "no live price list for an oem" — and
+  // the sample data would exercise only half the business.
+  {
+    name: 'OEM — full supply 2026', customer_type: 'oem',
+    supply_type: 'full', in_force_from: day(120),
+    rates: [{
+      product: 'aligner',
+      rate_paise: rupees(740),
+      slabs: [
+        { from: 100, rate_paise: rupees(715) },
+        { from: 500, rate_paise: rupees(690) },
+      ],
+    }],
+    ...lived('live', day(120)), ...stamp(day(120)),
+  },
+  {
+    name: 'OEM — phased supply 2026', customer_type: 'oem',
+    supply_type: 'phased', in_force_from: day(120),
+    rates: [{
+      product: 'aligner',
+      rate_paise: rupees(765),
+      slabs: [
+        { from: 100, rate_paise: rupees(740) },
+        { from: 500, rate_paise: rupees(715) },
+      ],
+    }],
     ...lived('live', day(120)), ...stamp(day(120)),
   },
 ]);
@@ -1234,6 +1283,19 @@ for (const c of releasable) {
 
 let creditRows = 0;
 
+// Buying a block, and the invoice for it.
+//
+// Rebuilt 06-12-2026 to follow what is actually sold. This used to write a
+// credit row with `invoice_ref: null` and a rate picked from a list of
+// plausible-looking numbers, while the invoices further down were raised
+// per case at ₹18,500. Two unrelated sets of money for the same business.
+//
+// Now there is one: the block is priced off the live list for that
+// partner's type, the invoice is raised for it, and the credit row names
+// that invoice — the same three writes, in the same order, as the route a
+// person would use.
+const blockInvoices = [];
+
 for (const [i, p] of partners.entries()) {
   const id = String(p._id);
   const spend = spendByPartner.get(id) ?? 0;
@@ -1241,18 +1303,65 @@ for (const [i, p] of partners.entries()) {
   const bought = Math.max(200, Math.ceil((spend * 1.6) / 100) * 100);
   const at = day(90);
 
+  const list = priceLists.find((l) => l.customer_type === p.type
+    && l.supply_type === (p.supply_type_default ?? 'full'));
+  const priced = priceBlock({ priceList: list, quantity: bought });
+  if (!priced.ok) throw new Error(`${p.name}: ${priced.reason}`);
+
+  const invoice = await ALL_RECORDS.Invoice.create({
+    ref: makeRef('invoice', seq(441 + i), { year: 2026 }),
+    partner_id: id,
+    total_paise: priced.total_paise,
+    tax_paise: priced.tax_paise,
+    // Every third account has not paid, every third has paid half, the rest
+    // in full — so the statements and the chase list have something to say.
+    paid_paise: i % 3 === 0 ? 0
+      : (i % 3 === 1 ? Math.round(priced.total_paise / 2) : priced.total_paise),
+    einvoice_number: null,
+    due_date: new Date(at.getTime() + 30 * 86400000),
+    ...lived(i % 3 === 0 ? 'sent' : (i % 3 === 1 ? 'part_paid' : 'paid'), at),
+    ...stamp(at),
+  });
+  made.invoices = (made.invoices ?? 0) + 1;
+
+  await REG.R09.create({
+    at,
+    invoice_ref: invoice.ref,
+    partner_id: id,
+    // A block is bought against the account, not against a case. It is
+    // spent across however many cases come later, so the line names none.
+    case_ref: null,
+    product: 'aligner',
+    description: `${bought} aligners`,
+    quantity: bought,
+    rate_paise: priced.rate_paise,
+    discount_paise: 0,
+    tax_rate: priced.tax_rate,
+    tax_paise: priced.tax_paise,
+    amount_paise: priced.total_paise,
+    // Which price list the rate came from, and the date it came into force.
+    // An invoice line that cannot say where its rate came from is an
+    // invoice line nobody can defend in a dispute.
+    price_list_id: String(list._id),
+    price_list_in_force_from: list.in_force_from,
+    actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
+    created_by: MARK, release: 'demo',
+  });
+  made['r09_invoice_lines'] = (made['r09_invoice_lines'] ?? 0) + 1;
+
   await REG.R13.create({
     at,
     credit_ref: makeRef('aligner_credit', seq(1 + i), { year: 2026 }),
     partner_id: id,
     kind: 'purchased',
     aligners: bought,
-    rate_paise: rupees(pick([650, 665, 675, 690, 700], i)),
-    invoice_ref: null,
+    rate_paise: priced.rate_paise,
+    invoice_ref: invoice.ref,
     actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
     created_by: MARK, release: 'demo',
   });
   creditRows += 1;
+  blockInvoices.push(invoice);
 }
 
 for (const [i, c] of releasable.entries()) {
@@ -1530,60 +1639,11 @@ made['r08_tracking_events'] = consignments.length * 3;
 
 // --- money ----------------------------------------------------------------
 
-// What each case is worth, kept here in the script and not on the case.
-//
-// The case used to carry `cost_paise`, which nothing in the portal ever
-// read — the figure a person sees is counted from the invoice lines in R09,
-// which is where the money is. So the seed decides the price when it raises
-// the invoice, and the case record says nothing about money at all. The
-// spread is kept the same (₹18,500 up in ₹1,200 steps) so the sample data
-// still looks like a business rather than one price repeated.
-const priceOf = (c) => rupees(18500 + (Number(String(c.ref ?? '').slice(-2)) % 4) * 1200);
-
-const invoices = await add(ALL_RECORDS.Invoice, shipped.map((c, i) => {
-  const at = new Date(c.created_at.getTime() + 14 * 86400000);
-  const total = priceOf(c);
-  const paid = i % 3 === 0 ? 0 : (i % 3 === 1 ? Math.round(total / 2) : total);
-  return {
-    ref: makeRef('invoice', seq(441 + i), { year: 2026 }),
-    partner_id: c.partner_id,
-    case_id: String(c._id),
-    total_paise: total,
-    tax_paise: Math.round(total * 0.18),
-    paid_paise: paid,
-    einvoice_number: null,
-    due_date: new Date(at.getTime() + 30 * 86400000),
-    ...lived(paid === 0 ? 'sent' : paid === total ? 'paid' : 'part_paid', at), ...stamp(at),
-  };
-}));
-
-for (const inv of invoices) {
-  await REG.R09.create({
-    at: inv.created_at,
-    invoice_ref: inv.ref,
-    partner_id: inv.partner_id,
-    // `case_ref`, which is the field R09 declares. This said `case_id`
-    // until 06-12-2026 and mongoose dropped it silently on every row, so
-    // every demo invoice line named no case at all — which is how a case's
-    // billed figure could be counted from these rows and come back empty.
-    case_ref: shipped.find((c) => String(c._id) === String(inv.case_id))?.ref ?? null,
-    // Which price list the rate came from, and the date it came into force.
-    // An invoice line that cannot say where its rate came from is an invoice
-    // line nobody can defend in a dispute.
-    product: 'aligner',
-    description: 'Aligner set — full supply',
-    quantity: 1,
-    rate_paise: inv.total_paise,
-    amount_paise: inv.total_paise,
-    tax_rate: 18,
-    tax_paise: inv.tax_paise,
-    price_list_id: String(priceLists[0]._id),
-    price_list_in_force_from: priceLists[0].in_force_from,
-    actor_id: MARK, actor_role: 'accounts', actor_name: 'Accounts (demo)',
-    created_by: MARK, release: 'demo',
-  });
-}
-made['r09_invoice_lines'] = invoices.length;
+// The invoices are the block purchases, raised above with the credit rows
+// they paid for. Nothing is invoiced per case: we sell aligners, and a case
+// draws on a block that is already paid for. Invoicing the case as well
+// billed twice for the same trays.
+const invoices = blockInvoices;
 
 const payments = await add(ALL_RECORDS.Payment, invoices.filter((i) => i.paid_paise > 0).map((inv, i) => {
   const at = new Date(inv.created_at.getTime() + 10 * 86400000);

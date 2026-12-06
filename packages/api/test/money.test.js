@@ -19,7 +19,14 @@ const seed = () => portal({
     price_lists: [
       { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',
         supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-        rates: [{ product: 'aligner', rate_paise: 1850000 }, { product: 'retainer', rate_paise: 325000 }],
+        // ₹700 for one aligner, ₹675 from a hundred. The list said ₹18,500
+        // for one "aligner" until 06-12-2026, which was a whole case
+        // wearing the name of a unit.
+        rates: [{
+          product: 'aligner',
+          rate_paise: 70000,
+          slabs: [{ from: 100, rate_paise: 67500 }],
+        }],
         created_at: new Date(), created_by: 'u-18' },
     ],
     plans: [
@@ -36,37 +43,35 @@ const seed = () => portal({
   },
 });
 
-const raise = (app) => call(app, 'POST', '/api/invoices', {
-  as: 'accounts',
-  body: {
-    case_id: 'c-869', plan_id: 'pl-ok', tax_rate: 18,
-    lines: [{ product: 'aligner', quantity: 1 }],
-  },
-});
+// An invoice comes into being by selling aligners. There is no other way to
+// raise one, and that is the point: the only thing we sell is the block.
+//
+// A hundred aligners at the ₹675 slab: ₹67,500 and ₹79,650 with GST.
+const raise = async (app, aligners = 100) => {
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'purchased', aligners },
+  });
+  // Shaped like the old helper's answer, so the tests below read the same:
+  // the invoice itself, not the credit row wrapped round it.
+  if (r.status !== 201) return { status: r.status, body: r.body };
+  const inv = await call(app, 'GET', `/api/invoices/${r.body.invoice.ref}`, { as: 'accounts' });
+  return { status: 201, body: { ...inv.body, note: r.body.note } };
+};
 
 // --- invoices -------------------------------------------------------------
 
-test('an invoice is raised against an approved plan and not otherwise', async () => {
+test('an invoice comes into being by selling aligners', async () => {
+  // Two tests stood here until 06-12-2026: one that an invoice was raised
+  // against an approved plan, and one that the same plan was not invoiced
+  // twice. Both are gone with the route, because we do not sell cases. The
+  // partner buys aligners; the case draws on the block. Invoicing the case
+  // as well billed twice for the same trays.
   const { app } = seed();
-  const bad = await call(app, 'POST', '/api/invoices', {
-    as: 'accounts',
-    body: { case_id: 'c-884', plan_id: 'pl-draft', lines: [{ product: 'aligner', quantity: 1 }] },
-  });
-  assert.equal(bad.status, 409);
-  assert.match(bad.body.error, /raised when a plan is approved/);
-
-  const good = await raise(app);
-  assert.equal(good.status, 201);
-  assert.match(good.body.ref, /^INV-\d{4}-\d{4}$/);
-});
-
-test('the same plan is not invoiced twice', async () => {
-  const { app } = seed();
-  const first = await raise(app);
-  assert.equal(first.status, 201);
-  const second = await raise(app);
-  assert.equal(second.status, 409);
-  assert.match(second.body.error, new RegExp(`already been invoiced, on ${first.body.ref}`));
+  const r = await raise(app);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.match(r.body.ref, /^INV-\d{4}-\d{4}$/);
+  assert.equal(r.body.total_paise, 7965000);    // ₹79,650
 });
 
 test('the line keeps the rate and the list it was billed from', async () => {
@@ -74,35 +79,44 @@ test('the line keeps the rate and the list it was billed from', async () => {
   const { body } = await raise(app);
 
   const line = store._data.invoice_lines.at(-1);
-  assert.equal(line.rate_paise, 1850000);
+  assert.equal(line.quantity, 100);
+  assert.equal(line.rate_paise, 67500);         // the hundred slab
   assert.equal(line.price_list_id, 'prl-1');
   assert.ok(line.price_list_in_force_from);
-  assert.equal(line.tax_paise, 333000);
-  assert.equal(line.amount_paise, 2183000);
-  assert.equal(body.total_paise, 2183000);
+  assert.equal(line.tax_paise, 1215000);
+  assert.equal(line.amount_paise, 7965000);
+  assert.equal(body.total_paise, 7965000);
 
-  // Change the price list afterwards. The invoice does not move.
+  // Change the price list afterwards. The invoice does not move. This is
+  // the whole reason the rate is copied onto the line rather than looked
+  // up: a price agreed in December must still explain a December invoice
+  // when somebody reads it in March.
   store._data.price_lists[0].rates[0].rate_paise = 9999999;
+  store._data.price_lists[0].rates[0].slabs = [];
   const again = await call(app, 'GET', `/api/invoices/${body.ref}`, { as: 'accounts' });
-  assert.equal(again.body.total_paise, 2183000);
-  assert.equal(again.body.lines[0].rate_paise, 1850000);
+  assert.equal(again.body.total_paise, 7965000);
+  assert.equal(again.body.lines[0].rate_paise, 67500);
 });
 
-test('a product that is not on the price list is refused', async () => {
-  const { app } = seed();
-  const r = await call(app, 'POST', '/api/invoices', {
+test('aligners with no live price list are refused, not guessed at', async () => {
+  // Quoting ₹700 because it is the usual price would be inventing a rate
+  // nobody approved for this partner.
+  const { app, store } = seed();
+  store._data.price_lists[0].state = 'superseded';
+
+  const r = await call(app, 'POST', '/api/aligner-credit', {
     as: 'accounts',
-    body: { case_id: 'c-869', plan_id: 'pl-ok', lines: [{ product: 'whitening', quantity: 1 }] },
+    body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 100 },
   });
   assert.equal(r.status, 409);
-  assert.match(r.body.error, /not on price list/);
+  assert.match(r.body.error, /no live price list/);
 });
 
 test('no due date is invented while the payment terms are undecided', async () => {
   const { app } = seed();
   const { body } = await raise(app);
   assert.equal(body.due_date, null);
-  assert.match(body.note, /payment_terms_days has not been decided/);
+  assert.match(body.note, /neither this partner's terms nor a house default/);
 });
 
 test('an invoice is not filed without an e-invoice number', async () => {
@@ -156,7 +170,7 @@ test('money received is matched and the invoice follows', async () => {
     as: 'accounts',
     body: {
       partner_id: 'p-coastal', method: 'neft', reference: 'NEFT99',
-      rupees: 21830, received_at: '2026-11-30', matched_to: [inv.ref],
+      rupees: 79650, received_at: '2026-11-30', matched_to: [inv.ref],
     },
   });
   assert.equal(r.status, 201);
@@ -164,7 +178,7 @@ test('money received is matched and the invoice follows', async () => {
   assert.equal(r.body.unapplied_paise, 0);
 
   assert.equal(store._data.invoices.find((i) => i.ref === inv.ref).state, 'paid');
-  assert.equal(store._data.receipts.at(-1).amount_paise, 2183000);
+  assert.equal(store._data.receipts.at(-1).amount_paise, 7965000);
 });
 
 test('part payment leaves the invoice part paid', async () => {
@@ -209,11 +223,11 @@ test('money cannot be matched to more than an invoice is owed', async () => {
   const inv = (await raise(app)).body;
   const r = await call(app, 'POST', '/api/payments', {
     as: 'accounts',
-    body: { partner_id: 'p-coastal', method: 'neft', rupees: 50000, received_at: '2026-11-30', matched_to: [inv.ref] },
+    body: { partner_id: 'p-coastal', method: 'neft', rupees: 100000, received_at: '2026-11-30', matched_to: [inv.ref] },
   });
   assert.equal(r.status, 201);
   // The excess sits on the account rather than being forced onto the invoice.
-  assert.equal(r.body.unapplied_paise, 5000000 - 2183000);
+  assert.equal(r.body.unapplied_paise, 10000000 - 7965000);
   assert.match(r.body.note, /unapplied/);
 });
 
@@ -298,17 +312,14 @@ test('a statement is worked out from the registers and reconciles', async () => 
   assert.equal(status, 200);
   assert.equal(body.worked_out_from, 'registers');
   assert.equal(body.opening_paise, 0);
-  // ₹18,500 of this was already billed before the test ran: the harness
-  // carries one invoice line against AVM-2026-0884, which is where that
-  // case's cost now lives. It used to be a `cost_paise` on the case that
-  // nothing wrote — a case with a cost and no line to show for it was
-  // itself the inconsistency this statement is meant to catch.
-  assert.equal(body.billed_paise, 2183000 + 1850000);
+  // One block of a hundred aligners at the ₹675 slab: ₹79,650 with GST.
+  // Plus the ₹18,500 line the harness carries from before.
+  assert.equal(body.billed_paise, 7965000 + 1850000);
   assert.equal(body.received_paise, 1000000);
   // Opening + billed − received = closing. It cannot be anything else,
   // because nothing is stored for it to disagree with.
   assert.equal(body.closing_paise, body.opening_paise + body.billed_paise - body.received_paise);
-  assert.equal(body.closing_paise, 3033000);
+  assert.equal(body.closing_paise, 7965000 + 1850000 - 1000000);
 });
 
 test('a reversal shows on the statement rather than vanishing', async () => {
@@ -328,7 +339,7 @@ test('a reversal shows on the statement rather than vanishing', async () => {
   // Net nil received, and the invoice is owed in full again — alongside the
   // ₹18,500 line the harness already carried (see the test above).
   assert.equal(body.received_paise, 0);
-  assert.equal(body.closing_paise, 2183000 + 1850000);
+  assert.equal(body.closing_paise, 7965000 + 1850000);
 });
 
 test('a partner reads its own statement and no other', async () => {
