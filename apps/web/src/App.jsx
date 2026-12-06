@@ -17,7 +17,10 @@
 // not changes the hook order and React blanks the page.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bell } from './bell.jsx';
-import { get, post, setTokens, setSignOutHandler, hasSession, refresh, setViewingAs } from './api.js';
+import {
+  get, post, setTokens, setSignOutHandler, hasSession, refresh,
+  setViewingAs, setSeat, getSeat,
+} from './api.js';
 import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/index.js';
 import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
 import { THEMES, storedTheme, applyTheme, watchSystemTheme } from './theme.js';
@@ -167,18 +170,44 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * Moving to the other seat (06-12-2026).
+   *
+   * The screen is reset, because the module she was on may be one the other
+   * seat has never heard of — a dentist's plan screen does not exist on the
+   * partner side, and leaving her there would show an empty page.
+   *
+   * If the portal refuses the seat, the switch is put back rather than left
+   * pointing at a seat she is not in. A screen that disagrees with the server
+   * about who is acting is worse than a failed switch.
+   */
+  const takeSeat = useCallback(async (role) => {
+    const before = getSeat();
+    setSeat(role);
+    setScreen(null);
+    try {
+      setMe(await get('/me'));
+    } catch {
+      setSeat(before);
+      setMe(await get('/me'));
+    }
+  }, []);
+
   if (booting) return null;
   if (!me) return <SignIn onSignedIn={setMe} settings={settings} />;
 
   return (
     <Shell
-      key={`${language}:${me.viewing_as?.role ?? 'self'}`}
+      // The seat is part of the key: switching seats rebuilds the shell, so
+      // no screen keeps state belonging to the other side of the same person.
+      key={`${language}:${me.viewing_as?.role ?? 'self'}:${me.seats?.acting_as ?? ''}`}
       me={me}
       screen={screen}
       opened={opened}
       onScreen={(m, args = null) => { setScreen(m); setOpened(args); }}
       onSignOut={signOut}
       onViewAs={viewAsRole}
+      onSeat={takeSeat}
       settings={settings}
     />
   );
@@ -311,7 +340,7 @@ function initialsOf(name = '') {
  * Shut, it is a name and a role; open, it is the same panel on a phone as on
  * a desk, so there is one place to look either way.
  */
-function Account({ me, settings, onSignOut, onViewAs }) {
+function Account({ me, settings, onSignOut, onViewAs, onSeat }) {
   const [open, setOpen] = useState(false);
   const box = React.useRef(null);
 
@@ -360,6 +389,21 @@ function Account({ me, settings, onSignOut, onViewAs }) {
 
           <Settings settings={settings} idPrefix="acct" />
 
+          {/* Two seats on one login (06-12-2026): a treating dentist who also
+              buys from us. Offered only where the portal says this login
+              holds both, and the portal refuses a seat it did not offer, so
+              the menu and the rule agree even if somebody reaches this
+              component another way.
+
+              Not shown inside a role view: that is read-only, and a switch
+              that cannot change anything is a control that lies. */}
+          {me.seats && !me.viewing_as && onSeat && (
+            <SeatPicker
+              seats={me.seats}
+              onSeat={(role) => { setOpen(false); onSeat(role); }}
+            />
+          )}
+
           {/* Only the Super Admin is offered this, and the endpoint behind
               it refuses anybody else, so the menu and the rule agree even if
               somebody reaches the component another way. */}
@@ -378,6 +422,41 @@ function Account({ me, settings, onSignOut, onViewAs }) {
           <div className="release">{me.release}</div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Which seat a two-seat login is sitting in.
+ *
+ * Deliberately not a dropdown of roles like the view-as picker: there are two
+ * of them and they are the two sides of one person, so both are on screen and
+ * the one she is in is marked. A switch you can see the far side of is easier
+ * to trust than a list you have to open.
+ *
+ * The seat she is already in is not a control. Pressing it would reload the
+ * portal to show her exactly what she is looking at.
+ */
+function SeatPicker({ seats, onSeat }) {
+  return (
+    <div className="seats">
+      <div className="seatlabel">{t('ui.yourSeats')}</div>
+      {seats.holds.map((role) => {
+        const here = role === seats.acting_as;
+        return (
+          <button
+            key={role}
+            type="button"
+            className={`plain wide${here ? ' here' : ''}`}
+            disabled={here}
+            onClick={() => onSeat(role)}
+          >
+            {roleName(role)}
+            {here && <span className="hint"> · {t('ui.youAreHere')}</span>}
+          </button>
+        );
+      })}
+      <div className="hint">{t('ui.oneSeatAtATime')}</div>
     </div>
   );
 }
@@ -452,7 +531,7 @@ function ViewAsPicker({ onViewAs }) {
   );
 }
 
-function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, settings }) {
+function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, onSeat, settings }) {
   // On a phone the menu is a drawer. Twenty-five modules in a column is a
   // fine way to find things on a desk and a wall of text on a handset, where
   // the screen has to belong to the work and not to the list of work.
@@ -543,7 +622,13 @@ function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, settings }) 
             to be told their dentist has sealed a plan. */}
         <Bell onGo={(n) => n.module && drill(n.module, n.ref ? { ref: n.ref } : {})} />
 
-        <Account me={me} settings={settings} onSignOut={onSignOut} onViewAs={onViewAs} />
+        <Account
+          me={me}
+          settings={settings}
+          onSignOut={onSignOut}
+          onViewAs={onViewAs}
+          onSeat={onSeat}
+        />
       </header>
 
       {me.viewing_as && <ViewingBanner viewing={me.viewing_as} onLeave={onViewAs} />}

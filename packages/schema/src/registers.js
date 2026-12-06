@@ -113,6 +113,13 @@ export const AuditEvent = register('AuditEvent', 'r01_audit_events', {
   // register row was corrected rather than why the thing itself happened.
   reason: { type: String },
   ip: { type: String },
+  // Which of a login's two seats acted (06-12-2026). Normally null, because
+  // most logins have one seat. Where a person holds both — a treating dentist
+  // who also buys from us — `actor_role` is the seat that acted and this is
+  // the seat they signed in under, so "she approved this as the treating
+  // dentist" and "she ordered this as the partner" cannot be read as one act
+  // by the same role.
+  actor_signed_in_as: { type: String, default: null },
   // Which release was running. IEC 62304 wants to know which version of the
   // software produced a record, and after the fact is too late to ask.
   release: { type: String, required: true, index: true },

@@ -158,6 +158,18 @@ const store = memoryStore({
     person('u-09', 'Dr. A', 'planninglead@avmsmiles.com', 'planning_lead'),
     // The treating dentist, who seals the approval from 03-12-2026.
     person('u-22', 'Dr. A. Rao', 'dentist@example.com', 'dentist', { dentist_id: 'd-1' }),
+    // A dentist who also buys from us, 06-12-2026. Gaurav asked whether a
+    // dentist can become a channel partner — yes — and then asked not to make
+    // it two logins. So one login, two seats, and the switch is in the
+    // account menu. She treats at her own chair (d-3) and runs the Northline
+    // account (p-northline); the seat she is in replaces her role for the
+    // whole request, so she is never in both at once.
+    //
+    // Here rather than only in a test, because the screens walk opens every
+    // login's own menu and a seat nobody opens is a seat nobody has looked at.
+    person('u-30', 'Dr. R. Iyer', 'both@example.com', 'partner', {
+      partner_id: 'p-northline', dentist_id: 'd-3', second_seat: 'dentist',
+    }),
     person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
     person('u-04', 'Call Centre', 'bizdev@avmsmiles.com', 'bizdev'),
     person('u-21', 'BD Head', 'bdhead@avmsmiles.com', 'bizdev_head'),
@@ -254,6 +266,15 @@ const store = memoryStore({
       city: 'Coimbatore', clinic_state: 'Tamil Nadu', pin_code: '641001',
       consent: true, consent_at: new Date('2026-11-01'),
       state: 'inactive', created_at: new Date(), created_by: 'u-07' },
+    // Her chair. She owns the Northline account too — see the u-30 login.
+    { _id: 'd-3', ref: 'DR-00003', partner_id: 'p-northline', name: 'Dr. R. Iyer',
+      registration_number: 'DL-5520', state_council: 'Delhi',
+      mobile: '+91 90000 10003', email: 'both@example.com',
+      registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
+      clinic: 'Northline Dental Care', clinic_address: '22 Ring Road, Lajpat Nagar',
+      city: 'Delhi', clinic_state: 'Delhi', pin_code: '110024',
+      consent: true, consent_at: new Date('2026-11-01'),
+      state: 'active', user_id: 'u-30', created_at: new Date(), created_by: 'u-08' },
     { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
       registration_number: 'DL-7781', state_council: 'Delhi',
       mobile: '+91 90000 10009', email: 'b.singh@example.com',

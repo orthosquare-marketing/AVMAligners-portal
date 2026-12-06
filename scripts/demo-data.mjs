@@ -30,7 +30,7 @@ import mongoose from 'mongoose';
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
 import {
   makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock,
-  PRODUCT_KEYS, UNPRICED_PAISE, ALIGNER,
+  PRODUCT_KEYS, UNPRICED_PAISE, ALIGNER, secondSeatIsSound, byKey,
 } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
@@ -593,6 +593,44 @@ if (issuing) {
       updated_at: new Date(), updated_by: MARK,
     });
     made.push(`demo.${login.key}@avmaligners.test`);
+  }
+
+  // And one login holding two seats (06-12-2026): a treating dentist who also
+  // buys from us, which Gaurav asked for as one login with a switch rather
+  // than two passwords. Issued as a login of its own so the pair is on the
+  // demo portal to be looked at — and so this check, which is the only thing
+  // that builds every record against real mongoose validation, covers the
+  // second_seat field at all.
+  if (aPartner && aDentist) {
+    const seats = { role: 'partner', second_seat: 'dentist' };
+    const sound = secondSeatIsSound({
+      ...seats,
+      partner_id: String(aPartner._id),
+      dentist_id: String(aDentist._id),
+    });
+    if (!sound.ok) {
+      // Refused by the portal's own rule, so it is not written. A demo login
+      // the portal would reject is worse than no demo login.
+      skipped.push(`two seats — ${sound.reason}`);
+    } else {
+      await ALL_RECORDS.User.create({
+        name: `${aDentist.name}, also ${aPartner.name} (demo)`,
+        email: 'demo.two.seats@avmaligners.test',
+        password_hash: hash,
+        role: seats.role,
+        level: byKey[seats.role].level,
+        second_seat: seats.second_seat,
+        partner_id: String(aPartner._id),
+        dentist_id: String(aDentist._id),
+        state: 'active',
+        must_change_password: false,
+        failed_sign_ins: 0,
+        grants: [],
+        created_at: new Date(), created_by: MARK,
+        updated_at: new Date(), updated_by: MARK,
+      });
+      made.push('demo.two.seats@avmaligners.test');
+    }
   }
 
   if (made.length) {

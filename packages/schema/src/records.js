@@ -59,6 +59,13 @@ export const User = model('User', 'users', {
   // what their whole scope hangs on: no dentist_id, no cases, no plans, and
   // nothing to seal.
   dentist_id: { type: String, default: null, index: true },
+  // A second seat on one login, added 06-12-2026. A treating dentist who also
+  // buys from us holds a partner account and a dentist record, and asked not
+  // to have two logins for it. The seat they are sitting in replaces their
+  // role for the whole request, so they are never in both at once — the rules
+  // are in packages/core/src/rules/seats.js and SECOND_SEATS says which pairs
+  // are allowed. Null is the ordinary case.
+  second_seat: { type: String, default: null },
   territories: { type: [String], default: [] },
   stations: { type: [String], default: [] },
   // Access beyond the role, one module at a time. The role is the floor and
