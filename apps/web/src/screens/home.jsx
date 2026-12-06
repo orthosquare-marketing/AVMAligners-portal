@@ -138,7 +138,20 @@ function Waiting({ rows, onGo }) {
         {rows.map((w) => (
           <li key={w.key} className={w.tone === 'warn' ? 'warn' : undefined}>
             <span className="count">{grouped(w.count)}</span>
-            <span className="what">{t(`home.${w.key}`)}</span>
+            {/* A turn carries its own namespace (`turn.approvePlan`) because
+                it is the same sentence wherever it is shown — on here, in
+                the bell, in the morning digest. The older lines are
+                home-screen-only and keep their `home.` prefix. */}
+            <span className="what">{t(w.key.includes('.') ? w.key : `home.${w.key}`)}</span>
+            {/* How long it has been sitting, which is the part that makes
+                the line worth acting on. A count alone says there is work;
+                "oldest 9 days" says which work. */}
+            {w.oldest > 0 && (
+              <span className="hint age">
+                {t('ui.waitingDays').replace('{n}', grouped(w.oldest))}
+                {w.late > 0 && ` · ${t('ui.andLate').replace('{n}', grouped(w.late))}`}
+              </span>
+            )}
             {onGo && w.module && (
               <button type="button" className="plain" onClick={() => onGo(w)}>{t('ui.goThere')}</button>
             )}

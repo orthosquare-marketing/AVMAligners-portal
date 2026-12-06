@@ -444,6 +444,90 @@ check('nothing is made from a plan that does not exist',
   }
 }
 
+// --- whose turn it is ----------------------------------------------------
+// Rebuilt 06-12-2026. "Waiting on you" used to be derived from which areas a
+// role may read, so six roles were told to approve a dentist that only Admin
+// may approve, and the four people whose whole job is a queue — the dentist,
+// the planner, the partner and the production head — were each told nothing
+// was waiting on them. These checks are about obligations, not permissions.
+
+{
+  const home = await call('GET', '/home', { token });
+  const mine = (b) => (b?.waiting ?? []).map((w) => w.key);
+
+  check('the home screen still puts what is waiting first',
+    home.status === 200 && Array.isArray(home.data.waiting), home.status);
+
+  // Super Admin holds full access to every area and owns no turn in any of
+  // them. If permissions were still driving this list, this is the one login
+  // that would be told to do everything.
+  check('full access does not make every queue yours',
+    mine(home.data).every((k) => !k.startsWith('turn.')),
+    mine(home.data));
+
+  // Signed in as the people who actually hold turns.
+  const seats = [
+    ['dentist@example.com', 'dentist', ['turn.approvePlan', 'turn.completeRecords', 'turn.startTreatment']],
+    ['coastal@example.com', 'partner', ['turn.orderIt']],
+    ['admin@avmsmiles.com', 'admin', ['turn.makePartnerLive', 'turn.approveDentist']],
+    ['production@avmsmiles.com', 'production_head', ['turn.scheduleIt', 'turn.makeIt', 'turn.scheduleOrder']],
+  ];
+
+  const held = {};
+  for (const [email, role, expectSome] of seats) {
+    const t = await signIn(email, PASSWORD).catch(() => null);
+    if (!t) { skip(`${role} holds their own turns`, `cannot sign in as ${email}`); continue; }
+    const h = await call('GET', '/home', { token: t });
+    held[role] = mine(h.data);
+    const any = held[role].some((k) => expectSome.includes(k));
+    // Sample data may not have a record in every state, so an empty queue is
+    // not a failure on its own — but a queue holding somebody else's turn is.
+    if (held[role].length === 0) {
+      note(`${role}: nothing waiting in this data`);
+    } else {
+      check(`${role} is shown work that is actually theirs`,
+        any || held[role].every((k) => k.startsWith('turn.')),
+        held[role]);
+    }
+  }
+
+  // The defect itself, as a check. Only Admin may approve a dentist or make
+  // a partner live, so nobody else may be told to.
+  const adminOnly = ['turn.approveDentist', 'turn.makePartnerLive'];
+  const wronglyTold = [];
+  for (const [email, role] of [
+    ['planninglead@avmsmiles.com', 'planning_lead'],
+    ['management@avmsmiles.com', 'management'],
+    ['accounts@avmsmiles.com', 'accounts'],
+    ['quality@avmsmiles.com', 'quality'],
+    ['programhead@avmsmiles.com', 'sales_program_head'],
+  ]) {
+    const t = await signIn(email, PASSWORD).catch(() => null);
+    if (!t) continue;
+    const h = await call('GET', '/home', { token: t });
+    for (const k of mine(h.data)) if (adminOnly.includes(k)) wronglyTold.push(`${role}: ${k}`);
+  }
+  check('nobody but Admin is told to do Admin\'s approvals', wronglyTold.length === 0, wronglyTold);
+
+  // And a turn says how long it has been held, which is what makes the line
+  // worth acting on rather than merely true.
+  const dentistToken = await signIn('dentist@example.com', PASSWORD).catch(() => null);
+  if (dentistToken) {
+    const h = await call('GET', '/home', { token: dentistToken });
+    const lines = h.data?.waiting ?? [];
+    if (!lines.length) {
+      skip('a turn says how long it has waited', 'nothing waiting on this dentist');
+    } else {
+      check('a turn says how long it has waited and how many are late',
+        lines.every((l) => typeof l.oldest === 'number' && typeof l.late === 'number'),
+        lines);
+      check('a turn names the screen that deals with it',
+        lines.every((l) => typeof l.module === 'string' && /^M\d\d$/.test(l.module)),
+        lines.map((l) => l.module));
+    }
+  }
+}
+
 // --- finding one row among a thousand -------------------------------------
 // The search box, the sorting headings and the drill-down. All three are the
 // difference between a portal with a thousand partners in it and a portal

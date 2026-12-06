@@ -1122,7 +1122,18 @@ button.small { padding: 5px 10px; font-size: 13px; }
 }
 .card.waiting li.warn .count { color: var(--red); }
 .card.waiting li .what { flex: 1; min-width: 0; }
+/* How long it has waited, beside what it is. Held quiet so the sentence
+   stays the thing read first, and allowed to wrap under it on a phone
+   rather than squeezing the sentence to nothing. */
+.card.waiting li .age { flex: none; font-size: 12px; white-space: nowrap; }
+.card.waiting li.warn .age { color: var(--red); }
 .card.waiting li button { flex: none; min-height: 36px; }
+
+@media (max-width: 560px) {
+  .card.waiting li { flex-wrap: wrap; }
+  .card.waiting li .what { flex: 1 1 60%; }
+  .card.waiting li .age { flex: 1 1 100%; margin-left: calc(2.2ch + 12px); }
+}
 
 /* Nothing waiting is worth saying plainly rather than leaving a blank. */
 .card.clear { padding: 18px 20px; margin-bottom: 18px; color: var(--ink-faint); }

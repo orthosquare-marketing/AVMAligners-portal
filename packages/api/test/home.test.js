@@ -90,11 +90,37 @@ test('what is waiting on you comes before any count', async () => {
     as: 'programHead', body: { to: 'proposed' },
   });
   const after = await call(app, 'GET', '/api/home', { as: 'admin' });
-  const w = waiting(after.body, 'partnersToMakeLive');
+  // The key is the turn's own — what Admin has to *do*, not the state the
+  // record is in. Rebuilt 06-12-2026 off `waitingFor`.
+  const w = waiting(after.body, 'turn.makePartnerLive');
   assert.equal(w.count, 1);
   // And it says which screen deals with it, by the spine's own key, so the
   // home screen needs no second map of what lives where.
   assert.equal(w.module, 'M08');
+});
+
+test('only the person who can act is told to act', async () => {
+  // The defect this replaced. "Waiting on you" was pushed to from inside
+  // each area's block, so it was derived from what a role may *read*: six
+  // roles were told to approve a dentist and seven to make a partner live,
+  // when Admin alone may do either. Being told to press a button that is
+  // not on your screen is worse than being told nothing.
+  const { app } = seed();
+  await call(app, 'POST', '/api/partners/CP-0001/state', {
+    as: 'programHead', body: { to: 'proposed' },
+  });
+
+  const admin = await call(app, 'GET', '/api/home', { as: 'admin' });
+  assert.equal(waiting(admin.body, 'turn.makePartnerLive')?.count, 1, 'Admin may, so Admin is told');
+
+  for (const who of ['accounts', 'management', 'quality', 'programHead']) {
+    const them = await call(app, 'GET', '/api/home', { as: who });
+    if (them.status !== 200) continue;
+    assert.equal(
+      waiting(them.body, 'turn.makePartnerLive'), undefined,
+      `${who} cannot make a partner live and must not be told to`,
+    );
+  }
 });
 
 test('a block a role may not read is absent, not zero', async () => {

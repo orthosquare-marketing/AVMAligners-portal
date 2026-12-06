@@ -30,7 +30,33 @@
 
 import { Router } from 'express';
 
-import { can, scopedQuery, isDenied, LEAD_SOURCES } from '@avm/core';
+import { can, scopedQuery, isDenied, LEAD_SOURCES, TURNS, waitingFor } from '@avm/core';
+
+/**
+ * The collection behind each lifecycle that carries turns.
+ *
+ * Named here rather than taken from MODULE_COLLECTION, because that maps a
+ * *screen* to a collection and several screens share one. A turn is about a
+ * record, so the lifecycle's own name is the right key.
+ */
+const TURN_COLLECTION = {
+  case: 'cases',
+  plan: 'plans',
+  dentist: 'dentists',
+  partner: 'partners',
+  print_order: 'print_orders',
+  batch: 'batches',
+  box: 'boxes',
+  nonconformance: 'nonconformances',
+  lead: 'leads',
+  invoice: 'invoices',
+  payment: 'payments',
+  ticket: 'tickets',
+  brand_kit: 'brand_kits',
+};
+
+/** Phase 1 does not issue these, so nothing should be waiting in them. */
+const OFF_IN_PHASE_1 = new Set(['tickets', 'material_lots', 'purchase_orders']);
 
 /** Midnight at the start of a day, in the portal's own clock. */
 const startOf = (d) => {
@@ -226,6 +252,9 @@ export function homeRoutes() {
           labels: 'role',
         });
 
+        // An unused invitation is not a lifecycle turn — nobody is holding
+        // a record, the person simply never arrived — so it stays a line of
+        // its own here rather than being forced into the turns table.
         const neverUsed = live.filter((x) => x.state === 'invited').length;
         if (neverUsed) waiting.push({ key: 'invitesUnused', count: neverUsed, module: 'M01' });
 
@@ -259,9 +288,6 @@ export function homeRoutes() {
           value: partners.filter((p) => p.created_at >= range.from && p.created_at <= range.to).length,
         });
 
-        const proposed = partners.filter((p) => p.state === 'proposed').length;
-        if (proposed) waiting.push({ key: 'partnersToMakeLive', count: proposed, module: 'M08' });
-
         charts.push({ key: 'partnersByState', kind: 'bar', rows: byField(partners, 'state'), labels: 'state' });
 
         // Territory is only worth offering where there is more than one.
@@ -275,11 +301,12 @@ export function homeRoutes() {
       // ---- cases and dentists, which live in the cases area ---------------
       const dentists = await rowsOf('dentists');
       if (dentists && mayRead('cases')) {
-        const proposed = dentists.filter((d) => d.state === 'proposed');
-        if (proposed.length) waiting.push({ key: 'dentistsToApprove', count: proposed.length, module: 'M04' });
-
-        const escalated = proposed.filter((d) => d.escalated_at);
-        if (escalated.length) {
+        // An escalation is a flag on a proposed dentist rather than a state
+        // of its own, so it cannot be read off the turns table. It is shown
+        // to whoever holds the turn on that dentist — Admin — and to the
+        // Program Head who raised it, and to nobody else.
+        const escalated = dentists.filter((d) => d.state === 'proposed' && d.escalated_at);
+        if (escalated.length && ['admin', 'super_admin', 'sales_program_head', 'management'].includes(u.role)) {
           waiting.push({ key: 'escalations', count: escalated.length, module: 'M04', tone: 'warn' });
         }
 
@@ -317,9 +344,6 @@ export function homeRoutes() {
         period.push({ key: 'leadsWon', value: came.filter((l) => l.state === 'won').length });
         now.push({ key: 'leadsOpen', value: leads.filter((l) => !['won', 'lost'].includes(l.state)).length });
 
-        const unassigned = leads.filter((l) => l.state === 'new' && !l.owner_id).length;
-        if (unassigned) waiting.push({ key: 'leadsUnassigned', count: unassigned, module: 'M07' });
-
         charts.push({ key: 'leadsOverTime', kind: 'line', ...overTime(came, 'created_at', range) });
         charts.push({ key: 'leadsByState', kind: 'bar', rows: byField(leads, 'state'), labels: 'state' });
         charts.push({
@@ -331,6 +355,38 @@ export function homeRoutes() {
 
         filters.push({ key: 'source', values: LEAD_SOURCES, labels: 'source' });
       }
+
+      // ---- whose turn it is ---------------------------------------------
+      //
+      // Rebuilt 06-12-2026. Everything above counts; this part obliges.
+      //
+      // The old list was pushed to from inside each area's block, which
+      // meant it was derived from **what the role may read** rather than
+      // from what the role owes. Six roles were told to approve five
+      // dentists and only Admin may approve one; the dentist, the planner,
+      // the partner and the production head — the four people whose whole
+      // job is a queue — were each told nothing was waiting on them.
+      //
+      // So the list now comes from `waitingFor`, which reads the turn off
+      // each record's own state and relationships, and keeps only the turns
+      // this person actually holds. Every row it reads has already been
+      // through `scope`, so a turn can never name a record its reader may
+      // not see.
+      //
+      // Collections out of phase are skipped: their routes answer 503 and a
+      // turn pointing at a screen that refuses to open is the same defect
+      // in a new place.
+      const turnRows = {};
+      for (const entity of Object.keys(TURNS)) {
+        const collection = TURN_COLLECTION[entity];
+        if (!collection || OFF_IN_PHASE_1.has(collection)) continue;
+        // Only the states that are somebody's move are worth reading.
+        const states = Object.keys(TURNS[entity]);
+        const rows = await rowsOf(collection, { state: { $in: states } }, { limit: 2000 });
+        if (rows?.length) turnRows[entity] = rows;
+      }
+
+      for (const line of waitingFor(u, turnRows)) waiting.push(line);
 
       res.json({
         role: u.role,

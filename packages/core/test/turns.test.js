@@ -1,0 +1,219 @@
+// A turn must name somebody who can actually act.
+//
+// This is the guard that keeps the two halves together, the same shape as
+// `every lifecycle move can be made by the roles it names`. A turn saying
+// "the production head must schedule this" is a lie if the lifecycle does
+// not let a production head make any move out of that state — and a lie on
+// a dashboard is worse than a blank, because the person goes looking for a
+// button that was never there. Which is exactly the bug this whole file
+// exists because of: six roles were told to approve a dentist and only
+// Admin could.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  LIFECYCLES, LOGINS, MODULES, TURNS, turnOf, heldBy, turnsFor, waitingFor,
+} from '../src/index.js';
+
+/** Every role that exists, by key. LOGINS is a list of records, not names. */
+const ROLES = new Set(LOGINS.map((l) => l.key));
+
+/** Which roles the lifecycle lets move a record on from this state. */
+const canMoveOn = (entity, state) => {
+  const moves = LIFECYCLES[entity]?.moves ?? [];
+  const out = new Set();
+  for (const m of moves) {
+    if (!(m.from ?? []).includes(state)) continue;
+    for (const r of m.by ?? []) out.add(r);
+  }
+  return out;
+};
+
+/** The role an outside relationship implies. */
+const ROLE_OF_REL = {
+  dentist_id: 'dentist',
+  partner_id: 'partner',
+  planner_id: 'planner',
+};
+
+test('every turn names a state the lifecycle actually has', () => {
+  const wrong = [];
+  for (const [entity, states] of Object.entries(TURNS)) {
+    const known = LIFECYCLES[entity]?.states;
+    assert.ok(known, `no lifecycle named ${entity}`);
+    for (const state of Object.keys(states)) {
+      if (!known.includes(state)) wrong.push(`${entity}.${state}`);
+    }
+  }
+  assert.deepEqual(wrong, [], `states no lifecycle has: ${wrong.join(', ')}`);
+});
+
+test('every turn can be acted on by somebody it names', () => {
+  const broken = [];
+
+  for (const [entity, states] of Object.entries(TURNS)) {
+    for (const [state, spec] of Object.entries(states)) {
+      // A turn discharged outside the portal — paying an invoice — is
+      // recorded by somebody else, so its holder is deliberately not in the
+      // `by` list. The state still has to exist, which the test above checks.
+      if (spec.offPortal) continue;
+
+      const allowed = canMoveOn(entity, state);
+      // A state with no way out is nobody's move and should carry no turn.
+      if (allowed.size === 0) {
+        broken.push(`${entity}.${state}: a turn on a state with no move out`);
+        continue;
+      }
+
+      const named = [];
+      for (const holder of spec.holders) {
+        const [kind, name] = holder.split(':');
+        if (kind === 'role') named.push(name);
+        else if (kind === 'rel' && ROLE_OF_REL[name]) named.push(ROLE_OF_REL[name]);
+      }
+
+      // `rel:owner_id` and `self:` name a person rather than a role, so
+      // there is nothing to check against the `by` list — but a turn made
+      // only of those has nobody checkable at all, which is worth knowing.
+      if (!named.length) continue;
+
+      const able = named.filter((r) => allowed.has(r) || allowed.has('*'));
+      if (!able.length) {
+        broken.push(
+          `${entity}.${state}: held by ${named.join(', ')} — `
+          + `but only ${[...allowed].join(', ')} may move it on`,
+        );
+      }
+    }
+  }
+
+  assert.deepEqual(broken, [], `turns nobody named can act on:\n  ${broken.join('\n  ')}`);
+});
+
+test('every role a turn names is a real login', () => {
+  const unknown = [];
+  for (const [entity, states] of Object.entries(TURNS)) {
+    for (const [state, spec] of Object.entries(states)) {
+      for (const holder of spec.holders) {
+        const [kind, name] = holder.split(':');
+        if (kind === 'role' && !ROLES.has(name)) unknown.push(`${entity}.${state} → ${name}`);
+      }
+    }
+  }
+  assert.deepEqual(unknown, [], `roles that do not exist: ${unknown.join(', ')}`);
+});
+
+test('every turn points at a module a person can open', () => {
+  const keys = new Set(MODULES.map((m) => m.key));
+  const wrong = [];
+  for (const [entity, states] of Object.entries(TURNS)) {
+    for (const [state, spec] of Object.entries(states)) {
+      if (!spec.module) wrong.push(`${entity}.${state}: no module`);
+      else if (!keys.has(spec.module)) wrong.push(`${entity}.${state} → ${spec.module}`);
+    }
+  }
+  assert.deepEqual(wrong, [], wrong.join(', '));
+});
+
+test('a turn is dated from the state move, or from creation if it never moved', () => {
+  const now = new Date('2026-12-06T12:00:00Z');
+
+  const moved = turnOf('plan', {
+    _id: 'p1', state: 'waiting_approval', dentist_id: 'd1',
+    created_at: new Date('2026-11-01'), state_changed_at: new Date('2026-12-01'),
+  }, { now });
+  assert.equal(moved.held, 5, 'dated from the state move, not from creation');
+  assert.equal(moved.late, true, 'five days with a dentist is past the two allowed');
+
+  const never = turnOf('case', {
+    _id: 'c1', state: 'created', dentist_id: 'd1', created_at: new Date('2026-12-05'),
+  }, { now });
+  assert.equal(never.held, 1, 'a record that never moved is dated from creation');
+  assert.equal(never.late, false);
+});
+
+test('a state that is nobody.s move carries no turn', () => {
+  for (const state of ['won', 'lost']) {
+    assert.equal(turnOf('lead', { _id: 'l1', state }), null, state);
+  }
+  assert.equal(turnOf('case', { _id: 'c1', state: 'closed' }), null);
+  // And an entity with no turns at all.
+  assert.equal(turnOf('scan_file', { _id: 'f1', state: 'stored' }), null);
+});
+
+test('a relationship turn is held by that one person and nobody else', () => {
+  const row = { _id: 'pl1', state: 'waiting_approval', dentist_id: 'd-rao', created_at: new Date() };
+  const turn = turnOf('plan', row);
+
+  assert.equal(heldBy(turn, { _id: 'u1', role: 'dentist', dentist_id: 'd-rao' }, row), true);
+  assert.equal(
+    heldBy(turn, { _id: 'u2', role: 'dentist', dentist_id: 'd-other' }, row), false,
+    'another dentist does not hold this plan',
+  );
+  assert.equal(
+    heldBy(turn, { _id: 'u3', role: 'super_admin' }, row), false,
+    'Super Admin holds no clinical turn — seniority does not buy the seal',
+  );
+});
+
+test('a role turn is held by whoever is on that role', () => {
+  const row = { _id: 'd1', state: 'proposed', partner_id: 'p1', created_at: new Date() };
+  const turn = turnOf('dentist', row);
+
+  assert.equal(heldBy(turn, { _id: 'u1', role: 'admin' }, row), true);
+  // The bug this file was written for: the planning lead was being told to
+  // approve dentists, and cannot.
+  assert.equal(heldBy(turn, { _id: 'u2', role: 'planning_lead' }, row), false);
+  assert.equal(heldBy(turn, { _id: 'u3', role: 'management' }, row), false);
+  assert.equal(heldBy(turn, { _id: 'u4', role: 'accounts' }, row), false);
+});
+
+test('the dentist is told about their own plans and the planner about theirs', () => {
+  const now = new Date('2026-12-06T00:00:00Z');
+  const rows = {
+    plan: [
+      { _id: 'a', ref: 'AVM-1', state: 'waiting_approval', dentist_id: 'd-rao', planner_id: 'u-pl', state_changed_at: new Date('2026-12-05') },
+      { _id: 'b', ref: 'AVM-2', state: 'waiting_approval', dentist_id: 'd-rao', planner_id: 'u-pl', state_changed_at: new Date('2026-11-28') },
+      { _id: 'c', ref: 'AVM-3', state: 'draft', dentist_id: 'd-rao', planner_id: 'u-pl', state_changed_at: new Date('2026-12-01') },
+    ],
+  };
+
+  const dentist = waitingFor({ _id: 'u-d', role: 'dentist', dentist_id: 'd-rao' }, rows, { now });
+  assert.equal(dentist.length, 1, 'one kind of thing to do');
+  assert.equal(dentist[0].key, 'turn.approvePlan');
+  assert.equal(dentist[0].count, 2, 'the draft is not theirs yet');
+  assert.equal(dentist[0].oldest, 8);
+  assert.equal(dentist[0].tone, 'warn', 'eight days is late and says so');
+
+  const planner = waitingFor({ _id: 'u-pl', role: 'planner' }, rows, { now });
+  assert.equal(planner.length, 1);
+  assert.equal(planner[0].key, 'turn.finishPlan');
+  assert.equal(planner[0].count, 1, 'only the draft');
+});
+
+test('late turns come first, then the longest wait', () => {
+  const now = new Date('2026-12-06T00:00:00Z');
+  const rows = {
+    case: [
+      { _id: 'fresh', ref: 'A', state: 'created', dentist_id: 'd1', state_changed_at: new Date('2026-12-05') },
+      { _id: 'old', ref: 'B', state: 'delivered', dentist_id: 'd1', state_changed_at: new Date('2026-10-01') },
+    ],
+    plan: [
+      { _id: 'late', ref: 'C', state: 'waiting_approval', dentist_id: 'd1', state_changed_at: new Date('2026-12-01') },
+    ],
+  };
+  const turns = turnsFor({ _id: 'u', role: 'dentist', dentist_id: 'd1' }, rows, { now });
+  assert.equal(turns[0].ref, 'B', 'sixty-six days delivered and not started is the worst of them');
+  assert.ok(turns.every((t, i) => i === 0 || !t.late || turns[i - 1].late));
+});
+
+test('a turn can only be read off a row the reader was already given', () => {
+  // The scope check is upstream: this function is handed rows that have
+  // already passed through req.scoped, so a turn cannot surface a record
+  // its reader may not see. Proving the shape: nothing in here reaches a
+  // database, so an empty hand yields an empty list.
+  assert.deepEqual(waitingFor({ _id: 'u', role: 'admin' }, {}), []);
+  assert.deepEqual(waitingFor({ _id: 'u', role: 'admin' }, { dentist: [] }), []);
+  assert.deepEqual(turnsFor(null, { dentist: [{ state: 'proposed' }] }), []);
+});
