@@ -187,7 +187,13 @@ export function fileRoutes() {
       // Refuse on the declared length before reading anything.
       const declared = Number(req.headers['content-length'] ?? 0);
       const room = await req.files.usage();
-      const space = mayStore(room, declared);
+      // The incoming file counts against the budget only where the files
+      // live in the same place as everything else. With the bytes in S3 the
+      // cluster still has to have room to write the record and the audit
+      // event — which is what this guard is really for — but a 200 MB film
+      // is no longer taking any of it, and counting it would refuse uploads
+      // for filling a database they never touch.
+      const space = mayStore(room, room.files_share_budget === false ? 0 : declared);
       if (!space.ok) return res.status(507).json({ error: space.reason, code: 'NO_ROOM' });
 
       const cap = FILE_KINDS[kind].max_bytes;

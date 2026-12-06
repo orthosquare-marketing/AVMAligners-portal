@@ -13,7 +13,7 @@ import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
 import { bootstrapFirstUser } from './bootstrap.js';
-import { gridFiles } from './files.js';
+import { filesFromEnv } from './files.js';
 import { gatewayFromEnv } from './razorpay.js';
 import { leegalityFromEnv } from './leegality.js';
 import { mountRoutes } from './routes/index.js';
@@ -153,12 +153,36 @@ export async function start() {
     }
   }
 
+  // Where the bytes go. S3 in Mumbai when the host sets a bucket, and
+  // GridFS in the same Atlas cluster when it does not. Either way the data
+  // stays in India, which is what the DPDP position rests on.
+  const files = filesFromEnv();
+  if (files.kind === 's3') {
+    if (files.region !== 'ap-south-1') {
+      // Loud, and not fatal: a bucket in the wrong region is a compliance
+      // problem for somebody to decide about, not a reason to take the
+      // portal down at three in the morning.
+      console.warn(
+        `WARNING: S3 region is ${files.region}, not ap-south-1. `
+        + 'Personal data is meant to stay in India under the DPDP Act.',
+      );
+    }
+    try {
+      const where = await files.check();
+      console.log(`Files: S3 ${where.bucket} in ${where.region}, under ${where.prefix}`);
+    } catch (e) {
+      // Started anyway. Every screen that does not touch a file still
+      // works, and the ones that do refuse with a sentence — which beats a
+      // portal that will not boot.
+      console.error(`WARNING: the S3 bucket could not be reached (${e.name}). Uploads will fail.`);
+    }
+  } else {
+    console.log('Files: GridFS, in the portal\'s own database.');
+  }
+
   const app = createApi({
     store,
-    // The bytes live in GridFS, in the same Atlas cluster in Mumbai as
-    // every other record — one region to argue about under the DPDP Act,
-    // and no second account for anybody to create.
-    files: gridFiles(),
+    files,
     release,
     verifyToken: verifyAccess,
     // Only where the keys are set. No keys, no gateway, and the two
