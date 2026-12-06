@@ -13,7 +13,7 @@
 
 import React, { useState } from 'react';
 
-import { get, post } from '../api.js';
+import { get, post, uploadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import { PACKAGING, PACKAGING_TYPES } from '@avm/core';
@@ -112,8 +112,13 @@ export function Boxes({ me }) {
               <td className="num">{b.set_from}–{b.set_to}</td>
               <td>{b.packaging_type}</td>
               <td>
+                {/* Was `b.pack_photo` — the file's database id, printed in a
+                  * column for a person to read, which this portal does not
+                  * do anywhere else and should not have done here. What a
+                  * dispatcher wants to know is whether the photograph was
+                  * taken. */}
                 {b.pack_photo
-                  ? b.pack_photo
+                  ? t('ui.photoTakenShort')
                   : <b style={{ color: 'var(--red)' }}>{t('ui.noPhoto')}</b>}
               </td>
               <td>{state(b.state)}</td>
@@ -234,12 +239,25 @@ function OneBox({ box, role, caseRef, waybill, onChanged, onClose }) {
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [pack, setPack] = useState({ pack_photo: '', weight_grams: '' });
+  const [taken, setTaken] = useState(null);
+  const [next, setNext] = useState([]);
   const [handing, setHanding] = useState(false);
   const [reason, setReason] = useState(null);
+
+  // What the server says can be done with this box next, and why not where
+  // it cannot. Asked rather than worked out here: two of the three
+  // conditions are counted from records this screen cannot see.
+  const reload = React.useCallback(() => {
+    if (!box?.ref) return;
+    get(`/boxes/${box.ref}`).then((full) => { setB(full); setNext(full.next ?? []); })
+      .catch((e) => setRefusal(e.message));
+  }, [box?.ref]);
 
   React.useEffect(() => {
     setB(box);
     setPack({ pack_photo: box?.pack_photo ?? '', weight_grams: box?.weight_grams ?? '' });
+    setTaken(box?.pack_photo ? { name: t('ui.photoOnRecord') } : null);
+    reload();
     setHanding(false);
     setReason(null);
   }, [box?._id]);
@@ -253,6 +271,7 @@ function OneBox({ box, role, caseRef, waybill, onChanged, onClose }) {
     try {
       const out = await fn();
       if (out && out._id) setB(out);
+      reload();
       onChanged(message);
     } catch (err) {
       setRefusal(err.message);
@@ -285,12 +304,46 @@ function OneBox({ box, role, caseRef, waybill, onChanged, onClose }) {
         <div className="step mt">
           <h3>{t('ui.recordThePack')}</h3>
           <p className="hint">{t('ui.packPhotoExplained')}</p>
+          {/* The photograph itself, taken or chosen here.
+            *
+            * Until 07-12-2026 this was a text box, and what it asked for —
+            * without saying so — was the id of a file already in the store.
+            * Nobody packing a box has one. The route has always been right:
+            * it checks the id against a real `pack_photo` file belonging to
+            * this box, and the closing guard counts the photographs that
+            * exist rather than reading a field. So the server would have
+            * refused anything typed, and the screen offered nothing else —
+            * the same shape as the agreement that no screen could upload.
+            *
+            * `capture` asks a phone for its camera directly, which is where
+            * this photograph is taken.
+            */}
           <div className="formrow">
             <Field label={t('col.pack_photo')} htmlFor="b-photo">
-              <input
-                id="b-photo" value={pack.pack_photo}
-                onChange={(e) => setPack({ ...pack, pack_photo: e.target.value })}
-              />
+              {taken
+                ? <p className="hint">{t('ui.photoTaken')} {taken.name}</p>
+                : (
+                  <input
+                    id="b-photo"
+                    type="file"
+                    accept="image/jpeg,image/png,image/heic"
+                    capture="environment"
+                    disabled={busy}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      await act(async () => {
+                        const up = await uploadFile(
+                          `/files?kind=pack_photo&of=${encodeURIComponent(b?._id ?? '')}`,
+                          file,
+                        );
+                        setPack((q) => ({ ...q, pack_photo: up._id }));
+                        setTaken({ name: file.name });
+                      });
+                      e.target.value = '';
+                    }}
+                  />
+                )}
             </Field>
             <Field label={t('col.weight')} htmlFor="b-weight">
               <input
@@ -330,12 +383,20 @@ function OneBox({ box, role, caseRef, waybill, onChanged, onClose }) {
         {moves.length === 0 && <p className="hint">{t('ui.waitingOnSomebodyElse')}</p>}
         <div className="row">
           {moves.map((m) => {
-            const blocked = (m.needsPhoto && !b?.pack_photo) || (m.needsWaybill && !waybill);
+            // Until 07-12-2026 this was two conditions checked here — a
+            // photograph and a waybill — and the third, that quality has
+            // passed every set, was unknown to the screen. So "Close the
+            // box" was drawn, pressed, and refused with a 409. The server
+            // now says which moves are open and why not, and this draws
+            // exactly that.
+            const said = next.find((x) => x.to === m.to);
+            const blocked = said ? !said.ok : ((m.needsPhoto && !b?.pack_photo) || (m.needsWaybill && !waybill));
             return (
               <button
                 key={m.to}
                 type="button"
                 disabled={busy || blocked}
+                title={said?.reason ?? undefined}
                 onClick={() => (m.needsReason
                   ? setReason('')
                   : act(
@@ -355,10 +416,17 @@ function OneBox({ box, role, caseRef, waybill, onChanged, onClose }) {
             </button>
           )}
         </div>
-        {moves.some((m) => m.needsPhoto) && !b?.pack_photo && (
+        {/* The server's own words for every move it would refuse. A title
+          * attribute is not a reason beside the control: it is a reason you
+          * have to go looking for with a mouse, and on a phone there is no
+          * mouse. */}
+        {next.filter((x) => !x.ok && x.reason).map((x) => (
+          <p className="hint" key={x.to}>{x.reason}</p>
+        ))}
+        {!next.length && moves.some((m) => m.needsPhoto) && !b?.pack_photo && (
           <p className="hint">{t('ui.noPhotoYet')}</p>
         )}
-        {moves.some((m) => m.needsWaybill) && !waybill && (
+        {!next.length && moves.some((m) => m.needsWaybill) && !waybill && (
           <p className="hint">{t('ui.noWaybillYet')}</p>
         )}
 

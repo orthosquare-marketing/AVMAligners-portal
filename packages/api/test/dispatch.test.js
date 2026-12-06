@@ -584,3 +584,59 @@ test('a box whose value cannot be worked out still ships', async () => {
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.freight_borne_by, null);
 });
+
+// --- what the screen is told it may do ------------------------------------
+//
+// Added 07-12-2026, after packing a box through the screens as a dispatcher.
+// The panel drew "Close the box" from the lifecycle and two conditions it
+// checked itself — a photograph, a waybill — and knew nothing about the
+// third, that quality must have passed every set. So the button was drawn,
+// pressed, and refused with a 409, which is exactly what this portal says it
+// does not do: a control the server would refuse is disabled with the reason
+// beside it.
+
+test('a box says which moves are open, and why the others are not', async () => {
+  const { app } = seed();
+  // c-884 has a rejected set in it, so closing is refused on quality.
+  const box = await makeBox(app, 'c-884');
+  await packWithPhoto(app, box, { weight_grams: 240 });
+
+  const r = await call(app, 'GET', `/api/boxes/${box.body.ref}`, { as: 'dispatch' });
+  assert.equal(r.status, 200);
+
+  const close = (r.body.next ?? []).find((m) => m.to === 'closed');
+  assert.ok(close, 'the closing move is not offered at all, so no reason can be shown');
+  assert.equal(close.ok, false);
+  assert.match(close.reason, /quality/i, `the reason does not name quality: ${close.reason}`);
+
+  // And the refusal it predicts is the one that actually happens.
+  const tried = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+    as: 'dispatch', body: { to: 'closed' },
+  });
+  assert.equal(tried.status, 409);
+});
+
+test('with quality passed and the photograph taken, closing is open', async () => {
+  const { app } = seed();
+  const box = await makeBox(app, 'c-869');     // both sets passed
+  await packWithPhoto(app, box, { weight_grams: 240 });
+
+  const r = await call(app, 'GET', `/api/boxes/${box.body.ref}`, { as: 'dispatch' });
+  const close = (r.body.next ?? []).find((m) => m.to === 'closed');
+  assert.ok(close?.ok, `closing is still refused: ${close?.reason}`);
+
+  const done = await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+    as: 'dispatch', body: { to: 'closed' },
+  });
+  assert.equal(done.status, 200);
+});
+
+test('with no photograph the box says so before anybody presses anything', async () => {
+  const { app } = seed();
+  const box = await makeBox(app, 'c-869');
+
+  const r = await call(app, 'GET', `/api/boxes/${box.body.ref}`, { as: 'dispatch' });
+  const close = (r.body.next ?? []).find((m) => m.to === 'closed');
+  assert.equal(close?.ok, false);
+  assert.match(close.reason, /photograph/i, `the reason does not name the photograph: ${close?.reason}`);
+});
