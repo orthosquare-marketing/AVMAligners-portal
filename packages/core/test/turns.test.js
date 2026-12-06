@@ -316,3 +316,55 @@ test('every holder a turn names has a word to say it with', () => {
     }
   }
 });
+
+test('a turn sends the holder to a screen that holds that record', () => {
+  // Found on the live portal on 06-12-2026, walking it as a channel
+  // partner. "Pay the invoice" on the home queue opened **Statements**.
+  // Every invoice and payment turn named M23, which is the statement
+  // screen; invoices are M22. A partner following the portal's own
+  // instruction landed on a screen with no invoice on it and no control to
+  // pay anything.
+  //
+  // Three more were wrong the same way: tickets pointed at M26, which is
+  // Aligner credit, and a brand kit proof at M27, which is Patients.
+  //
+  // A turn's module is where the holder goes to do the thing, so it is not
+  // always the record's own screen — a case in production is the batch
+  // screen, and that is right. What it must never be is a screen that
+  // cannot reach the record at all. This table is the second copy on
+  // purpose: it is a test, and the whole point of it is to disagree out
+  // loud when somebody changes one and not the other.
+  const SCREENS = {
+    case: ['M10', 'M11', 'M13', 'M14', 'M21'],
+    plan: ['M11', 'M12'],
+    dentist: ['M04'],
+    partner: ['M08'],
+    print_order: ['M13', 'M16', 'M20'],
+    batch: ['M14', 'M16'],
+    box: ['M20'],
+    nonconformance: ['M17'],
+    lead: ['M07'],
+    invoice: ['M22'],
+    payment: ['M22'],
+    ticket: ['M24'],
+    brand_kit: ['M05'],
+  };
+
+  const known = new Set(MODULES.map((m) => m.key));
+
+  for (const [entity, states] of Object.entries(TURNS)) {
+    assert.ok(SCREENS[entity], `${entity} has turns and no screen named here`);
+    for (const [state, spec] of Object.entries(states)) {
+      assert.ok(known.has(spec.module), `${entity}/${state} names ${spec.module}, which is not a module`);
+      assert.ok(
+        SCREENS[entity].includes(spec.module),
+        `${entity}/${state} sends the holder to ${spec.module}, which does not hold a ${entity}`,
+      );
+    }
+  }
+
+  // And nothing in the table is stale.
+  for (const entity of Object.keys(SCREENS)) {
+    assert.ok(TURNS[entity], `${entity} is named here and has no turns`);
+  }
+});

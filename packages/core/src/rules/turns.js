@@ -139,28 +139,28 @@ export const TURNS = {
   // look for the holder in the lifecycle's `by` list. Without the flag the
   // guard was right to object.
   invoice: {
-    raised: { holders: [role('accounts')], does: 'turn.fileTheInvoice', days: 2, module: 'M23' },
-    filed: { holders: [role('accounts')], does: 'turn.sendTheInvoice', days: 2, module: 'M23' },
-    sent: { holders: [rel('partner_id')], does: 'turn.payIt', days: 30, module: 'M23', offPortal: true },
-    overdue: { holders: [rel('partner_id')], does: 'turn.payItNow', days: 0, module: 'M23', offPortal: true },
-    part_paid: { holders: [rel('partner_id')], does: 'turn.payTheRest', days: 15, module: 'M23', offPortal: true },
+    raised: { holders: [role('accounts')], does: 'turn.fileTheInvoice', days: 2, module: 'M22' },
+    filed: { holders: [role('accounts')], does: 'turn.sendTheInvoice', days: 2, module: 'M22' },
+    sent: { holders: [rel('partner_id')], does: 'turn.payIt', days: 30, module: 'M22', offPortal: true },
+    overdue: { holders: [rel('partner_id')], does: 'turn.payItNow', days: 0, module: 'M22', offPortal: true },
+    part_paid: { holders: [rel('partner_id')], does: 'turn.payTheRest', days: 15, module: 'M22', offPortal: true },
   },
 
   payment: {
-    unmatched: { holders: [role('accounts')], does: 'turn.matchThePayment', days: 2, module: 'M23' },
-    matched: { holders: [role('accounts')], does: 'turn.receiptIt', days: 2, module: 'M23' },
+    unmatched: { holders: [role('accounts')], does: 'turn.matchThePayment', days: 2, module: 'M22' },
+    matched: { holders: [role('accounts')], does: 'turn.receiptIt', days: 2, module: 'M22' },
   },
 
   ticket: {
-    open: { holders: [role('support')], does: 'turn.acknowledgeIt', days: 1, module: 'M26' },
-    acknowledged: { holders: [role('support')], does: 'turn.workTheTicket', days: 2, module: 'M26' },
-    with_owner: { holders: [rel('owner_id')], does: 'turn.answerTheTicket', days: 2, module: 'M26' },
+    open: { holders: [role('support')], does: 'turn.acknowledgeIt', days: 1, module: 'M24' },
+    acknowledged: { holders: [role('support')], does: 'turn.workTheTicket', days: 2, module: 'M24' },
+    with_owner: { holders: [rel('owner_id')], does: 'turn.answerTheTicket', days: 2, module: 'M24' },
   },
 
   brand_kit: {
-    prepress: { holders: [role('admin'), role('sales_program_head')], does: 'turn.makeTheProof', days: 3, module: 'M27' },
-    proof: { holders: [rel('partner_id')], does: 'turn.checkTheProof', days: 5, module: 'M27' },
-    sample: { holders: [rel('partner_id')], does: 'turn.approveTheSample', days: 5, module: 'M27' },
+    prepress: { holders: [role('admin'), role('sales_program_head')], does: 'turn.makeTheProof', days: 3, module: 'M05' },
+    proof: { holders: [rel('partner_id')], does: 'turn.checkTheProof', days: 5, module: 'M05' },
+    sample: { holders: [rel('partner_id')], does: 'turn.approveTheSample', days: 5, module: 'M05' },
   },
 };
 

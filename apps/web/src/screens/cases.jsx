@@ -836,6 +836,23 @@ function ReleaseSets({ theCase, role, me, onChanged }) {
     return () => { gone = true; };
   }, [mine, ready, partnerRef, theCase?.state]);
 
+  // Only this case's releases, out of the whole block.
+  const already = (block?.rows ?? []).filter(
+    (r) => r.kind === 'consumed' && r.case_ref === theCase?.ref,
+  );
+  // How far this case has got. Counted from the rows rather than kept
+  // anywhere, so it cannot disagree with the register it came from.
+  //
+  // Declared here, above the effect that reads it, and that is not a
+  // tidying preference. It sat below, and a `const` read before its own
+  // line is a ReferenceError the moment the component runs — so every
+  // partner opening any case got a blank screen. Shipped on 06-12-2026 and
+  // found by opening a case on the live portal, because nothing else
+  // looks: the tests do not render, a bundler resolves imports and not
+  // order, and the screens walk opens screens from the menu and never
+  // clicks into a record.
+  const releasedTo = already.reduce((n, r) => Math.max(n, Number(r.set_to) || 0), 0);
+
   // Offered, not imposed: the next unreleased set through the end of the
   // plan, which is what a partner asks for nine times in ten. It fills only
   // while both fields are empty, so it never overwrites typing.
@@ -854,14 +871,6 @@ function ReleaseSets({ theCase, role, me, onChanged }) {
   const wants = sets * (range.arch === 'both' ? 2 : 1);
   const left = block?.balance ?? 0;
   const short = wants > 0 && wants > left;
-
-  // Only this case's releases, out of the whole block.
-  const already = (block?.rows ?? []).filter(
-    (r) => r.kind === 'consumed' && r.case_ref === theCase?.ref,
-  );
-  // How far this case has got. Counted from the rows rather than kept
-  // anywhere, so it cannot disagree with the register it came from.
-  const releasedTo = already.reduce((n, r) => Math.max(n, Number(r.set_to) || 0), 0);
   const past = calls && to > calls;
 
   const send = async () => {
