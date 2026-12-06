@@ -163,6 +163,17 @@ export function memoryStore(seed = {}) {
           : !no.includes(value);
       }
       if ('$ne' in cond) return value !== cond.$ne;
+      // Part-word search. The fifth thing the real store did and this one
+      // had never been asked for — and the one that would have hurt most,
+      // because a search box that works in development and finds nothing in
+      // production is a feature that looks finished.
+      if ('$regex' in cond) {
+        const re = new RegExp(cond.$regex, cond.$options ?? '');
+        if (value === null || value === undefined) return false;
+        return Array.isArray(value)
+          ? value.some((v) => re.test(String(v)))
+          : re.test(String(value));
+      }
       if ('$exists' in cond) return (value !== undefined) === cond.$exists;
       if ('$gte' in cond && !(new Date(value) >= new Date(cond.$gte))) return false;
       if ('$lte' in cond && !(new Date(value) <= new Date(cond.$lte))) return false;
@@ -196,6 +207,10 @@ export function memoryStore(seed = {}) {
   const matches = (doc, query) =>
     Object.entries(query).every(([key, cond]) => {
       if (key === '$or') return cond.some((q) => matches(doc, q));
+      // A search is one $or per word, all of them required. Without $and
+      // here the whole clause would be read as an unknown field name and
+      // quietly match nothing.
+      if (key === '$and') return cond.every((q) => matches(doc, q));
       if (key === '_scope_denied') return false;
       return matchValue(reach(doc, key), cond);
     });

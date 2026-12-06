@@ -29,7 +29,12 @@ export function boxRoutes() {
   r.use(needsModule('M20'), withScope('boxes'));
 
   r.get('/', authorize('dispatch', 'read'),
-    list({ filterable: ['state', 'partner_id'], sort: { updated_at: -1 } }));
+    list({
+      filterable: ['state', 'partner_id'],
+      with: ['case', 'partner'],
+      byRef: { case: { from: 'cases', key: 'case_id' } },
+      sort: { updated_at: -1 },
+    }));
 
   r.get('/:ref', authorize('dispatch', 'read'), get());
 

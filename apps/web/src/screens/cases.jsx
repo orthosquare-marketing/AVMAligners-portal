@@ -26,7 +26,10 @@ import {
   OCCLUSAL_CLASSES, IPR_INTENTS, ATTACHMENT_INTENTS, MIDLINE_INTENTS,
   VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES,
 } from '@avm/core';
-import { Done, Field, MASK, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import {
+  Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
+  state, useBrowse, useRows,
+} from '../common.jsx';
 import { PlanFilm } from './plans.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
@@ -67,11 +70,17 @@ const CASE_FILES = [
 /** Raising a case is the treating dentist's — SOLE_AUTHORITY in the spine. */
 const SOLE_CASE_RAISER = 'dentist';
 
-export function Cases({ me }) {
-  const { rows, total, refusal, reload } = useRows('/cases?limit=100');
-  // The case carries the patient's id, and an id on screen tells nobody
-  // anything. The partner's own patients are few, so they are fetched once
-  // and the row shows the code and the name the partner chose.
+export function Cases({ me, opened, drill }) {
+  const patient = opened?.patient ?? null;
+  const dentist = opened?.dentist ?? null;
+  const browse = useBrowse('/cases', {
+    filters: { patient: patient?.ref, dentist: dentist?.ref },
+  });
+  const { rows, total, refusal, reload } = browse;
+  // The patient and the dentist come back on the row now, resolved by the
+  // server in one lookup per page. This screen used to fetch every patient
+  // the viewer could see and match them up here — which worked while a
+  // partner had thirty of them and quietly stopped at the two-hundredth.
   const patients = useRows('/patients?limit=200');
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
@@ -108,6 +117,24 @@ export function Cases({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <FilterChip
+        label={t('col.patient')}
+        value={patient?.name}
+        onClear={() => drill?.('M10', null)}
+      />
+      <FilterChip
+        label={t('col.dentist')}
+        value={dentist?.name}
+        onClear={() => drill?.('M10', null)}
+      />
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        hint={t('ui.searchCasesOn')}
+      />
+
       {mayOpen && !adding && (
         <div className="row mt">
           <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
@@ -130,15 +157,37 @@ export function Cases({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Case' }, { label: 'Patient' }, { label: 'Supply' },
-          { label: 'State' }, { label: 'Needed by' }, { label: 'Cost', num: true },
-          { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          empty={rows && rows.length === 0
+            ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
+            : null}
+          head={[
+            { label: 'Case', key: 'ref' },
+            { label: 'Patient' },
+            { label: 'Dentist' },
+            { label: 'Supply' },
+            { label: 'State', key: 'state' },
+            { label: 'Needed by', key: 'needed_by' },
+            { label: 'Cost', num: true },
+            { label: 'Action' },
+          ]}
+        >
           {rows?.map((c) => (
             <tr key={c._id}>
               <td className="ref">{c.ref}</td>
-              <td>{nameOf(c)}</td>
+              <td>
+                <Parent
+                  of={c.patient ?? { name: nameOf(c) }}
+                  onOpen={c.patient ? (p) => drill?.('M27', { patient: p }) : undefined}
+                />
+              </td>
+              <td>
+                <Parent
+                  of={c.dentist}
+                  onOpen={(d) => drill?.('M04', { dentist: d })}
+                />
+              </td>
               <td>{t(SUPPLY[c.supply_type] ?? '', c.supply_type ?? '—')}</td>
               <td>{state(c.state)}</td>
               <td>{c.needed_by ? formatDate(c.needed_by) : '—'}</td>
@@ -157,7 +206,7 @@ export function Cases({ me }) {
         </Table>
       </div>
 
-      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noCasesYet')}</div>}
+      <Pager browse={browse} />
 
       {open && (
         <Opened what={open}>
@@ -500,7 +549,7 @@ function NewCase({ me, onDone, onCancel }) {
 }
 
 /** How old somebody is today, from their birthday. Never stored. */
-const ageFrom = (dob) => {
+export const ageFrom = (dob) => {
   if (!dob) return null;
   const born = new Date(dob);
   if (Number.isNaN(born.getTime())) return null;
@@ -1113,357 +1162,5 @@ function OneCase({ theCase, patientName, role, onChanged, onClose }) {
         )}
       </div>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// M04 · Dentists and patients
-// ---------------------------------------------------------------------------
-
-export function People({ me }) {
-  const dentists = useRows('/dentists?limit=200');
-  const patients = useRows('/patients?limit=200');
-  const [note, setNote] = useState(null);
-  const [refusal, setRefusal] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
-
-  const role = me?.me?.role;
-  const held = me?.menu?.find((m) => m.key === 'M04')?.level ?? 0;
-  const mayWork = held >= 2 && Boolean(me?.me?.partner_id);
-  const mayErase = role === 'admin' || role === 'super_admin';
-  // Approving a dentist is saying their council registration is real, which
-  // is why it is Admin's and not the partner's or the program head's.
-  const mayApprove = role === 'admin' || role === 'super_admin';
-  const mayEscalate = role === 'sales_program_head';
-
-  const act = async (fn, message, reload) => {
-    setBusy(true);
-    setRefusal(null);
-    try {
-      await fn();
-      setNote(message);
-      reload();
-    } catch (err) {
-      setRefusal(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <h1>{t('module.M04')}</h1>
-      <p className="sub">{t('ui.peopleExplained')}</p>
-
-      <Refusal>{refusal}</Refusal>
-      <Done>{note}</Done>
-
-      <h2 className="mt">{t('ui.dentists')}</h2>
-      {mayWork && !adding && (
-        <div className="row">
-          <button type="button" onClick={() => setAdding(true)}>{t('ui.addDentist')}</button>
-        </div>
-      )}
-      {adding && (
-        <AddDentist
-          busy={busy}
-          lists={me?.lists}
-          onSave={(body) => act(
-            () => post('/dentists', body),
-            t('ui.dentistAdded'),
-            dentists.reload,
-          ).then(() => setAdding(false))}
-          onCancel={() => setAdding(false)}
-        />
-      )}
-
-      <Table head={[
-        { label: 'Name' }, { label: 'Registration' }, { label: 'Clinic' },
-        { label: 'City' }, { label: 'State' }, { label: 'Action' },
-      ]}>
-        {/* Anything waiting for approval comes first, and an escalated one
-            before that: the point of escalating is to be seen. */}
-        {[...(dentists.rows ?? [])].sort((a, b) => {
-          const rank = (d) => (d.escalated_at ? 0 : (d.state === 'proposed' ? 1 : 2));
-          return rank(a) - rank(b);
-        }).map((d) => (
-          <tr key={d._id}>
-            <td>
-              <b>{d.name}</b>
-              {d.escalated_at && (
-                <> · <span style={{ color: 'var(--red)' }}>{t('ui.escalated')}</span></>
-              )}
-            </td>
-            <td>
-              {d.registration_number ?? '—'}
-              {d.registration_verified_at
-                ? <> · <span className="state">{t('ui.checked')}</span></>
-                : <> · <span className="muted">{t('ui.notChecked')}</span></>}
-            </td>
-            <td>{d.clinic ?? (d.practice_type === 'visiting_consultant' ? t('practice.visiting_consultant') : '—')}</td>
-            <td>{d.city ?? '—'}</td>
-            <td>{state(d.state)}</td>
-            <td>
-              <div className="row">
-                {mayApprove && d.state === 'proposed' && !d.registration_verified_at && (
-                  <button
-                    type="button" className="plain small" disabled={busy}
-                    onClick={() => act(
-                      () => post(`/dentists/${d.ref}/registration-checked`, {}),
-                      t('ui.registrationChecked'),
-                      dentists.reload,
-                    )}
-                  >
-                    {t('ui.markChecked')}
-                  </button>
-                )}
-                {mayApprove && d.state === 'proposed' && d.registration_verified_at && (
-                  <button
-                    type="button" className="small" disabled={busy}
-                    onClick={() => act(
-                      () => post(`/dentists/${d.ref}/state`, { to: 'active' }),
-                      t('ui.dentistApproved'),
-                      dentists.reload,
-                    )}
-                  >
-                    {t('ui.approveDentist')}
-                  </button>
-                )}
-                {mayEscalate && d.state === 'proposed' && !d.escalated_at && (
-                  <button
-                    type="button" className="plain small" disabled={busy}
-                    onClick={() => {
-                      const reason = window.prompt(t('ui.escalationReasonPrompt'));
-                      if (!reason || reason.trim().length < 5) return;
-                      act(
-                        () => post(`/dentists/${d.ref}/escalate`, { reason: reason.trim() }),
-                        t('ui.escalationRaised'),
-                        dentists.reload,
-                      );
-                    }}
-                  >
-                    {t('ui.escalate')}
-                  </button>
-                )}
-                {mayWork && ['active', 'inactive'].includes(d.state) && (
-                  <button
-                    type="button"
-                    className="plain small"
-                    disabled={busy}
-                    onClick={() => act(
-                      () => post(`/dentists/${d.ref}/state`, {
-                        to: d.state === 'active' ? 'inactive' : 'active',
-                      }),
-                      t('ui.dentistUpdated'),
-                      dentists.reload,
-                    )}
-                  >
-                    {d.state === 'active' ? t('ui.makeInactive') : t('ui.makeActive')}
-                  </button>
-                )}
-              </div>
-            </td>
-          </tr>
-        ))}
-      </Table>
-      {dentists.rows && dentists.rows.length === 0 && <div className="empty">{t('ui.noDentistsYet')}</div>}
-
-      <h2 className="mt">{t('ui.patients')}</h2>
-      <p className="hint">{t('ui.patientsAreMinimal')}</p>
-      <Table head={[
-        { label: 'Code' }, { label: 'Name' }, { label: 'Age', num: true },
-        { label: 'Consent' }, { label: 'State' }, { label: 'Action' },
-      ]}>
-        {patients.rows?.map((p) => (
-          <tr key={p._id}>
-            <td className="ref">{p.patient_code}</td>
-            <td>{p.patient_name}</td>
-            <td className="num">{ageFrom(p.date_of_birth) ?? '—'}</td>
-            <td>
-              {p.consent_at
-                ? <span className="state">{formatDate(p.consent_at)}</span>
-                : <b style={{ color: 'var(--red)' }}>{t('ui.noConsent')}</b>}
-            </td>
-            <td>{state(p.state)}</td>
-            <td>
-              {/* The erasure is Admin's and is deliberate: it answers a
-                  request under the DPDP Act, and the register keeps the fact
-                  that it happened without keeping what was erased. */}
-              {mayErase && p.state !== 'erased' && (
-                <button
-                  type="button"
-                  className="plain small"
-                  disabled={busy}
-                  onClick={() => {
-                    const reason = window.prompt(t('ui.erasureReasonPrompt'));
-                    if (!reason || reason.trim().length < 5) return;
-                    act(
-                      () => post(`/patients/${p._id}/state`, { to: 'erased', reason: reason.trim() }),
-                      t('ui.patientErased'),
-                      patients.reload,
-                    );
-                  }}
-                >
-                  {t('ui.erase')}
-                </button>
-              )}
-            </td>
-          </tr>
-        ))}
-      </Table>
-      {patients.rows && patients.rows.length === 0 && <div className="empty">{t('ui.noPatientsYet')}</div>}
-    </>
-  );
-}
-
-function AddDentist({ busy, lists, onSave, onCancel }) {
-  const [form, setForm] = useState({
-    name: '', registration_number: '', state_council: '', practice_type: 'own_clinic',
-    mobile: '', email: '', clinic: '', clinic_address: '', clinic_gstin: '',
-    qualification: '', years_of_practice: '', city: '', clinic_state: '',
-    pin_code: '', consent: false,
-  });
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-
-  // A visiting consultant has no clinic of their own, so the clinic stops
-  // being asked for and where they are is asked instead. The registration
-  // number is compulsory either way: it belongs to the person.
-  const visiting = form.practice_type === 'visiting_consultant';
-  const ready = form.name.trim().length >= 2
-    && form.registration_number.trim().length >= 3
-    && form.state_council.trim().length >= 2
-    && form.mobile.trim().length >= 6
-    && form.email.trim().length >= 5
-    && (visiting || form.clinic.trim().length > 1)
-    && form.consent;
-
-  return (
-    <form
-      className="panel mt"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSave({
-          name: form.name.trim(),
-          registration_number: form.registration_number.trim(),
-          state_council: form.state_council.trim(),
-          practice_type: form.practice_type,
-          mobile: form.mobile.trim(),
-          email: form.email.trim(),
-          clinic: form.clinic.trim() || undefined,
-          clinic_address: form.clinic_address.trim() || undefined,
-          clinic_gstin: form.clinic_gstin.trim() || undefined,
-          qualification: form.qualification.trim() || undefined,
-          years_of_practice: form.years_of_practice === ''
-            ? undefined : Number(form.years_of_practice),
-          city: form.city.trim() || undefined,
-          clinic_state: form.clinic_state || undefined,
-          pin_code: form.pin_code.trim() || undefined,
-          consent: form.consent,
-        });
-      }}
-    >
-      <h3>{t('ui.addDentist')}</h3>
-      <p className="sub">{t('ui.addDentistExplained')}</p>
-
-      <Field label={t('col.name')} htmlFor="d-name">
-        <input id="d-name" required minLength={2} value={form.name} onChange={set('name')} />
-      </Field>
-
-      <div className="formrow">
-        <Field label={t('col.registration')} htmlFor="d-reg" hint={t('ui.dentistRegistrationHint')}>
-          <input
-            id="d-reg" required value={form.registration_number}
-            onChange={set('registration_number')}
-          />
-        </Field>
-        <Field label={t('col.state_council')} htmlFor="d-council">
-          <input id="d-council" required value={form.state_council} onChange={set('state_council')} />
-        </Field>
-      </div>
-
-      <Field label={t('ui.howTheyPractise')} htmlFor="d-practice">
-        <select id="d-practice" value={form.practice_type} onChange={set('practice_type')}>
-          {(lists?.practice_types ?? ['own_clinic']).map((k) => (
-            <option key={k} value={k}>{t(`practice.${k}`)}</option>
-          ))}
-        </select>
-      </Field>
-
-      <div className="formrow">
-        <Field label={t('col.mobile')} htmlFor="d-mobile">
-          <input id="d-mobile" required value={form.mobile} onChange={set('mobile')} />
-        </Field>
-        <Field label={t('col.email')} htmlFor="d-email" hint={t('ui.dentistSignsInHint')}>
-          <input id="d-email" type="email" required value={form.email} onChange={set('email')} />
-        </Field>
-      </div>
-
-      {!visiting && (
-        <div className="formrow">
-          <Field label={t('col.clinic')} htmlFor="d-clinic">
-            <input id="d-clinic" required value={form.clinic} onChange={set('clinic')} />
-          </Field>
-          <Field label={t('col.gstin')} htmlFor="d-gstin">
-            <input id="d-gstin" value={form.clinic_gstin} onChange={set('clinic_gstin')} />
-          </Field>
-        </div>
-      )}
-
-      <div className="formrow">
-        <Field
-          label={visiting ? t('ui.theirAddress') : t('ui.clinicAddress')}
-          htmlFor="d-address"
-        >
-          <input id="d-address" value={form.clinic_address} onChange={set('clinic_address')} />
-        </Field>
-        <Field label={t('col.city')} htmlFor="d-city">
-          <input id="d-city" value={form.city} onChange={set('city')} />
-        </Field>
-        {/* The aligners come here, so this is a delivery address and not a
-            record of where somebody practises. A courier matches on the
-            state's name, which is why it is chosen and not typed. */}
-        <Field label={t('col.clinicState')} htmlFor="d-state">
-          <select id="d-state" value={form.clinic_state} onChange={set('clinic_state')}>
-            <option value="">{t('ui.chooseState')}</option>
-            {STATES.map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-        </Field>
-        <Field label={t('col.pin_code')} htmlFor="d-pin">
-          <input
-            id="d-pin" inputMode="numeric" maxLength={6}
-            value={form.pin_code} onChange={set('pin_code')}
-          />
-        </Field>
-      </div>
-
-      <div className="formrow">
-        <Field label={t('col.qualification')} htmlFor="d-qual">
-          <input id="d-qual" value={form.qualification} onChange={set('qualification')} />
-        </Field>
-        <Field label={t('col.years_of_practice')} htmlFor="d-years">
-          <input
-            id="d-years" inputMode="numeric" value={form.years_of_practice}
-            onChange={set('years_of_practice')}
-          />
-        </Field>
-      </div>
-
-      <label className="check">
-        <input
-          type="checkbox" checked={form.consent}
-          onChange={(e) => setForm({ ...form, consent: e.target.checked })}
-        />
-        <span>{t('ui.dentistConsent')}</span>
-      </label>
-      <p className="hint">{t('ui.adminApprovesHint')}</p>
-
-      <div className="row mt">
-        <button type="submit" disabled={busy || !ready}>
-          {busy ? t('ui.saving') : t('ui.save')}
-        </button>
-        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
-      </div>
-    </form>
   );
 }

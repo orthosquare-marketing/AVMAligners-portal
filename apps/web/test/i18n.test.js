@@ -189,3 +189,31 @@ test('every line the timeline can produce has a sentence in every language', asy
     }
   }
 });
+
+/**
+ * The menu's order is the journey, and the journey covers every area.
+ *
+ * `AREAS` is the order of the twelve letters in an access grid row and
+ * cannot be reordered without shifting every role's permissions. `JOURNEY`
+ * is the order the menu reads in. Two lists of the same twelve things drift
+ * the moment somebody adds a thirteenth, and the symptom would be a whole
+ * area quietly missing from the sidebar of everyone who can reach it.
+ */
+test('the journey covers exactly the areas in the grid', async () => {
+  const { AREAS, JOURNEY } = await import('@avm/core');
+  assert.deepEqual([...JOURNEY].sort(), [...AREAS].sort());
+  assert.equal(new Set(JOURNEY).size, JOURNEY.length);
+});
+
+test('the journey starts at a lead and ends in administration', async () => {
+  const { JOURNEY } = await import('@avm/core');
+  assert.equal(JOURNEY[0], 'leads');
+  assert.equal(JOURNEY[JOURNEY.length - 1], 'access');
+  // The order that matters: a case cannot be made before the partner that
+  // brought it, and money follows what was sent, not the other way round.
+  const at = (a) => JOURNEY.indexOf(a);
+  assert.ok(at('partners') < at('cases'));
+  assert.ok(at('cases') < at('production'));
+  assert.ok(at('production') < at('dispatch'));
+  assert.ok(at('dispatch') < at('money'));
+});

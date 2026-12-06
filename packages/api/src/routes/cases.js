@@ -104,7 +104,16 @@ export function caseRoutes() {
 
   r.get('/',
     authorize('cases', 'read'),
-    list({ filterable: ['state', 'supply_type'], sort: { created_at: -1 } }));
+    list({
+      filterable: ['state', 'supply_type'],
+      with: ['patient', 'dentist'],
+      byRef: {
+        patient: { from: 'patients', key: 'patient_id' },
+        dentist: { from: 'dentists', key: 'dentist_id' },
+        partner: { from: 'partners', key: 'partner_id' },
+      },
+      sort: { created_at: -1 },
+    }));
 
   r.get('/:ref',
     authorize('cases', 'read'),

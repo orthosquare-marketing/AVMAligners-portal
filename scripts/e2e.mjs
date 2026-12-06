@@ -385,6 +385,119 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- finding one row among a thousand -------------------------------------
+// The search box, the sorting headings and the drill-down. All three are the
+// difference between a portal with a thousand partners in it and a portal
+// nobody can use.
+
+{
+  const all = await call('GET', '/dentists?limit=100', { token });
+  const rows = all.status === 200 ? (all.data.rows ?? []) : [];
+  const one = rows.find((d) => d.name && d.name.length > 6);
+
+  if (!one) {
+    skip('a dentist can be found by part of a name', 'no dentist here to search for');
+  } else {
+    // A word from the middle of the name, lower-cased — which is how
+    // somebody actually types when they half-remember a name.
+    const word = one.name.split(/\s+/).filter((w) => w.length > 3).pop() ?? one.name;
+    const part = word.slice(1, 5).toLowerCase();
+
+    const hit = await call('GET', `/dentists?q=${encodeURIComponent(part)}`, { token });
+    check(`part of a name finds the dentist ("${part}")`,
+      hit.status === 200 && (hit.data.rows ?? []).some((d) => d._id === one._id),
+      hit.data?.rows?.map((d) => d.name));
+
+    // Both words, in the wrong order.
+    const words = one.name.split(/\s+/).filter((w) => w.length > 2);
+    if (words.length >= 2) {
+      const backwards = `${words[words.length - 1]} ${words[0]}`;
+      const rev = await call('GET', `/dentists?q=${encodeURIComponent(backwards)}`, { token });
+      check('word order does not matter',
+        rev.status === 200 && (rev.data.rows ?? []).some((d) => d._id === one._id),
+        backwards);
+    }
+
+    const none = await call('GET', '/dentists?q=zzzznotathing', { token });
+    check('a search that matches nothing is an empty list, not an error',
+      none.status === 200 && (none.data.rows ?? []).length === 0, none.status);
+
+    // Typed into the box by somebody pasting, or by somebody curious.
+    const nasty = await call('GET', `/dentists?q=${encodeURIComponent('.*')}`, { token });
+    check('a regular expression in the search box is treated as text',
+      nasty.status === 200 && (nasty.data.rows ?? []).length === 0,
+      nasty.data?.total);
+  }
+
+  // Sorting.
+  const up = await call('GET', '/dentists?sort=name&dir=asc&limit=50', { token });
+  const down = await call('GET', '/dentists?sort=name&dir=desc&limit=50', { token });
+  const names = (r) => (r.data.rows ?? []).map((d) => d.name);
+  check('a column sorts both ways',
+    up.status === 200 && down.status === 200
+    && JSON.stringify(names(up)) === JSON.stringify([...names(down)].reverse()),
+    { up: names(up).slice(0, 3), down: names(down).slice(0, 3) });
+
+  check('the list says which columns sort, so the screen cannot invent one',
+    Array.isArray(up.data.sortable) && up.data.sortable.includes('name'),
+    up.data.sortable);
+
+  // A sort key the table does not allow is ignored rather than obeyed.
+  const evil = await call('GET', '/dentists?sort=password_hash&dir=asc', { token });
+  check('a sort key the table does not allow is ignored',
+    evil.status === 200 && evil.data.sorted?.key !== 'password_hash',
+    evil.data?.sorted);
+
+  // The parent on every row, and the drill-down that uses it.
+  const withParent = (all.data.rows ?? []).find((d) => d.partner);
+  check('a dentist row carries the channel partner it belongs to',
+    Boolean(withParent?.partner?.name) && Boolean(withParent?.partner?.ref),
+    withParent?.partner);
+  check('the parent is a name and a reference, never a database id',
+    !withParent || !/^[0-9a-f]{24}$/.test(String(withParent.partner?.name ?? '')),
+    withParent?.partner);
+
+  if (withParent) {
+    const ref = withParent.partner.ref;
+    const drilled = await call('GET', `/dentists?partner=${encodeURIComponent(ref)}`, { token });
+    const got = drilled.data.rows ?? [];
+    check(`the drill-down narrows to one partner (${ref})`,
+      drilled.status === 200 && got.length > 0
+      && got.every((d) => d.partner?.ref === ref),
+      got.map((d) => d.partner?.ref));
+    check('and it is narrower than the whole list',
+      got.length <= rows.length, `${got.length} of ${rows.length}`);
+  }
+
+  // The filter narrows; it can never widen.
+  const nosuch = await call('GET', '/dentists?partner=CP-9999', { token });
+  check('a drill-down on a parent that is not yours shows nothing, not everything',
+    nosuch.status === 200 && (nosuch.data.rows ?? []).length === 0,
+    nosuch.data?.total);
+
+  // Patients are their own page now, and carry their dentist.
+  const patients = await call('GET', '/patients?limit=50', { token });
+  const withDentist = (patients.data?.rows ?? []).find((p) => p.dentist);
+  check('a patient row carries the dentist whose chair it is',
+    patients.status === 200 && Boolean(withDentist?.dentist?.name),
+    withDentist?.dentist);
+
+  if (withDentist) {
+    const dref = withDentist.dentist.ref;
+    const theirs = await call('GET', `/patients?dentist=${encodeURIComponent(dref)}`, { token });
+    check(`patients narrow to one dentist (${dref})`,
+      theirs.status === 200 && (theirs.data.rows ?? []).every((p) => p.dentist?.ref === dref),
+      (theirs.data?.rows ?? []).map((p) => p.dentist?.ref));
+  }
+
+  // And a case carries both, which is what makes the chain walkable.
+  const cases = await call('GET', '/cases?limit=50', { token });
+  const aCase = (cases.data?.rows ?? []).find((c) => c.patient || c.dentist);
+  check('a case row carries its patient and its dentist',
+    cases.status === 200 && Boolean(aCase?.patient?.name || aCase?.dentist?.name),
+    { patient: aCase?.patient, dentist: aCase?.dentist });
+}
+
 // --- the case history a dentist reads -------------------------------------
 // Assembled from rows rather than stored, so the thing worth checking is
 // that the assembly agrees with the case it describes — and that a line

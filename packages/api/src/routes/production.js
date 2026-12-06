@@ -52,7 +52,12 @@ export function printOrderRoutes() {
   r.use(needsModule('M13'), withScope('print_orders'));
 
   r.get('/', authorize('production', 'read'),
-    list({ filterable: ['state', 'urgency'], sort: { needed_by: 1 } }));
+    list({
+      filterable: ['state', 'urgency'],
+      with: ['case', 'patient'],
+      byRef: { case: { from: 'cases', key: 'case_id' } },
+      sort: { needed_by: 1 },
+    }));
 
   /**
    * Raising an order. The plan is checked here as well as at the batch,

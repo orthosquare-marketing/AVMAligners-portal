@@ -120,6 +120,30 @@ export const AREAS = [
 ];
 
 /**
+ * The order the menu reads in: the journey, not the grid.
+ *
+ * `AREAS` above is the order of the twelve letters in every `ACCESS_GRID`
+ * row, so it cannot be reordered — moving one area would silently shift
+ * every role's permissions by a column. The menu needs a different order
+ * anyway, because a person reading the sidebar is not thinking about
+ * permissions: they are following a job through the business.
+ *
+ * So the work's own order, start to finish. An enquiry arrives and a desk
+ * works it; it becomes a channel partner; the partner's dentists bring
+ * their patients, who have cases, which get treatment plans; a dentist
+ * approves one; the factory makes it, quality checks it, dispatch sends it;
+ * money follows; support picks up what went wrong. Administration sits at
+ * the end, because it is not part of any day's work.
+ *
+ * A test holds this to exactly the areas in AREAS, so a new area cannot be
+ * added to the grid and quietly left out of the menu.
+ */
+export const JOURNEY = [
+  'leads', 'sales', 'partners', 'cases', 'approval',
+  'production', 'quality', 'stock', 'dispatch', 'money', 'support', 'access',
+];
+
+/**
  * Modules a role's area letter would offer, that the role has no use for.
  *
  * The grid is twelve letters and a module belongs to an area, so a role that
@@ -319,19 +343,25 @@ export function hasSoleAuthority(user, act) {
  */
 export const MODULE_COLLECTION = {
   M01: 'users', M02: 'users', M03: 'audit_events',
-  M04: 'patients', M05: 'partners', M06: 'price_lists', M07: 'leads',
+  M04: 'dentists', M05: 'partners', M06: 'price_lists', M07: 'leads',
   M08: 'partners', M09: 'territories', M10: 'cases', M11: 'plans',
   M12: 'plans', M13: 'print_orders', M14: 'batches', M15: 'machines',
   M16: 'quality_results', M17: 'nonconformances', M18: 'material_lots',
   M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
   M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
+  M26: 'aligner_credit', M27: 'patients',
 };
 
 export const MODULES = [
   { key: 'M01', name: 'Sign-in and users',        area: 'access',     phase: 1, built: true  },
   { key: 'M02', name: 'Roles and permissions',    area: 'access',     phase: 1, built: true  },
   { key: 'M03', name: 'Audit trail',              area: 'access',     phase: 1, built: true  },
-  { key: 'M04', name: 'Dentists and patients',    area: 'cases',      phase: 1, built: true  },
+  { key: 'M04', name: 'Dentists',                 area: 'cases',      phase: 1, built: true  },
+  // Split from M04 on 06-12-2026. A dentist and a patient are different
+  // things to go looking for — "which dentists does this partner have" and
+  // "find this patient" are not the same question, and one screen holding
+  // both tables meant neither could be searched or sorted on its own.
+  { key: 'M27', name: 'Patients',                 area: 'cases',      phase: 1, built: true  },
   { key: 'M05', name: 'Channel partner accounts', area: 'partners',   phase: 1, built: true  },
   { key: 'M06', name: 'Price lists',              area: 'money',      phase: 2, built: true  },
   { key: 'M07', name: 'Enquiries and leads',      area: 'leads',      phase: 2, built: true  },

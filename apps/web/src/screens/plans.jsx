@@ -28,7 +28,10 @@ import React, { useEffect, useState } from 'react';
 import { get, post, downloadFile, fileObjectUrl } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import {
+  Done, Field, FilterChip, Opened, Pager, Parent, Refusal, Search, Table,
+  state, useBrowse, useRows,
+} from '../common.jsx';
 
 /** A plan cannot be sent for approval without these. */
 const needed = (p) => {
@@ -48,8 +51,13 @@ const counts = (p) => (
 // M11 · Treatment plans — the planner's screen
 // ---------------------------------------------------------------------------
 
-export function Plans({ me }) {
-  const { rows, total, refusal, reload } = useRows('/plans?limit=100');
+export function Plans({ me, opened, drill }) {
+  const forCase = opened?.case ?? null;
+  const dentist = opened?.dentist ?? null;
+  const browse = useBrowse('/plans', {
+    filters: { case: forCase?.ref, dentist: dentist?.ref },
+  });
+  const { rows, total, refusal, reload } = browse;
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
 
@@ -60,9 +68,13 @@ export function Plans({ me }) {
   // because somebody is waiting on it, then the working copies, then what
   // is already with the treating dentist.
   const ORDER = { draft: 0, second_review: 1, waiting_approval: 2, approved: 3, superseded: 4 };
-  const queue = [...(rows ?? [])].sort((a, b) => (
-    (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9)
-  ));
+  // Unless the person has asked for an order of their own, in which case
+  // that is what they get rather than this one underneath it.
+  const queue = browse.order?.key
+    ? (rows ?? [])
+    : [...(rows ?? [])].sort((a, b) => (
+      (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9)
+    ));
 
   const waiting = queue.filter((p) => p.state === 'waiting_approval').length;
 
@@ -76,18 +88,61 @@ export function Plans({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <FilterChip
+        label={t('col.case')}
+        value={forCase?.ref ?? forCase?.name}
+        onClear={() => drill?.('M11', null)}
+      />
+      <FilterChip
+        label={t('col.dentist')}
+        value={dentist?.name}
+        onClear={() => drill?.('M11', null)}
+      />
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        hint={t('ui.searchPlansOn')}
+      />
+
       {waiting > 0 && (
         <p className="hint">{waiting} {t('ui.withTheOrthodontist')}</p>
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Case' }, { label: 'Version', num: true }, { label: 'State' },
-          { label: 'Trays' }, { label: 'Setup' }, { label: 'Approval' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          empty={rows && queue.length === 0
+            ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
+            : null}
+          head={[
+            { label: 'Case', key: 'case_ref' },
+            { label: 'Patient' },
+            { label: 'Version', num: true, key: 'version' },
+            { label: 'State', key: 'state' },
+            { label: 'Trays' },
+            { label: 'Setup' },
+            { label: 'Approval' },
+            { label: 'Action' },
+          ]}
+        >
           {queue.map((p) => (
             <tr key={p._id}>
-              <td className="ref">{p.case_ref ?? '—'}</td>
+              <td className="ref">
+                <Parent
+                  of={{ ref: p.case_ref, name: p.case_ref }}
+                  onOpen={p.case_ref
+                    ? () => drill?.('M10', { case: { ref: p.case_ref, name: p.case_ref } })
+                    : undefined}
+                />
+              </td>
+              <td>
+                <Parent
+                  of={p.patient}
+                  onOpen={(pt) => drill?.('M27', { patient: pt })}
+                />
+              </td>
               <td className="num">{p.version ?? 1}</td>
               <td>{state(p.state)}</td>
               <td className="num">{counts(p)}</td>

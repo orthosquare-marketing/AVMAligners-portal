@@ -76,7 +76,14 @@ export function dentistRoutes() {
   const r = Router();
   r.use(needsModule('M04'), withScope('dentists'));
 
-  r.get('/', authorize('cases', 'read'), list({ filterable: ['state', 'city'], sort: { name: 1 } }));
+  r.get('/', authorize('cases', 'read'), list({
+    filterable: ['state', 'city', 'clinic_state'],
+    // Whose chair this is. Shown on every row so the table reads without
+    // opening anything, and the way in from the partner screen.
+    with: ['partner'],
+    byRef: { partner: { from: 'partners', key: 'partner_id' } },
+    sort: { name: 1 },
+  }));
   r.get('/:ref', authorize('cases', 'read'), get());
 
   /**
@@ -327,7 +334,15 @@ export function patientRoutes() {
   const r = Router();
   r.use(needsModule('M04'), withScope('patients'));
 
-  r.get('/', authorize('cases', 'read'), list({ filterable: ['state'], sort: { created_at: -1 } }));
+  r.get('/', authorize('cases', 'read'), list({
+    filterable: ['state'],
+    with: ['dentist', 'partner'],
+    byRef: {
+      dentist: { from: 'dentists', key: 'dentist_id' },
+      partner: { from: 'partners', key: 'partner_id' },
+    },
+    sort: { created_at: -1 },
+  }));
   r.get('/:ref', authorize('cases', 'read'), get());
 
   r.post('/',

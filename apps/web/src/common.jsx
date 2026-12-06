@@ -45,20 +45,256 @@ export function useRows(path) {
   return { ...state_, reload };
 }
 
-export function Table({ head, children }) {
+/**
+ * A table a person can actually use: search it, sort it, page through it.
+ *
+ * Built 06-12-2026, on Gaurav's instruction. With a thousand channel
+ * partners there has to be a way to find one, and scrolling is not it.
+ *
+ * Everything lives in the address — the search text, the sort, the page, the
+ * drill-down filter — so the back button works, a view can be sent to
+ * somebody, and a reload lands where you were. The server is the only thing
+ * that decides what is searchable or sortable; this asks it and draws what
+ * it is told, rather than keeping a second list here that would drift.
+ */
+export function useBrowse(base, { filters = {}, sort, dir, limit = 25 } = {}) {
+  const [q, setQ] = useState(() => fromAddress(base).q ?? '');
+  const [typed, setTyped] = useState(q);
+  const [page, setPage] = useState(1);
+  const [order, setOrder] = useState(() => ({
+    key: sort ?? fromAddress(base).sort ?? null,
+    dir: dir ?? fromAddress(base).dir ?? 'asc',
+  }));
+
+  // Typing is not a query per keystroke. A quarter of a second after the
+  // last key is long enough that a six-letter name is one request and short
+  // enough that nobody notices waiting.
+  useEffect(() => {
+    const id = setTimeout(() => { setQ(typed); setPage(1); }, 250);
+    return () => clearTimeout(id);
+  }, [typed]);
+
+  const params = new URLSearchParams();
+  params.set('limit', String(limit));
+  if (page > 1) params.set('page', String(page));
+  if (q.trim()) params.set('q', q.trim());
+  if (order.key) { params.set('sort', order.key); params.set('dir', order.dir); }
+  for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
+
+  const path = `${base}?${params.toString()}`;
+  const [out, setOut] = useState({ rows: null, total: 0, refusal: null, sortable: [], loading: true });
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setOut((o) => ({ ...o, loading: true }));
+    get(path)
+      .then((d) => live && setOut({
+        rows: d.rows, total: d.total ?? d.rows.length, refusal: null,
+        sortable: d.sortable ?? [], sorted: d.sorted, loading: false,
+      }))
+      .catch((e) => live && setOut({ rows: [], total: 0, refusal: e.message, sortable: [], loading: false }));
+    return () => { live = false; };
+  }, [path, nonce]);
+
+  // Sorting the same column again turns it round. A new column starts
+  // ascending, which is what a person means by "sort by name".
+  const sortOn = useCallback((key) => {
+    setOrder((o) => ({ key, dir: o.key === key && o.dir === 'asc' ? 'desc' : 'asc' }));
+    setPage(1);
+  }, []);
+
+  const pages = Math.max(1, Math.ceil((out.total ?? 0) / limit));
+
+  return {
+    ...out,
+    q: typed,
+    setQ: setTyped,
+    clear: () => { setTyped(''); setQ(''); setPage(1); },
+    order,
+    sortOn,
+    page,
+    pages,
+    setPage,
+    limit,
+    reload: () => setNonce((n) => n + 1),
+  };
+}
+
+/** What the address already says, for a view somebody was sent. */
+function fromAddress() {
+  try {
+    const p = new URLSearchParams(window.location.search);
+    return { q: p.get('q'), sort: p.get('sort'), dir: p.get('dir') };
+  } catch { return {}; }
+}
+
+/**
+ * The search box.
+ *
+ * One box for the whole table, because a person looking for Saili Jadhav
+ * should not first have to decide which column her name is in. What it
+ * searches is listed under it, in words, so nobody wonders why a mobile
+ * number found nothing.
+ */
+export function Search({ value, onChange, onClear, searching, placeholder, hint }) {
+  const box = useRef(null);
+
+  // "/" puts the cursor in the search box from anywhere on the page, the way
+  // every tool these people already use behaves.
+  useEffect(() => {
+    const key = (e) => {
+      if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+        e.preventDefault();
+        box.current?.focus();
+      }
+      if (e.key === 'Escape' && document.activeElement === box.current) onClear?.();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClear]);
+
+  return (
+    <div className="search">
+      <div className="searchbox">
+        <input
+          ref={box}
+          type="search"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder ?? t('ui.searchThis')}
+          aria-label={placeholder ?? t('ui.searchThis')}
+        />
+        {value
+          ? <button type="button" className="plain small" onClick={onClear}>{t('ui.clear')}</button>
+          : <kbd aria-hidden="true">/</kbd>}
+      </div>
+      {hint && <p className="hint">{hint}</p>}
+      {searching && <p className="hint">{t('ui.searching')}</p>}
+    </div>
+  );
+}
+
+/**
+ * The filter a drill-down arrived with, in words, with a way out.
+ *
+ * A filter a person cannot see is a page that looks broken — they search for
+ * something that is certainly there, find nothing, and lose faith in the
+ * search rather than noticing the filter.
+ */
+export function FilterChip({ label, value, onClear }) {
+  if (!value) return null;
+  return (
+    <div className="chips">
+      <span className="chip">
+        <b>{label}</b> {value}
+        <button type="button" onClick={onClear} aria-label={t('ui.clearFilter')}>×</button>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * A table whose headings sort.
+ *
+ * `head` is a list of `{ label, key, num }`. A heading with a `key` the
+ * server says is sortable becomes a button with an arrow; one without stays
+ * a plain heading, so a column nobody can sort never looks like one that is
+ * simply not working.
+ */
+export function Table({ head, children, browse, empty }) {
+  const sortable = browse?.sortable ?? [];
+  const order = browse?.order ?? {};
+
   return (
     <div className="card">
       <table>
         <thead>
           <tr>
-            {head.map((h) => (
-              <th key={h.label} className={h.num ? 'num' : undefined}>{col(h.label)}</th>
-            ))}
+            {head.map((h) => {
+              const can = h.key && sortable.includes(h.key);
+              const on = can && order.key === h.key;
+              return (
+                <th
+                  key={h.label}
+                  className={[h.num ? 'num' : '', can ? 'sortable' : '', on ? 'sorted' : '']
+                    .filter(Boolean).join(' ') || undefined}
+                  aria-sort={on ? (order.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+                >
+                  {can ? (
+                    <button type="button" onClick={() => browse.sortOn(h.key)}>
+                      {col(h.label)}
+                      {/* Both arrows greyed until the column is the one in
+                          force, so every sortable column says so without
+                          twelve arrows shouting at once. */}
+                      <span className="arrows" aria-hidden="true">
+                        {on ? (order.dir === 'asc' ? '▲' : '▼') : '▾'}
+                      </span>
+                    </button>
+                  ) : col(h.label)}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>{children}</tbody>
       </table>
+      {empty && <p className="nomatch">{empty}</p>}
     </div>
+  );
+}
+
+/**
+ * Where you are in a long list, and how to move.
+ *
+ * Says the count in words — "26 to 50 of 1,043" — because "page 2" tells a
+ * person nothing about whether what they want is ahead or behind them.
+ */
+export function Pager({ browse }) {
+  if (!browse || browse.pages <= 1) return null;
+  const from = (browse.page - 1) * browse.limit + 1;
+  const to = Math.min(browse.total, browse.page * browse.limit);
+  return (
+    <div className="pager">
+      <button
+        type="button" className="plain"
+        disabled={browse.page <= 1}
+        onClick={() => browse.setPage(browse.page - 1)}
+      >
+        ←
+      </button>
+      <span className="hint">
+        {formatCount(from)}–{formatCount(to)} {t('ui.stepOf')} {formatCount(browse.total)}
+      </span>
+      <button
+        type="button" className="plain"
+        disabled={browse.page >= browse.pages}
+        onClick={() => browse.setPage(browse.page + 1)}
+      >
+        →
+      </button>
+    </div>
+  );
+}
+
+/** Indian digit grouping, the way every other number in the portal is shown. */
+const formatCount = (n) => new Intl.NumberFormat('en-IN').format(n ?? 0);
+
+/**
+ * A parent on a row: its name, and a way into it.
+ *
+ * Never a database id, and nothing at all where the viewer's role may not
+ * read the parent — an empty column reads as a fault, and a masked one
+ * invites somebody to ask why.
+ */
+export function Parent({ of, onOpen }) {
+  if (!of?.name && !of?.ref) return <span className="muted">—</span>;
+  const shown = of.name ?? of.ref;
+  if (!onOpen) return <span>{shown}</span>;
+  return (
+    <button type="button" className="link" onClick={() => onOpen(of)} title={of.ref ?? undefined}>
+      {shown}
+    </button>
   );
 }
 

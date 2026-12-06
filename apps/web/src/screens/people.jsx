@@ -1,0 +1,515 @@
+// M04 Dentists · M27 Patients
+//
+// Two screens, split on 06-12-2026 on Gaurav's instruction. They were one,
+// and that was wrong for a reason worth writing down: "which dentists does
+// this channel partner have" and "find this patient" are different
+// questions, and a page holding both tables could answer neither well —
+// neither could be searched, sorted or paged on its own.
+//
+// Both follow the same shape, which is the shape every table in the portal
+// now follows: a search box over the whole row, headings that sort, the
+// parent it belongs to shown on every row with a way into it, and a filter
+// a drill-down arrived with shown in words with a way out.
+//
+// The chain reads Channel partner → Dentist → Patient → Case → Treatment
+// plan, and it is walkable in both directions: down through the counts, up
+// through the parent column.
+
+import React, { useState } from 'react';
+
+import { post } from '../api.js';
+import { formatDate } from '../i18n/index.js';
+import { t } from '../i18n/active.js';
+import { STATES, PRACTICE_TYPES } from '@avm/core';
+import {
+  Done, Field, FilterChip, Pager, Parent, Refusal, Search, Table,
+  state, useBrowse,
+} from '../common.jsx';
+import { ageFrom } from './cases.jsx';
+
+/**
+ * What a screen needs to act on a row and show how it went.
+ *
+ * Every one of these screens does the same three things — call the API,
+ * say what happened, ask the list again — so it is written once.
+ */
+function useActing(reload) {
+  const [note, setNote] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await fn();
+      setNote(message);
+      reload();
+    } catch (err) {
+      setRefusal(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { note, refusal, busy, act, setRefusal };
+}
+
+/**
+ * The dentists, searchable, with the channel partner they belong to.
+ *
+ * Opened on its own it shows every dentist the viewer may see. Opened from
+ * a partner's row it shows that partner's, with the partner's name in a
+ * chip and one click to take it off again.
+ */
+export function Dentists({ me, opened, drill }) {
+  const partner = opened?.partner ?? null;
+  const browse = useBrowse('/dentists', { filters: { partner: partner?.ref } });
+  const { note, refusal, busy, act } = useActing(browse.reload);
+  const [adding, setAdding] = useState(false);
+
+  const role = me?.me?.role;
+  const held = me?.menu?.find((m) => m.key === 'M04')?.level ?? 0;
+  const mayWork = held >= 2 && Boolean(me?.me?.partner_id);
+  const mayApprove = role === 'admin' || role === 'super_admin';
+  const mayEscalate = role === 'sales_program_head';
+  const canSeePatients = Boolean(me?.menu?.find((m) => m.key === 'M27'));
+
+  // Anything waiting for approval comes first, and an escalated one before
+  // that — the point of escalating is to be seen. Only while the person has
+  // not asked for an order of their own: once they sort by a column, that
+  // is what they want and a clever reordering underneath is a bug.
+  const rows = browse.order?.key
+    ? (browse.rows ?? [])
+    : [...(browse.rows ?? [])].sort((a, b) => {
+      const rank = (d) => (d.escalated_at ? 0 : (d.state === 'proposed' ? 1 : 2));
+      return rank(a) - rank(b);
+    });
+
+  return (
+    <>
+      <h1>{t('module.M04')}</h1>
+      <p className="sub">{t('ui.dentistsExplained')}</p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      <FilterChip
+        label={t('col.channel_partner')}
+        value={partner?.name}
+        onClear={() => drill?.('M04', null)}
+      />
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        hint={t('ui.searchDentistsOn')}
+      />
+
+      {mayWork && !adding && (
+        <div className="row">
+          <button type="button" onClick={() => setAdding(true)}>{t('ui.addDentist')}</button>
+        </div>
+      )}
+      {adding && (
+        <AddDentist
+          busy={busy}
+          lists={me?.lists}
+          onSave={(body) => act(() => post('/dentists', body), t('ui.dentistAdded'))
+            .then(() => setAdding(false))}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+
+      <Table
+        browse={browse}
+        empty={browse.rows && rows.length === 0
+          ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
+          : null}
+        head={[
+          { label: 'Name', key: 'name' },
+          { label: 'Reference', key: 'ref' },
+          { label: 'Channel partner' },
+          { label: 'Registration' },
+          { label: 'Clinic', key: 'clinic' },
+          { label: 'City', key: 'city' },
+          { label: 'Patients' },
+          { label: 'State', key: 'state' },
+          { label: 'Action' },
+        ]}
+      >
+        {rows.map((d) => (
+          <tr key={d._id}>
+            <td>
+              <b>{d.name}</b>
+              {d.escalated_at && (
+                <> · <span style={{ color: 'var(--red)' }}>{t('ui.escalated')}</span></>
+              )}
+            </td>
+            <td className="ref">{d.ref}</td>
+            {/* One level up. Clicking it opens the partner's own screen,
+                filtered to that partner, so the chain walks both ways. */}
+            <td>
+              <Parent
+                of={d.partner}
+                onOpen={(p) => drill?.('M05', { partner: p })}
+              />
+            </td>
+            <td>
+              {d.registration_number ?? '—'}
+              {d.registration_verified_at
+                ? <> · <span className="state">{t('ui.checked')}</span></>
+                : <> · <span className="muted">{t('ui.notChecked')}</span></>}
+            </td>
+            <td>
+              {d.clinic
+                ?? (d.practice_type === 'visiting_consultant'
+                  ? t('practice.visiting_consultant')
+                  : '—')}
+            </td>
+            <td>{d.city ?? '—'}</td>
+            {/* One level down. Not a stored count — the patients screen
+                counts what is there when it opens. */}
+            <td>
+              {canSeePatients ? (
+                <button
+                  type="button" className="link"
+                  onClick={() => drill?.('M27', { dentist: { ref: d.ref, name: d.name } })}
+                >
+                  {t('ui.seePatients')}
+                </button>
+              ) : <span className="muted">—</span>}
+            </td>
+            <td>{state(d.state)}</td>
+            <td>
+              <div className="row">
+                {mayApprove && d.state === 'proposed' && !d.registration_verified_at && (
+                  <button
+                    type="button" className="plain small" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/dentists/${d.ref}/registration-checked`, {}),
+                      t('ui.registrationChecked'),
+                    )}
+                  >
+                    {t('ui.markChecked')}
+                  </button>
+                )}
+                {mayApprove && d.state === 'proposed' && d.registration_verified_at && (
+                  <button
+                    type="button" className="small" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/dentists/${d.ref}/state`, { to: 'active' }),
+                      t('ui.dentistApproved'),
+                    )}
+                  >
+                    {t('ui.approveDentist')}
+                  </button>
+                )}
+                {mayEscalate && d.state === 'proposed' && !d.escalated_at && (
+                  <button
+                    type="button" className="plain small" disabled={busy}
+                    onClick={() => {
+                      const reason = window.prompt(t('ui.escalationReasonPrompt'));
+                      if (!reason || reason.trim().length < 5) return;
+                      act(
+                        () => post(`/dentists/${d.ref}/escalate`, { reason: reason.trim() }),
+                        t('ui.escalationRaised'),
+                      );
+                    }}
+                  >
+                    {t('ui.escalate')}
+                  </button>
+                )}
+                {mayWork && ['active', 'inactive'].includes(d.state) && (
+                  <button
+                    type="button" className="plain small" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/dentists/${d.ref}/state`, {
+                        to: d.state === 'active' ? 'inactive' : 'active',
+                      }),
+                      t('ui.dentistUpdated'),
+                    )}
+                  >
+                    {d.state === 'active' ? t('ui.makeInactive') : t('ui.makeActive')}
+                  </button>
+                )}
+              </div>
+            </td>
+          </tr>
+        ))}
+      </Table>
+      <Pager browse={browse} />
+    </>
+  );
+}
+
+/**
+ * The patients, searchable, with the dentist whose chair they sit in.
+ *
+ * Deliberately thin: a code, a name, an age, who consented and when. Nothing
+ * clinical lives here — that is on the case — and the name is masked for
+ * every role that has no business knowing who the person is. The search
+ * respects the same masking, so a role that cannot read a name cannot find
+ * somebody by one either.
+ */
+export function Patients({ me, opened, drill }) {
+  const dentist = opened?.dentist ?? null;
+  const partner = opened?.partner ?? null;
+  const browse = useBrowse('/patients', {
+    filters: { dentist: dentist?.ref, partner: partner?.ref },
+  });
+  const { note, refusal, busy, act } = useActing(browse.reload);
+
+  const role = me?.me?.role;
+  const mayErase = role === 'admin' || role === 'super_admin';
+  const canSeeCases = Boolean(me?.menu?.find((m) => m.key === 'M10'));
+
+  return (
+    <>
+      <h1>{t('module.M27')}</h1>
+      <p className="sub">{t('ui.patientsAreMinimal')}</p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      <FilterChip
+        label={t('col.dentist')}
+        value={dentist?.name}
+        onClear={() => drill?.('M27', null)}
+      />
+      <FilterChip
+        label={t('col.channel_partner')}
+        value={partner?.name}
+        onClear={() => drill?.('M27', null)}
+      />
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        hint={t('ui.searchPatientsOn')}
+      />
+
+      <Table
+        browse={browse}
+        empty={browse.rows && browse.rows.length === 0
+          ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
+          : null}
+        head={[
+          { label: 'Code', key: 'patient_code' },
+          { label: 'Name', key: 'patient_name' },
+          { label: 'Dentist' },
+          { label: 'Age', num: true },
+          { label: 'Cases' },
+          { label: 'Consent' },
+          { label: 'State', key: 'state' },
+          { label: 'Action' },
+        ]}
+      >
+        {browse.rows?.map((p) => (
+          <tr key={p._id}>
+            <td className="ref">{p.patient_code}</td>
+            <td>{p.patient_name}</td>
+            <td>
+              <Parent
+                of={p.dentist}
+                onOpen={(d) => drill?.('M04', { dentist: d })}
+              />
+            </td>
+            <td className="num">{ageFrom(p.date_of_birth) ?? '—'}</td>
+            <td>
+              {canSeeCases ? (
+                <button
+                  type="button" className="link"
+                  onClick={() => drill?.('M10', {
+                    patient: { ref: p.ref, name: p.patient_name ?? p.patient_code },
+                  })}
+                >
+                  {t('ui.seeCases')}
+                </button>
+              ) : <span className="muted">—</span>}
+            </td>
+            <td>
+              {p.consent_at
+                ? <span className="state">{formatDate(p.consent_at)}</span>
+                : <b style={{ color: 'var(--red)' }}>{t('ui.noConsent')}</b>}
+            </td>
+            <td>{state(p.state)}</td>
+            <td>
+              {/* The erasure is Admin's and is deliberate: it answers a
+                  request under the DPDP Act, and the register keeps the fact
+                  that it happened without keeping what was erased. */}
+              {mayErase && p.state !== 'erased' && (
+                <button
+                  type="button" className="plain small" disabled={busy}
+                  onClick={() => {
+                    const reason = window.prompt(t('ui.erasureReasonPrompt'));
+                    if (!reason || reason.trim().length < 5) return;
+                    act(
+                      () => post(`/patients/${p._id}/state`, { to: 'erased', reason: reason.trim() }),
+                      t('ui.patientErased'),
+                    );
+                  }}
+                >
+                  {t('ui.erase')}
+                </button>
+              )}
+            </td>
+          </tr>
+        ))}
+      </Table>
+      <Pager browse={browse} />
+    </>
+  );
+}
+
+function AddDentist({ busy, lists, onSave, onCancel }) {
+  const [form, setForm] = useState({
+    name: '', registration_number: '', state_council: '', practice_type: 'own_clinic',
+    mobile: '', email: '', clinic: '', clinic_address: '', clinic_gstin: '',
+    qualification: '', years_of_practice: '', city: '', clinic_state: '',
+    pin_code: '', consent: false,
+  });
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  // A visiting consultant has no clinic of their own, so the clinic stops
+  // being asked for and where they are is asked instead. The registration
+  // number is compulsory either way: it belongs to the person.
+  const visiting = form.practice_type === 'visiting_consultant';
+  const ready = form.name.trim().length >= 2
+    && form.registration_number.trim().length >= 3
+    && form.state_council.trim().length >= 2
+    && form.mobile.trim().length >= 6
+    && form.email.trim().length >= 5
+    && (visiting || form.clinic.trim().length > 1)
+    && form.consent;
+
+  return (
+    <form
+      className="panel mt"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({
+          name: form.name.trim(),
+          registration_number: form.registration_number.trim(),
+          state_council: form.state_council.trim(),
+          practice_type: form.practice_type,
+          mobile: form.mobile.trim(),
+          email: form.email.trim(),
+          clinic: form.clinic.trim() || undefined,
+          clinic_address: form.clinic_address.trim() || undefined,
+          clinic_gstin: form.clinic_gstin.trim() || undefined,
+          qualification: form.qualification.trim() || undefined,
+          years_of_practice: form.years_of_practice === ''
+            ? undefined : Number(form.years_of_practice),
+          city: form.city.trim() || undefined,
+          clinic_state: form.clinic_state || undefined,
+          pin_code: form.pin_code.trim() || undefined,
+          consent: form.consent,
+        });
+      }}
+    >
+      <h3>{t('ui.addDentist')}</h3>
+      <p className="sub">{t('ui.addDentistExplained')}</p>
+
+      <Field label={t('col.name')} htmlFor="d-name">
+        <input id="d-name" required minLength={2} value={form.name} onChange={set('name')} />
+      </Field>
+
+      <div className="formrow">
+        <Field label={t('col.registration')} htmlFor="d-reg" hint={t('ui.dentistRegistrationHint')}>
+          <input
+            id="d-reg" required value={form.registration_number}
+            onChange={set('registration_number')}
+          />
+        </Field>
+        <Field label={t('col.state_council')} htmlFor="d-council">
+          <input id="d-council" required value={form.state_council} onChange={set('state_council')} />
+        </Field>
+      </div>
+
+      <Field label={t('ui.howTheyPractise')} htmlFor="d-practice">
+        <select id="d-practice" value={form.practice_type} onChange={set('practice_type')}>
+          {(lists?.practice_types ?? ['own_clinic']).map((k) => (
+            <option key={k} value={k}>{t(`practice.${k}`)}</option>
+          ))}
+        </select>
+      </Field>
+
+      <div className="formrow">
+        <Field label={t('col.mobile')} htmlFor="d-mobile">
+          <input id="d-mobile" required value={form.mobile} onChange={set('mobile')} />
+        </Field>
+        <Field label={t('col.email')} htmlFor="d-email" hint={t('ui.dentistSignsInHint')}>
+          <input id="d-email" type="email" required value={form.email} onChange={set('email')} />
+        </Field>
+      </div>
+
+      {!visiting && (
+        <div className="formrow">
+          <Field label={t('col.clinic')} htmlFor="d-clinic">
+            <input id="d-clinic" required value={form.clinic} onChange={set('clinic')} />
+          </Field>
+          <Field label={t('col.gstin')} htmlFor="d-gstin">
+            <input id="d-gstin" value={form.clinic_gstin} onChange={set('clinic_gstin')} />
+          </Field>
+        </div>
+      )}
+
+      <div className="formrow">
+        <Field
+          label={visiting ? t('ui.theirAddress') : t('ui.clinicAddress')}
+          htmlFor="d-address"
+        >
+          <input id="d-address" value={form.clinic_address} onChange={set('clinic_address')} />
+        </Field>
+        <Field label={t('col.city')} htmlFor="d-city">
+          <input id="d-city" value={form.city} onChange={set('city')} />
+        </Field>
+        {/* The aligners come here, so this is a delivery address and not a
+            record of where somebody practises. A courier matches on the
+            state's name, which is why it is chosen and not typed. */}
+        <Field label={t('col.clinicState')} htmlFor="d-state">
+          <select id="d-state" value={form.clinic_state} onChange={set('clinic_state')}>
+            <option value="">{t('ui.chooseState')}</option>
+            {STATES.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </Field>
+        <Field label={t('col.pin_code')} htmlFor="d-pin">
+          <input
+            id="d-pin" inputMode="numeric" maxLength={6}
+            value={form.pin_code} onChange={set('pin_code')}
+          />
+        </Field>
+      </div>
+
+      <div className="formrow">
+        <Field label={t('col.qualification')} htmlFor="d-qual">
+          <input id="d-qual" value={form.qualification} onChange={set('qualification')} />
+        </Field>
+        <Field label={t('col.years_of_practice')} htmlFor="d-years">
+          <input
+            id="d-years" inputMode="numeric" value={form.years_of_practice}
+            onChange={set('years_of_practice')}
+          />
+        </Field>
+      </div>
+
+      <label className="check">
+        <input
+          type="checkbox" checked={form.consent}
+          onChange={(e) => setForm({ ...form, consent: e.target.checked })}
+        />
+        <span>{t('ui.dentistConsent')}</span>
+      </label>
+      <p className="hint">{t('ui.adminApprovesHint')}</p>
+
+      <div className="row mt">
+        <button type="submit" disabled={busy || !ready}>
+          {busy ? t('ui.saving') : t('ui.save')}
+        </button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}

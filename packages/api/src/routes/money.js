@@ -193,7 +193,12 @@ export function invoiceRoutes() {
   });
 
   r.get('/', authorize('money', 'read'),
-    list({ filterable: ['state', 'partner_id'], sort: { due_date: 1 } }));
+    list({
+      filterable: ['state', 'partner_id'],
+      with: ['partner'],
+      byRef: { partner: { from: 'partners', key: 'partner_id' } },
+      sort: { due_date: 1 },
+    }));
 
   r.get('/:ref', authorize('money', 'read'), async (req, res, next) => {
     try {
@@ -531,7 +536,12 @@ export function paymentRoutes() {
   r.use(needsModule('M22'), withScope('payments'));
 
   r.get('/', authorize('money', 'read'),
-    list({ filterable: ['state', 'partner_id', 'method'], sort: { received_at: -1 } }));
+    list({
+      filterable: ['state', 'partner_id', 'method'],
+      with: ['partner'],
+      byRef: { partner: { from: 'partners', key: 'partner_id' } },
+      sort: { received_at: -1 },
+    }));
 
   /** Money in. Receipted into R10, which is append-only, so a receipt number
    *  given to a partner can never quietly change. */
