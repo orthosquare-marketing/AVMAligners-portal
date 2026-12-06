@@ -28,7 +28,7 @@ import {
 } from '@avm/core';
 import {
   Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
-  state, useBrowse, useRows,
+  canReach, state, useBrowse, useRows,
 } from '../common.jsx';
 import { PlanFilm } from './plans.jsx';
 
@@ -77,22 +77,19 @@ export function Cases({ me, opened, drill }) {
     filters: { patient: patient?.ref, dentist: dentist?.ref },
   });
   const { rows, total, refusal, reload } = browse;
-  // The patient and the dentist come back on the row now, resolved by the
+  // The patient and the dentist come back on the row, resolved by the
   // server in one lookup per page. This screen used to fetch every patient
   // the viewer could see and match them up here — which worked while a
-  // partner had thirty of them and quietly stopped at the two-hundredth.
-  const patients = useRows('/patients?limit=200');
+  // partner had thirty of them, quietly stopped at the two-hundredth, and
+  // logged a 404 on every screen for the six roles that may read a case but
+  // not a patient.
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
 
-  const nameOf = (c) => {
-    if (c.patient_name) return c.patient_name;
-    const p = patients.rows?.find((x) => String(x._id) === String(c.patient_id));
-    // Never the id. A patient this reader cannot look up is a line left
-    // out, not a database key put in front of somebody.
-    return p ? `${p.patient_code} — ${p.patient_name}` : '—';
-  };
+  // Never the id. A patient this reader may not see is a line left out,
+  // not a database key put in front of somebody.
+  const nameOf = (c) => c.patient?.name ?? c.patient_name ?? '—';
 
   const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M10')?.level ?? 0;
@@ -150,8 +147,6 @@ export function Cases({ me, opened, drill }) {
           onDone={(message) => {
             setAdding(false); setNote(message);
             reload();
-            // A case just opened may have brought a new patient with it.
-            patients.reload();
           }}
           onCancel={() => setAdding(false)}
         />
@@ -233,8 +228,11 @@ export function Cases({ me, opened, drill }) {
  * should not be made to type them again.
  */
 function NewCase({ me, onDone, onCancel }) {
-  const patients = useRows('/patients?limit=200');
-  const dentists = useRows('/dentists?limit=200');
+  // Asked for only where the viewer may have them. A role that may raise a
+  // case can read both; guarding anyway keeps a future grid change from
+  // turning this form into two silent 404s and two empty dropdowns.
+  const patients = useRows(canReach(me, 'M27') && '/patients?limit=200');
+  const dentists = useRows(canReach(me, 'M04') && '/dentists?limit=200');
 
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);

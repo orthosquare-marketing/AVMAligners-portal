@@ -17,7 +17,7 @@ import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import { PACKAGING, PACKAGING_TYPES } from '@avm/core';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Moves the box lifecycle allows, by role, with what each one needs. */
 const BOX_MOVES = {
@@ -39,8 +39,12 @@ const BOX_MOVES = {
 };
 
 /** A case reference, never the id the database keeps for itself. */
-function useCaseRefs() {
-  const { rows, refusal } = useRows('/cases?limit=200');
+function useCaseRefs(me) {
+  // Inventory, the operator, purchase and quality all reach screens that
+  // show a case reference, and none of them may read a case. Asking anyway
+  // answered 403 on four screens apiece and left the column blank with no
+  // explanation; not asking leaves it blank for the same reason, quietly.
+  const { rows, refusal } = useRows(canReach(me, 'M10') && '/cases?limit=200');
   return (id) => {
     if (!id || refusal) return null;
     return rows?.find((c) => String(c._id) === String(id))?.ref ?? null;
@@ -53,8 +57,10 @@ function useCaseRefs() {
 
 export function Boxes({ me }) {
   const { rows, total, refusal, reload } = useRows('/boxes?limit=100');
-  const consignments = useRows('/consignments?limit=200');
-  const caseRef = useCaseRefs();
+  // Accounts reads boxes to answer a billing question and may not read a
+  // consignment. The column it fills simply stays empty.
+  const consignments = useRows(canReach(me, 'M21') && '/consignments?limit=200');
+  const caseRef = useCaseRefs(me);
   const [building, setBuilding] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -143,7 +149,7 @@ export function Boxes({ me }) {
 
 /** Starting a box against a case. */
 function StartBox({ onDone, onCancel }) {
-  const cases = useRows('/cases?limit=200');
+  const cases = useRows(canReach(me, 'M10') && '/cases?limit=200');
   const [form, setForm] = useState({ case_id: '', set_from: '', set_to: '', packaging_type: 'standard' });
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -444,7 +450,7 @@ function HandOver({ box, onDone, onCancel }) {
 
 export function Consignments({ me }) {
   const { rows, total, refusal, reload } = useRows('/consignments?limit=100');
-  const caseRef = useCaseRefs();
+  const caseRef = useCaseRefs(me);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
 

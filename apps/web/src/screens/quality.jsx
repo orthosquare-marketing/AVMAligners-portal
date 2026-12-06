@@ -18,7 +18,7 @@ import React, { useEffect, useState } from 'react';
 import { post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Only this role may judge a set. The server holds the same list. */
 const JUDGE = 'quality';
@@ -50,7 +50,9 @@ function useRefs(collection, limit = 200) {
 
 /** The same for a person: a name, or nothing. Never a user id. */
 function useNames() {
-  const { rows, refusal } = useRows('/users?limit=200');
+  // Only Access may list the sign-ins. Everybody else gets the owner's id
+  // resolved to nothing, which is what the screen already draws.
+  const { rows, refusal } = useRows(canReach(me, 'M01') && '/users?limit=200');
   return (id) => {
     if (!id || refusal) return null;
     return rows?.find((r) => String(r._id) === String(id))?.name ?? null;

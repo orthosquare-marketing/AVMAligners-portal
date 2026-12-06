@@ -385,6 +385,65 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- a menu that offers nothing it would then refuse ----------------------
+//
+// Added 06-12-2026, after signing in as all twenty-two roles and opening
+// every screen each one was given. Fourteen of them answered "not found" on
+// arrival: the role had Read on an area for a good reason, the grid is
+// coarse, and so it was offered every module in that area including ones
+// its scope reaches no record of.
+//
+// An empty screen looks like an empty system, so none of it had ever been
+// reported. This asks every role the only question that matters about its
+// own menu: when I open this, is anything there?
+
+{
+  const PATH = {
+    M01: '/users', M02: '/roles', M03: '/audit', M04: '/dentists', M27: '/patients',
+    M05: '/partners', M08: '/partners', M06: '/price-lists', M07: '/leads',
+    M09: '/territories', M10: '/cases', M11: '/plans', M12: '/plans',
+    M13: '/print-orders', M14: '/batches', M15: '/machines', M16: '/quality',
+    M17: '/nonconformances', M18: '/lots', M19: '/purchase-orders',
+    M20: '/boxes', M21: '/consignments', M22: '/invoices', M24: '/tickets',
+    M25: '/documents',
+    // M23 statements and M26 aligner credit are keyed on a partner
+    // reference, so a bare list is a 404 by design, not by mistake.
+  };
+
+  const people = await call('GET', '/users?limit=100', { token });
+  const sample = new Map();
+  for (const u of (people.data?.rows ?? [])) {
+    if (u.state === 'active' && u.email && !sample.has(u.role)) sample.set(u.role, u.email);
+  }
+
+  if (sample.size < 3) {
+    skip('no role is offered a screen the portal then refuses',
+      'not enough sign-ins here to walk the roles');
+  } else {
+    const refused = [];
+    let walked = 0;
+
+    for (const [role, email] of sample) {
+      const theirs = await signIn(email, PASSWORD);
+      if (!theirs) continue;
+      const me = await call('GET', '/me', { token: theirs });
+      for (const m of (me.data?.menu ?? [])) {
+        if (!m.built || !PATH[m.key]) continue;
+        walked += 1;
+        const got = await call('GET', `${PATH[m.key]}?limit=1`, { token: theirs });
+        // 200 is the screen working. 503 is a module held back by the
+        // phase, which is a decision and says so on the screen.
+        if (got.status !== 200 && got.status !== 503) {
+          refused.push(`${role} → ${m.key} ${m.name} (${got.status})`);
+        }
+      }
+    }
+
+    check(`no role is offered a screen the portal then refuses (${walked} checked)`,
+      refused.length === 0, refused);
+  }
+}
+
 // --- finding one row among a thousand -------------------------------------
 // The search box, the sorting headings and the drill-down. All three are the
 // difference between a portal with a thousand partners in it and a portal

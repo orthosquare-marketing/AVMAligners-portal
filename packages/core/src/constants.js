@@ -179,6 +179,36 @@ export const NOT_IN_MENU = {
     // on the case itself and has no reason to open the approval queue.
     'M12',
   ],
+
+  // Every screen below was in somebody's menu and answered "not found" when
+  // they opened it. Found on 06-12-2026 by signing in as all twenty-two
+  // roles and asking each module for its own records — which is now a test,
+  // so this cannot come back.
+  //
+  // All of them are the same shape: the role has Read on an *area* for a
+  // good reason, and the grid is coarse, so it is offered every module in
+  // that area including ones scope reaches no record of. The comment on the
+  // grid below already says this is the mistake to avoid; these are the
+  // ones that got through.
+
+  // Dispatch, logistics, the factory, accounts and support all read cases —
+  // dispatch to know where a box goes, accounts to put a reference on an
+  // invoice. None of them may read a dentist or a patient, and none should:
+  // that is the DPDP position taken on 03-12-2026, that patient identity is
+  // held as narrowly as the treatment. The delivery address reaches dispatch
+  // on the consignment, which is where it belongs.
+  factory_head:    ['M04', 'M27'],
+  production_head: ['M04', 'M27'],
+  dispatch:        ['M04', 'M27'],
+  logistics:       ['M04', 'M27'],
+
+  // Accounts also had the consignment list, which is the courier's business
+  // and not the ledger's.
+  accounts:        ['M04', 'M27', 'M21'],
+
+  // Support answers tickets. A treatment plan is clinical, and support has
+  // no scope reaching one.
+  support:         ['M04', 'M27', 'M11'],
 };
 
 // One row per login, one letter per area, in AREAS order.
