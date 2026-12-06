@@ -30,6 +30,9 @@ export const USERS = {
   bizdev:       { sub: 'u-04', name: 'Call Centre', role: 'bizdev', level: 40 },
   bizdevHead:   { sub: 'u-21', name: 'BD Head', role: 'bizdev_head', level: 60 },
   programHead:  { sub: 'u-20', name: 'Program Head', role: 'sales_program_head', level: 70 },
+  // Marketing, 07-12-2026. One screen — Offers — and the move that makes one
+  // live.
+  marketing:    { sub: 'u-23', name: 'Marketing', role: 'marketing', level: 45 },
   salesHead:    { sub: 'u-05', name: 'Namrata D.', role: 'sales_head', level: 60, territories: ['west', 'south', 'north'] },
   salesMember:  { sub: 'u-06', name: 'Sales Member', role: 'sales_member', level: 40 },
   partnerA:     { sub: 'u-07', name: 'Coastal Dental Supplies', role: 'partner', level: 20, partner_id: 'p-coastal' },

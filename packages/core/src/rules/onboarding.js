@@ -71,10 +71,12 @@ export function brandFor(partner, kit, settings) {
   };
 }
 
-/** A signed paper, with the signed PDF behind it. */
+/** A signed paper: the signed PDF behind it, or somebody's own word that it
+ *  was signed outside the portal (07-12-2026). Counted the same way as the
+ *  go-live guard counts it, which is the point of having one definition. */
 const signedPapers = (partner) =>
   (partner?.esigns ?? [])
-    .filter((e) => e.state === 'signed' && e.file_id)
+    .filter((e) => e.state === 'signed' && (e.file_id || e.signed_outside))
     .map((e) => e.paper);
 
 /** A paper currently out for signature. */

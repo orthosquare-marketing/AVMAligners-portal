@@ -800,9 +800,17 @@ test('a menu item carries the level this login holds for that module', async () 
   const head = await call(app, 'GET', '/api/me', { as: 'salesHead' });
   assert.equal(head.body.menu.find((m) => m.key === 'M08').level, 3);
 
-  // Accounts reads the partner area and writes nothing in it.
+  // Accounts reads the partner area and writes nothing in it, which the
+  // partner accounts screen carries.
   const accounts = await call(app, 'GET', '/api/me', { as: 'accounts' });
-  assert.equal(accounts.body.menu.find((m) => m.key === 'M08').level, 1);
+  assert.equal(accounts.body.menu.find((m) => m.key === 'M05').level, 1);
+
+  // The onboarding build itself is off this seat's menu as of 07-12-2026:
+  // Sales builds it, the sales head reviews it, the program head proposes it
+  // and Admin makes it live, and no step in that is the accountant's. It
+  // used to sit in their menu at read level, which is how a seat ends up
+  // with nine screens and five of them somebody else's work.
+  assert.equal(accounts.body.menu.find((m) => m.key === 'M08'), undefined);
 });
 
 test('a module reached only by a grant is in the menu, not hidden behind it', async () => {
