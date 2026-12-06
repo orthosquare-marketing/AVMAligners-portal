@@ -16,6 +16,7 @@
 // render, so switching between a screen that is in SCREENS and one that is
 // not changes the hook order and React blanks the page.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bell } from './bell.jsx';
 import { get, post, setTokens, setSignOutHandler, hasSession, refresh, setViewingAs } from './api.js';
 import { LANGUAGES, storedLanguage, rememberLanguage, formatDate } from './i18n/index.js';
 import { setActiveLanguage, t, words, stateWord, areaName, roleName, moduleName } from './i18n/active.js';
@@ -536,6 +537,11 @@ function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, settings }) 
             <span className="now">{moduleName(current)}</span>
           </div>
         )}
+
+        {/* The bell, beside the account menu. Every login has one, whatever
+            modules they hold: a channel partner with four screens still needs
+            to be told their dentist has sealed a plan. */}
+        <Bell onGo={(n) => n.module && drill(n.module, n.ref ? { ref: n.ref } : {})} />
 
         <Account me={me} settings={settings} onSignOut={onSignOut} onViewAs={onViewAs} />
       </header>

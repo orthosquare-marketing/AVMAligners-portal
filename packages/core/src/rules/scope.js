@@ -30,6 +30,20 @@ export function scopeFor(user, collection) {
   const role = byKey[user.role];
   if (!role) return MATCH_NOTHING;
 
+  // A notice is addressed to one person, and that is the whole of its scope.
+  //
+  // This sits above the switch on purpose. Super Admin and Admin carry
+  // `scope: 'all'`, so without it the first case below would hand them every
+  // bell in the portal — including a treating dentist's, whose notices name
+  // their patients' case references. Nobody reads anybody else's messages
+  // here, at any level, for the same reason the access area is never granted
+  // to another role: full access to the portal is not an invitation into
+  // somebody's inbox.
+  if (collection === 'notices') {
+    if (!user.id) return MATCH_NOTHING;
+    return { to_user_id: user.id };
+  }
+
   switch (role.scope) {
     // Super Admin, Admin, Management. Management is held to read-only by
     // access.js, not by scope: it sees everything, and may press nothing.

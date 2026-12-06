@@ -1,0 +1,270 @@
+// What the portal says, to whom, and down which channel.
+//
+// Scoped 06-12-2026 in docs/TURNS-AND-NOTICES.md. The portal held nineteen
+// lifecycles and 209 state moves and told nobody about any of them: a
+// treating dentist learned their patient's plan was ready to seal by
+// signing in and looking, and if they did not sign in the case simply
+// stopped with nobody told it had stopped.
+//
+// Three rules shape everything here.
+//
+// **A notice is raised when work passes to somebody, not on every move.**
+// The person who made the move does not need telling; they pressed the
+// button. So the table below is keyed on the move and lists the people on
+// the *other* side of it.
+//
+// **Who is told is a relationship or a role, never a name.** The case's own
+// dentist, the partner who holds the account, whoever is on Admin today.
+// Three roles sit on Namrata and separate when the posts are filled.
+//
+// **No patient's name ever leaves the portal.** Inside it, a dentist may
+// read their patient's name because scope says so. A WhatsApp message is
+// outside the portal and no scope check follows it there, so a notice says
+// `AVM-2026-0884` and the patient code and nothing else. The allowlist
+// below is the enforcement, and `notices.test.js` is why it stays true.
+
+/** The people a notice can be addressed to. Same vocabulary as turns.js. */
+const rel = (field) => `rel:${field}`;
+const role = (r) => `role:${r}`;
+const self = (field) => `self:${field}`;
+
+/**
+ * What may appear in a notice's words.
+ *
+ * A reference, a code, a count, a date, a waybill, a sum of money. Every
+ * one of these is something the portal would print on a box or read down a
+ * phone. **A person's name is not on this list and must not be added**: the
+ * notice travels by email and WhatsApp, out past every scope check the
+ * portal has, and a patient's name in an outbound message cannot be
+ * withdrawn once sent.
+ *
+ * `by` is the only near-exception, and it is a *colleague's* role, not a
+ * patient — "sent back by the treating dentist" — so it carries a role
+ * name, never a person's.
+ */
+export const NOTICE_VARS = ['ref', 'patient_code', 'count', 'days', 'waybill', 'courier', 'amount', 'by', 'reason'];
+
+/** The three urgencies, and what each one earns. */
+export const URGENCIES = ['news', 'action', 'urgent'];
+
+/**
+ * Which channels an urgency uses. Decided on the call of 03-12-2026 (§13).
+ *
+ * The bell always, because nothing should be sendable that is not also
+ * visible in the portal. Email when it is somebody's move or something is
+ * breaking. WhatsApp for urgent alone — a WhatsApp message interrupts a
+ * person wherever they are, and a channel used for everything is a channel
+ * people mute, after which it carries nothing.
+ */
+export function channelsFor(urgency) {
+  return {
+    bell: true,
+    email: urgency === 'action' || urgency === 'urgent',
+    whatsapp: urgency === 'urgent',
+  };
+}
+
+/**
+ * Every handover worth telling somebody about, keyed `entity.newState`.
+ *
+ * `say` is an i18n key with ten languages. `to` is who hears it. A move
+ * absent from this table tells nobody, and that is usually right: a batch
+ * going from printing to through_stations is the floor's own business and
+ * interrupting four people with it is how a bell gets ignored.
+ */
+export const NOTICES = {
+  // --- the case, which is the spine of the business ----------------------
+  'case.records_complete': [
+    { to: role('planner'), say: 'notice.recordsComplete', module: 'M11', urgency: 'action' },
+    { to: role('planning_lead'), say: 'notice.recordsComplete', module: 'M11', urgency: 'news' },
+  ],
+  'case.released': [
+    { to: role('production_head'), say: 'notice.caseReleased', module: 'M13', urgency: 'action' },
+    { to: role('factory_head'), say: 'notice.caseReleased', module: 'M13', urgency: 'news' },
+  ],
+  'case.in_production': [
+    { to: rel('dentist_id'), say: 'notice.beingMade', module: 'M10', urgency: 'news' },
+    { to: rel('partner_id'), say: 'notice.beingMade', module: 'M10', urgency: 'news' },
+  ],
+  // The parcel goes to the dentist's clinic — Gaurav's decision of
+  // 06-12-2026 — so the dentist is the one who needs the waybill, and the
+  // partner is told because they own the account.
+  'case.dispatched': [
+    { to: rel('dentist_id'), say: 'notice.dispatched', module: 'M10', urgency: 'news' },
+    { to: rel('partner_id'), say: 'notice.dispatched', module: 'M10', urgency: 'news' },
+  ],
+  'case.delivered': [
+    { to: rel('dentist_id'), say: 'notice.delivered', module: 'M10', urgency: 'action' },
+    { to: rel('partner_id'), say: 'notice.delivered', module: 'M10', urgency: 'news' },
+  ],
+  'case.cancelled': [
+    { to: rel('dentist_id'), say: 'notice.caseCancelled', module: 'M10', urgency: 'action' },
+    { to: rel('partner_id'), say: 'notice.caseCancelled', module: 'M10', urgency: 'action' },
+  ],
+
+  // --- the plan, and the two handovers nobody could see ------------------
+  // The most important notice in the portal. A dentist is in a clinic with
+  // a patient, not in here, and nothing downstream can start until this is
+  // done.
+  'plan.waiting_approval': [
+    { to: rel('dentist_id'), say: 'notice.planWaiting', module: 'M12', urgency: 'action' },
+  ],
+  // Sealed. The partner must now order, and until they do nothing is made
+  // and nobody is told — which is exactly what was happening.
+  'plan.approved': [
+    { to: rel('partner_id'), say: 'notice.planApprovedOrderIt', module: 'M10', urgency: 'action' },
+    { to: rel('planner_id'), say: 'notice.planApproved', module: 'M11', urgency: 'news' },
+  ],
+  // Sent back. The reason is the whole point of the message.
+  'plan.draft': [
+    { to: rel('planner_id'), say: 'notice.planSentBack', module: 'M11', urgency: 'action' },
+    { to: role('planning_lead'), say: 'notice.planSentBack', module: 'M11', urgency: 'news' },
+  ],
+
+  // --- the roster --------------------------------------------------------
+  'dentist.proposed': [
+    { to: role('admin'), say: 'notice.dentistProposed', module: 'M04', urgency: 'action' },
+  ],
+  'dentist.active': [
+    { to: rel('partner_id'), say: 'notice.dentistApproved', module: 'M04', urgency: 'action' },
+  ],
+  'dentist.declined': [
+    { to: rel('partner_id'), say: 'notice.dentistDeclined', module: 'M04', urgency: 'action' },
+    { to: role('sales_program_head'), say: 'notice.dentistDeclined', module: 'M04', urgency: 'news' },
+  ],
+
+  // --- the account -------------------------------------------------------
+  'partner.proposed': [
+    { to: role('admin'), say: 'notice.partnerProposed', module: 'M08', urgency: 'action' },
+  ],
+  'partner.live': [
+    { to: self('_id'), say: 'notice.accountLive', module: 'M04', urgency: 'action' },
+    { to: role('sales_program_head'), say: 'notice.accountLive', module: 'M04', urgency: 'news' },
+  ],
+  'partner.on_hold': [
+    { to: role('sales_program_head'), say: 'notice.accountOnHold', module: 'M08', urgency: 'urgent' },
+  ],
+
+  // --- the floor ---------------------------------------------------------
+  'batch.held': [
+    { to: role('production_head'), say: 'notice.batchHeld', module: 'M14', urgency: 'urgent' },
+    { to: role('factory_head'), say: 'notice.batchHeld', module: 'M14', urgency: 'news' },
+  ],
+  'set.rejected': [
+    // A rejected tray is a remake, and a remake moves a date somebody has
+    // already promised a patient.
+    { to: role('production_head'), say: 'notice.setRejected', module: 'M14', urgency: 'urgent' },
+  ],
+  'print_order.ready_to_pack': [
+    { to: role('dispatch'), say: 'notice.readyToPack', module: 'M20', urgency: 'action' },
+  ],
+  'nonconformance.open': [
+    { to: rel('owner_id'), say: 'notice.ncRaised', module: 'M17', urgency: 'action' },
+    { to: role('production_head'), say: 'notice.ncRaised', module: 'M17', urgency: 'news' },
+  ],
+  'nonconformance.cause_found': [
+    { to: role('production_head'), say: 'notice.ncNeedsAction', module: 'M17', urgency: 'action' },
+  ],
+
+  // --- the courier -------------------------------------------------------
+  'box.in_transit': [
+    { to: rel('partner_id'), say: 'notice.inTransit', module: 'M21', urgency: 'news' },
+  ],
+  // The one courier event worth interrupting somebody for: a patient has an
+  // appointment that now has nothing to fit.
+  'box.returned': [
+    { to: role('dispatch'), say: 'notice.parcelReturned', module: 'M21', urgency: 'urgent' },
+    { to: rel('partner_id'), say: 'notice.parcelReturned', module: 'M21', urgency: 'urgent' },
+  ],
+
+  // --- money -------------------------------------------------------------
+  'invoice.sent': [
+    { to: rel('partner_id'), say: 'notice.invoiceSent', module: 'M23', urgency: 'action' },
+  ],
+  'invoice.overdue': [
+    { to: rel('partner_id'), say: 'notice.invoiceOverdue', module: 'M23', urgency: 'urgent' },
+    { to: role('accounts'), say: 'notice.invoiceOverdue', module: 'M23', urgency: 'news' },
+  ],
+  'payment.receipted': [
+    { to: rel('partner_id'), say: 'notice.paymentReceipted', module: 'M23', urgency: 'news' },
+  ],
+
+  // --- the lead desk -----------------------------------------------------
+  'lead.with_sales': [
+    { to: rel('owner_id'), say: 'notice.leadForYou', module: 'M07', urgency: 'action' },
+  ],
+  'lead.won': [
+    { to: role('sales_program_head'), say: 'notice.leadWon', module: 'M07', urgency: 'news' },
+  ],
+
+  // --- the white-label box -----------------------------------------------
+  'brand_kit.proof': [
+    { to: rel('partner_id'), say: 'notice.proofReady', module: 'M27', urgency: 'action' },
+  ],
+  'brand_kit.approved': [
+    { to: role('admin'), say: 'notice.boxApproved', module: 'M27', urgency: 'news' },
+  ],
+};
+
+/**
+ * The words a notice needs, taken only from fields that may travel.
+ *
+ * Everything not on NOTICE_VARS is dropped here rather than relied upon not
+ * to be referenced. A template asking for a name gets nothing, and the test
+ * refuses the template outright — belt and braces, because this is the one
+ * mistake in the portal that cannot be taken back.
+ */
+export function varsFor(row, extra = {}) {
+  const all = {
+    // Whichever of these the record actually has. A plan carries no `ref` of
+    // its own — its human name is the case it belongs to, which is what a
+    // dentist and a partner both call it — and a notice without a reference
+    // is a message saying something happened to one of your cases.
+    ref: row?.ref ?? row?.number ?? row?.case_ref ?? null,
+    patient_code: row?.patient_code ?? null,
+    waybill: row?.waybill ?? null,
+    courier: row?.courier ?? null,
+    reason: row?.state_reason ?? null,
+    ...extra,
+  };
+
+  const out = {};
+  for (const k of NOTICE_VARS) if (all[k] !== null && all[k] !== undefined) out[k] = all[k];
+  return out;
+}
+
+/**
+ * Every notice a move raises, before recipients are resolved to people.
+ *
+ * Returns `[{ to, say, urgency, channels, vars }]`. Resolving `to` into user
+ * ids needs the database and so belongs in the api package; keeping it out
+ * of here is what lets this be tested without one.
+ */
+export function noticesFor(entity, to, row, extra = {}) {
+  const spec = NOTICES[`${entity}.${to}`] ?? [];
+  if (!spec.length) return [];
+
+  const vars = varsFor(row, extra);
+
+  return spec.map((n) => ({
+    to: n.to,
+    say: n.say,
+    // Which screen *this recipient* should land on, which is not the same
+    // for everybody: a sealed plan sends the partner to their cases to
+    // order it and the planner to their own queue.
+    module: n.module ?? null,
+    urgency: n.urgency,
+    channels: channelsFor(n.urgency),
+    vars,
+    entity,
+    state: to,
+    entity_id: row?._id ?? null,
+    ref: vars.ref ?? null,
+  }));
+}
+
+/** Does this notice reach anybody at all? Used to keep the table honest. */
+export const noticeHolders = (entity, to) =>
+  (NOTICES[`${entity}.${to}`] ?? []).map((n) => n.to);
+
+export { rel as noticeRel, role as noticeRole, self as noticeSelf };

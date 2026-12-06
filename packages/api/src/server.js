@@ -43,6 +43,7 @@ const MODELS = {
   price_lists: ALL_RECORDS.PriceList,
   territories: ALL_RECORDS.Territory,
   tickets: ALL_RECORDS.Ticket,
+  notices: ALL_RECORDS.Notice,
   nonconformances: ALL_RECORDS.NonConformance,
   documents: ALL_RECORDS.ControlledDocument,
   sequences: ALL_RECORDS.Sequence,

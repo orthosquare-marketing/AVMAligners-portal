@@ -17,6 +17,7 @@
 import { sessionRoutes } from './session.js';
 import { userRoutes, roleRoutes, auditRoutes } from './users.js';
 import { homeRoutes } from './home.js';
+import { noticeRoutes } from './notices.js';
 import { partnerRoutes } from './partners.js';
 import { dentistRoutes, patientRoutes } from './people.js';
 import { caseRoutes } from './cases.js';
@@ -46,6 +47,8 @@ export function mountRoutes(app, { session = {} } = {}) {
   app.use('/api/session', sessionRoutes(session));
   app.use('/api/users', userRoutes());
   app.use('/api/home', homeRoutes());
+  // The bell. Every login has one, including those with no module at all.
+  app.use('/api/notices', noticeRoutes());
   app.use('/api/roles', roleRoutes());
   app.use('/api/audit', auditRoutes());
   app.use('/api/partners', partnerRoutes());
@@ -79,7 +82,7 @@ export function mountRoutes(app, { session = {} } = {}) {
 
 /** Every path mounted above, for the test that holds the three callers together. */
 export const MOUNTED = [
-  '/api/session', '/api/users', '/api/home', '/api/roles', '/api/audit',
+  '/api/session', '/api/users', '/api/home', '/api/notices', '/api/roles', '/api/audit',
   '/api/partners', '/api/dentists', '/api/patients', '/api/cases', '/api/files',
   '/api/plans', '/api/price-lists', '/api/leads', '/api/territories',
   '/api/print-orders', '/api/batches', '/api/machines', '/api/quality',

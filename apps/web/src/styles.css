@@ -370,9 +370,105 @@ button.plain:hover:not(:disabled) { background: var(--surface-lift); }
   white-space: nowrap;
 }
 
+/* --- the bell, top right ------------------------------------------------- */
+/* Added 06-12-2026. The portal held 209 state moves and told nobody about
+   any of them; this is where it now does. `margin-left: auto` moves here
+   from .account so the pair sits together at the right. */
+
+.bell { position: relative; margin-left: auto; flex: none; }
+
+.bellbutton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  background: none;
+  border-color: transparent;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.bellbutton:hover { background: var(--hover); border-color: var(--line); }
+.bellglyph { font-size: 17px; line-height: 1; filter: grayscale(1); opacity: 0.75; }
+.bell.open .bellglyph, .bellbutton:hover .bellglyph { filter: none; opacity: 1; }
+
+/* The count. Red, because the whole point of it is to be noticed, and
+   tabular so a two-digit number does not jiggle the glyph. */
+.bell .dot {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.bellmenu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.bellhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.bellmenu ul { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+.bellmenu li { border-bottom: 1px solid var(--line); }
+.bellmenu li:last-child { border-bottom: 0; }
+.bellmenu .pad { padding: 16px 14px; margin: 0; }
+
+.bellmenu .line {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.bellmenu .line:hover { background: var(--hover); }
+.bellmenu .said { display: block; font-size: 13px; line-height: 1.45; }
+.bellmenu .when {
+  display: flex;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.bellmenu .when .ref { font-family: var(--mono, ui-monospace, monospace); }
+
+/* Unread carries a mark down its edge rather than a different background:
+   a read list and an unread list should look like one list, with the new
+   ones pointed at. */
+.bellmenu li.fresh .line { box-shadow: inset 3px 0 0 var(--indigo); }
+.bellmenu li.fresh .said { font-weight: 600; }
+.bellmenu li.urgent .line { box-shadow: inset 3px 0 0 var(--red); }
+.bellmenu li.read .said { color: var(--muted); }
+
 /* --- who is signed in, top right ---------------------------------------- */
 
-.account { position: relative; margin-left: auto; flex: none; }
+.account { position: relative; flex: none; }
 
 .accountbutton {
   display: flex;

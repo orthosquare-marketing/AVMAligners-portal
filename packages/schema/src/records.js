@@ -37,6 +37,16 @@ export const User = model('User', 'users', {
   ...softState('user'),
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  // How to reach them on WhatsApp, and whether they have said we may.
+  //
+  // Added 06-12-2026 with the notice channels. A lead's consent is recorded
+  // with its date, time and method because the DPDP Act asks for it, and a
+  // *dentist* — who most of these messages are for — had no such field at
+  // all. No consent, no WhatsApp: the bell and the email instead. Never
+  // defaulted to true, and `stop` clears it for good.
+  whatsapp: { type: String, default: null },
+  whatsapp_consent_at: { type: Date, default: null },
+  whatsapp_consent_method: { type: String, default: null },
   // Never the password itself, never a temporary password, never a token.
   // A temporary password is returned once in the response that creates the
   // user and is not kept anywhere.
@@ -775,6 +785,47 @@ export const Territory = model('Territory', 'territories', {
   target_paise: paise(),
   period: { type: String, required: true, index: true },
 });
+
+// --- what the portal says to people ---------------------------------------
+//
+// One row per person per thing they were told. Added 06-12-2026; before it
+// the portal held 209 state moves and told nobody about any of them.
+//
+// A record rather than a register, because a notice is read and then marked
+// read — a register row never changes. What was *sent* is a different
+// question and is answered by the audit trail, which records the sending.
+//
+// It carries a key and its variables, not a finished sentence, so the same
+// notice reads in the language the person has chosen whenever they open it —
+// and so that nothing stores a built sentence that could outlive a wording
+// change. `vars` is held to the notice allowlist in rules/notices.js: a
+// reference, a patient code, a count, a waybill, a sum. Never a name.
+
+export const Notice = model('Notice', 'notices', {
+  // Whose it is. Scope keys on this, and on nothing else: see rules/scope.js,
+  // where notices are answered above the role switch so that full access to
+  // the portal is not access to somebody's messages.
+  to_user_id: { type: String, required: true, index: true },
+  say: { type: String, required: true },
+  vars: { type: Schema.Types.Mixed, default: {} },
+  urgency: { type: String, enum: ['news', 'action', 'urgent'], required: true, index: true },
+  // What it is about, so the bell can open the record it names. The
+  // reference, never the id, is what a person reads.
+  entity: { type: String, required: true },
+  entity_id: { type: String, default: null },
+  ref: { type: String, default: null, index: true },
+  module: { type: String, default: null },
+  at: { type: Date, default: Date.now, required: true, index: true },
+  read_at: { type: Date, default: null, index: true },
+  // When each channel actually took it. Null means it was never attempted or
+  // there was no account configured — the difference is in the audit trail.
+  // A failed send is not retried from here: a notice is in the bell whatever
+  // happens to the other two, which is why the bell is always on.
+  emailed_at: { type: Date, default: null },
+  whatsapped_at: { type: Date, default: null },
+}, [
+  [{ to_user_id: 1, read_at: 1, at: -1 }],   // the bell's own query
+]);
 
 // --- support --------------------------------------------------------------
 

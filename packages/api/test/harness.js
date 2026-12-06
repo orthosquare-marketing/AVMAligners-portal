@@ -280,7 +280,7 @@ function mustBeWritable(collection, doc) {
   }
 }
 
-export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
+export function portal({ seed = SEED, outOfPhase, slowFiles = 0, notices } = {}) {
   const store = memoryStore(seed);
   const razorpay = memoryGateway();
   const leegality = memoryLeegality();
@@ -327,6 +327,10 @@ export function portal({ seed = SEED, outOfPhase, slowFiles = 0 } = {}) {
     // it can still run the module end to end. The code and these tests are
     // staying; only the switch is off.
     ...(outOfPhase === undefined ? {} : { outOfPhase }),
+    // The bell is on by default here too, because it needs no account and
+    // a suite that cannot see what the portal told people cannot test it.
+    // A test passes its own channels to stand in for a failure.
+    ...(notices === undefined ? {} : { notices }),
     // Stood in for the signature check. The claims themselves are the real
     // shape the real token carries.
     // A name from USERS stands in for a signed token, so the route tests say

@@ -14,5 +14,6 @@ export * from './rules/timeline.js';
 export * from './rules/parcel.js';
 export * from './rules/search.js';
 export * from './rules/turns.js';
+export * from './rules/notices.js';
 export * from './rules/viewas.js';
 export * from './refs.js';
