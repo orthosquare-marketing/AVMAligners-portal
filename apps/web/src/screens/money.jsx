@@ -22,7 +22,7 @@ import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
 import { canReach, Done, Field, Opened, Refusal, Table, state, useRows, WhoseTurn } from '../common.jsx';
-import { PRODUCTS, PRODUCT_KEYS, UNPRICED_PAISE } from '@avm/core';
+import { PRODUCTS, PRODUCT_KEYS, UNPRICED_PAISE, SETTINGS } from '@avm/core';
 
 /** Moves the invoice lifecycle allows, by role. */
 const CANCEL = {
@@ -807,16 +807,30 @@ function OneInvoice({ invoice, role, me, onChanged, onClose }) {
       {moves.some((m) => m.needsEinvoice) && (
         <div className="step mt">
           <h3>{t('ui.fileIt')}</h3>
-          <p className="hint">{t('ui.einvoiceExplained')}</p>
-          <Field label={t('col.einvoice')} htmlFor="i-einvoice">
-            <input id="i-einvoice" value={einvoice} onChange={(e) => setEinvoice(e.target.value)} />
-          </Field>
+          {/* Only where e-invoicing applies to the billing entity. Below the
+              ₹5 crore threshold there is no number to obtain, and until
+              06-12-2026 the screen demanded one anyway — so nothing could be
+              sent or paid. An empty box with no way to fill it is worse than
+              no box: it reads as our mistake rather than as not applicable. */}
+          {SETTINGS.einvoicing ? (
+            <>
+              <p className="hint">{t('ui.einvoiceExplained')}</p>
+              <Field label={t('col.einvoice')} htmlFor="i-einvoice">
+                <input id="i-einvoice" value={einvoice} onChange={(e) => setEinvoice(e.target.value)} />
+              </Field>
+            </>
+          ) : (
+            <p className="hint">{t('ui.einvoiceNotApplicable')}</p>
+          )}
           <div className="row">
             <button
               type="button"
-              disabled={busy || einvoice.trim().length < 6}
+              disabled={busy || (SETTINGS.einvoicing && einvoice.trim().length < 6)}
               onClick={() => act(
-                () => post(`/invoices/${shown.ref}/file`, { einvoice_number: einvoice.trim() }),
+                () => post(
+                  `/invoices/${shown.ref}/file`,
+                  einvoice.trim() ? { einvoice_number: einvoice.trim() } : {},
+                ),
                 t('ui.invoiceFiled'),
               )}
             >

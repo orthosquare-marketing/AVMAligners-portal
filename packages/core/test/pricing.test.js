@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import {
   ALIGNER, LIST_RATE_PAISE, rateFor, slabsAreSound, priceBlock, alignersFor,
 } from '../src/index.js';
+import * as core from '../src/index.js';
 
 /** A list in the shape the portal now writes: a unit rate and two breaks. */
 const LIST = {
@@ -172,4 +173,33 @@ test('a quantity that is not a whole number of aligners is refused', () => {
   for (const q of [0, -5, 1.5, null, undefined, '100']) {
     assert.equal(rateFor(LIST, ALIGNER, q).ok, false, `${q} was priced`);
   }
+});
+
+// --- the e-invoice gate ----------------------------------------------------
+//
+// Added 06-12-2026, when SETTINGS.einvoicing was decided false: e-invoicing
+// is compulsory only once the billing entity's turnover crosses ₹5 crore, and
+// Gaurav says this one is below it. The portal had demanded the number from
+// every invoice regardless, so no invoice could be sent or paid.
+//
+// A setting that is off takes its guard out of use, and a guard nobody
+// exercises is a guard that has quietly stopped working by the time somebody
+// needs it. These hold both halves: the half that runs today, and the half
+// that runs the day the setting flips.
+
+test('with e-invoicing off, an invoice files with no number', () => {
+  const { GUARDS, SETTINGS } = core;
+  assert.equal(SETTINGS.einvoicing, false, 'the decision of 06-12-2026');
+  assert.equal(GUARDS.einvoice_number({ einvoice_number: null }, {}).ok, true);
+});
+
+test('with e-invoicing on, the number is demanded again', () => {
+  const { GUARDS } = core;
+  const no = GUARDS.einvoice_number({ einvoice_number: null }, { einvoicing: true });
+  assert.equal(no.ok, false);
+  assert.match(no.reason, /no e-invoice number/);
+  assert.equal(
+    GUARDS.einvoice_number({ einvoice_number: '112026000441' }, { einvoicing: true }).ok,
+    true,
+  );
 });

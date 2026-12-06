@@ -1363,6 +1363,32 @@ export const SETTINGS = {
   // decision and the day it changes should be a settings change.
   signing_fee_borne_by: 'partner',   // 'partner' | 'us'
 
+  /**
+   * Whether an invoice must carry a government e-invoice number (an IRN)
+   * before it can be filed and sent.
+   *
+   * Decided false, 06-12-2026. Gaurav: "No, no, we are not above 5 crores."
+   * E-invoicing is compulsory for business-to-business invoices once the
+   * billing entity's annual turnover crosses ₹5 crore, and it is a property
+   * of the entity, not of the invoice — a small invoice from a large firm
+   * needs one and a large invoice from a small firm does not. So this is one
+   * setting for the whole portal and not a field on an invoice.
+   *
+   * Until today the portal demanded the number anyway, which meant **no
+   * invoice could be sent or paid at all** without somebody first typing a
+   * number the entity has no way to obtain. That was the gate that stopped
+   * the test payment.
+   *
+   * It is held here rather than deleted, because the day turnover crosses the
+   * threshold this flips back to true and the gate returns with it. A number
+   * entered while this is false is still kept on the invoice.
+   *
+   * Gaurav is confirming the entity and its turnover with his CA. This is a
+   * tax matter and I am not a tax adviser: the figure above is the threshold
+   * as I understand it, not advice.
+   */
+  einvoicing: false,                 // true once turnover crosses ₹5 crore
+
   // Not decided — see docs/handover/11-decisions-log.md
   credit_limit_default: null,       // D01
   discount_limit_sales_head: null,  // D02

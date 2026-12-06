@@ -119,25 +119,48 @@ test('no due date is invented while the payment terms are undecided', async () =
   assert.match(body.note, /neither this partner's terms nor a house default/);
 });
 
-test('an invoice is not filed without an e-invoice number', async () => {
+// Until 06-12-2026 this test asserted the opposite: that an invoice could
+// not be filed without an e-invoice number. That demand applied to every
+// invoice, and the entity that issues them is below the ₹5 crore threshold
+// where e-invoicing begins, so there was no number to obtain and **nothing
+// could be sent or paid**. Gaurav: "No, no, we are not above 5 crores."
+//
+// SETTINGS.einvoicing now carries that decision. The guard's demanding half
+// is proved in packages/core/test/guards.test.js by passing the flag, so
+// flipping the setting the day turnover crosses the threshold restores a gate
+// that is known to work rather than one nobody has fired since.
+test('an invoice files with no e-invoice number, because e-invoicing does not apply to us', async () => {
   const { app } = seed();
   const { body } = await raise(app);
   const r = await call(app, 'POST', `/api/invoices/${body.ref}/state`, {
     as: 'accounts', body: { to: 'filed' },
   });
-  assert.equal(r.status, 409);
-  assert.match(r.body.error, /no e-invoice number/);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'filed');
 });
 
-test('filing by hand is allowed and says why it is by hand', async () => {
+test('filing says it goes out as an ordinary GST tax invoice', async () => {
+  const { app } = seed();
+  const { body } = await raise(app);
+  const r = await call(app, 'POST', `/api/invoices/${body.ref}/file`, {
+    as: 'accounts', body: {},
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'filed');
+  assert.match(r.body.note, /ordinary GST tax invoice/);
+});
+
+test('a number entered anyway is kept on the invoice', async () => {
+  // Somebody may obtain one voluntarily, or the entity may cross the
+  // threshold mid-year. Accepting it and dropping it would be worse than
+  // refusing it.
   const { app } = seed();
   const { body } = await raise(app);
   const r = await call(app, 'POST', `/api/invoices/${body.ref}/file`, {
     as: 'accounts', body: { einvoice_number: '112026000441' },
   });
   assert.equal(r.status, 200);
-  assert.equal(r.body.state, 'filed');
-  assert.match(r.body.note, /decision D02/);
+  assert.equal(r.body.einvoice_number, '112026000441');
 });
 
 test('a cancelled invoice names its replacement', async () => {
