@@ -381,7 +381,18 @@ function MyAccount({ account, canSeeDentists, drill }) {
           <dt>{t('col.supply')}</dt>
           <dd>{account.supply_type_default ? t(`ui.${account.supply_type_default}Supply`, account.supply_type_default) : '—'}</dd>
         </div>
-        <div><dt>{t('col.credit_limit')}</dt><dd>{rupees(account.credit_limit_paise)}</dd></div>
+        {/* Nil for everybody, by a decision of 05-12-2026 — see
+            rules/credit.js. Said as the arrangement rather than as a bare
+            ₹0, because a partner reading a zero against "credit limit"
+            will wonder whether theirs was refused. */}
+        <div>
+          <dt>{t('col.credit_limit')}</dt>
+          <dd>
+            {account.credit_limit_paise
+              ? rupees(account.credit_limit_paise)
+              : <span className="hint">{t('ui.paidBeforeShipping')}</span>}
+          </dd>
+        </div>
         <div>
           <dt>{t('ui.paymentTerms')}</dt>
           <dd>

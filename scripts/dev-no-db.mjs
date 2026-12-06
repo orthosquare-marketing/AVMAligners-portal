@@ -204,10 +204,10 @@ const store = memoryStore({
   partners: [
     { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies', type: 'distributor', territory: 'south', city: 'Chennai', state: 'live',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '33AAAAA0000A1Z5', esigns: signedPapers('p-coastal', ['agreement', 'nda']),
-      credit_limit_paise: 50000000, created_at: new Date('2026-10-02'), created_by: 'u-06' },
+      credit_limit_paise: 0, created_at: new Date('2026-10-02'), created_by: 'u-06' },
     { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental', type: 'distributor', territory: 'north', city: 'Delhi', state: 'live',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '07DDDDD0000D1Z5', esigns: signedPapers('p-northline', ['agreement', 'nda']),
-      credit_limit_paise: 30000000, created_at: new Date('2026-10-01'), created_by: 'u-06' },
+      credit_limit_paise: 0, created_at: new Date('2026-10-01'), created_by: 'u-06' },
     { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', type: 'oem', box_level: 'custom', territory: 'West', city: 'Pune', state: 'in_onboarding',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', esigns: signedPapers('p-dentique', ['agreement']),
       credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },

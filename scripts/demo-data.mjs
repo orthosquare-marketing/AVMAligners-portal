@@ -991,7 +991,14 @@ const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, te
   name, city, territory, type,
   box_level: boxLevel,
   supply_type_default: supply,
-  credit_limit_paise: rupees(500000),
+  // Nil, as decided on 05-12-2026 and recorded in rules/credit.js: no
+  // rupee credit is extended to any distributor, however large. The sample
+  // data gave every partner ₹5,00,000, which the partner's own account
+  // page then stated back to them as a fact about their account.
+  //
+  // Aligner credit is the opposite arrangement — money in first, goods
+  // drawn down after — and the two must not be confused on a screen.
+  credit_limit_paise: 0,
   gstin: `27DEMO${1000 + i}A1Z5`,
   reviewed_by: MARK,
   reviewed_at: day(100),
