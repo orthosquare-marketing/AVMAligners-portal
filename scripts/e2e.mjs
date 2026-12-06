@@ -681,7 +681,7 @@ check('another user cannot see the purchase orders', poUnseen.status === 401, po
 // made before it does. These are the refusals that keep that order.
 
 const noCase = await call('POST', '/boxes', {
-  token, body: { case_id: 'does-not-exist', set_from: 1, set_to: 10, packaging_type: 'carton' },
+  token, body: { case_id: 'does-not-exist', set_from: 1, set_to: 10, packaging_type: 'standard' },
 });
 check('a box cannot be started against a case that does not exist',
   noCase.status === 400, noCase.data);

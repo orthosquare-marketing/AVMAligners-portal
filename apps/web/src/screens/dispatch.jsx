@@ -16,6 +16,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
+import { PACKAGING, PACKAGING_TYPES } from '@avm/core';
 import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Moves the box lifecycle allows, by role, with what each one needs. */
@@ -143,7 +144,7 @@ export function Boxes({ me }) {
 /** Starting a box against a case. */
 function StartBox({ onDone, onCancel }) {
   const cases = useRows('/cases?limit=200');
-  const [form, setForm] = useState({ case_id: '', set_from: '', set_to: '', packaging_type: 'carton' });
+  const [form, setForm] = useState({ case_id: '', set_from: '', set_to: '', packaging_type: 'standard' });
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -163,7 +164,7 @@ function StartBox({ onDone, onCancel }) {
             case_id: String(form.case_id),
             set_from: Number(form.set_from),
             set_to: Number(form.set_to),
-            packaging_type: form.packaging_type.trim(),
+            packaging_type: form.packaging_type,
           });
           onDone(`${out.ref ?? ''} ${t('ui.boxStarted')}`.trim());
         } catch (err) {
@@ -194,8 +195,15 @@ function StartBox({ onDone, onCancel }) {
         <Field label={t('ui.setTo')} htmlFor="b-to">
           <input id="b-to" type="number" min="1" step="1" required value={form.set_to} onChange={set('set_to')} />
         </Field>
+        {/* Chosen, not typed. It was a free-text box, and the sample data
+            already held 'carton' and 'standard' for the same thing. The
+            courier's freight is priced on the size behind this choice. */}
         <Field label={t('col.packaging')} htmlFor="b-packaging">
-          <input id="b-packaging" required value={form.packaging_type} onChange={set('packaging_type')} />
+          <select id="b-packaging" required value={form.packaging_type} onChange={set('packaging_type')}>
+            {PACKAGING_TYPES.map((k) => (
+              <option key={k} value={k}>{PACKAGING[k].name}</option>
+            ))}
+          </select>
         </Field>
       </div>
 

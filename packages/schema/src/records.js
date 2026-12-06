@@ -15,7 +15,7 @@ import mongoose from 'mongoose';
 import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
-  IPR_INTENTS, ATTACHMENT_INTENTS,
+  IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -169,6 +169,18 @@ export const Dentist = model('Dentist', 'dentists', {
   years_of_practice: { type: Number, default: null },
   city: { type: String },
   pin_code: { type: String, default: null, index: true },
+  // Where the parcel goes. Gaurav's decision of 06-12-2026 is that the
+  // treating dentist receives the aligners, not the channel partner, so the
+  // clinic is a delivery address and a courier needs a state for it.
+  // Chosen from the spine's list rather than typed: a courier matches on
+  // the string, and "Orissa" is not a state any of them have.
+  //
+  // `clinic_state`, not `state`: every record here already has a `state`,
+  // which is where it stands in its lifecycle. Calling this one `state` as
+  // well quietly replaced that field — a dentist's lifecycle narrowed to
+  // the 36 states of India and five tests went red at once, which is the
+  // cheap version of finding out.
+  clinic_state: { type: String, enum: [...STATES, null], default: null, index: true },
   // Their own consent to us holding their details, with the time it was
   // given. The same rule as a lead: a tick with no time is not a record.
   consent: { type: Boolean, default: false },
@@ -664,7 +676,12 @@ export const Box = model('Box', 'boxes', {
   ref: { type: String, required: true, unique: true },
   set_from: { type: Number, required: true },
   set_to: { type: Number, required: true },
-  packaging_type: { type: String, required: true },
+  // One of the spine's box types, not free text. It was free text, and the
+  // sample data already held 'carton' and 'standard' for the same thing.
+  // The dimensions hang off the type (see PACKAGING), because a courier
+  // prices the freight on them and typing them per parcel is three more
+  // numbers to get wrong.
+  packaging_type: { type: String, enum: PACKAGING_TYPES, required: true },
   // Which version of the partner's brand this box was printed from, on a
   // white-label account. The version and not a copy of the artwork: a
   // reprint six months later would otherwise quietly use the current kit,

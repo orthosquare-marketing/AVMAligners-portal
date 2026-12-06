@@ -876,6 +876,65 @@ export const LIFECYCLES = {
 // bytes' own signature as well, because a content type in a request header
 // is a claim by whoever is uploading.
 
+// ---------------------------------------------------------------------------
+// States of India, and what a parcel is packed in
+// ---------------------------------------------------------------------------
+// Added 06-12-2026, scoping Shiprocket. Both are here rather than in a route
+// for the same reason everything else is: a list that lives in two places
+// becomes two different lists.
+
+/**
+ * The 28 states and 8 union territories, as a courier expects to see them.
+ *
+ * A dentist's clinic is where the aligners go — Gaurav's decision of
+ * 06-12-2026, that the treating dentist receives the parcel and not the
+ * channel partner. A parcel needs a state, and a state derived from a pin
+ * code is a guess about a real door. So it is a field, and this is the list
+ * it is chosen from.
+ *
+ * Spelt as the Post Office and the couriers spell them. Not a place for
+ * "Orissa" or "Pondicherry": a courier's system matches on these strings.
+ */
+export const STATES = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
+  'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka',
+  'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya',
+  'Mizoram', 'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim',
+  'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand',
+  'West Bengal',
+  'Andaman and Nicobar Islands', 'Chandigarh',
+  'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir',
+  'Ladakh', 'Lakshadweep', 'Puducherry',
+];
+
+/**
+ * What a case is packed in, and how big that is.
+ *
+ * `packaging_type` was a free-text string, and the sample data already held
+ * two spellings of the same thing — 'carton' in one place and 'standard' in
+ * another. Nobody noticed, because nothing compared them.
+ *
+ * The dimensions matter now: a courier refuses a booking without length,
+ * breadth and height, and the freight is priced on them. So they are a
+ * property of the box type rather than something typed per parcel — the
+ * floor picks a box and the numbers follow.
+ *
+ * **The numbers are not set.** They are the real outside measurements of
+ * the real boxes, and a guess here is a wrong freight charge on every
+ * parcel for ever. Manthan measures them; until he does, the portal says
+ * which box is missing its size rather than inventing one.
+ */
+export const PACKAGING = {
+  pouch:    { name: 'Pouch',        note: 'A few trays, for a phased supply.',  cm: null },
+  standard: { name: 'Standard box', note: 'A full set.',                        cm: null },
+  kit:      { name: 'Starter kit',  note: 'A full set with the starter kit.',   cm: null },
+};
+
+export const PACKAGING_TYPES = Object.keys(PACKAGING);
+
+/** The box types nobody has measured yet. Empty when Manthan has been round. */
+export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
+
 export const FILE_KINDS = {
   record: {
     name: 'Patient record',

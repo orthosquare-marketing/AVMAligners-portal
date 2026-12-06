@@ -11,5 +11,6 @@ export * from './rules/guards.js';
 export * from './rules/onboarding.js';
 export * from './rules/lifecycle.js';
 export * from './rules/timeline.js';
+export * from './rules/parcel.js';
 export * from './rules/viewas.js';
 export * from './refs.js';

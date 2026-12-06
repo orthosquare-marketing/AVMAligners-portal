@@ -233,7 +233,8 @@ const store = memoryStore({
       registration_number: 'TN-1234', state_council: 'Tamil Nadu',
       mobile: '+91 90000 10001', email: 'a.rao@example.com',
       registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
-      clinic: 'ClearCoast Dental', city: 'Chennai', pin_code: '600001',
+      clinic: 'ClearCoast Dental', clinic_address: '4 Mount Road, Guindy',
+      city: 'Chennai', clinic_state: 'Tamil Nadu', pin_code: '600001',
       consent: true, consent_at: new Date('2026-11-01'),
       state: 'active', user_id: 'u-22',
       created_at: new Date(), created_by: 'u-07' },
@@ -241,13 +242,17 @@ const store = memoryStore({
       registration_number: 'TN-4471', state_council: 'Tamil Nadu',
       mobile: '+91 90000 10002', email: 's.menon@example.com',
       registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
-      clinic: 'Dentique', city: 'Coimbatore', pin_code: '641001',
+      clinic: 'Dentique', clinic_address: '18 Avinashi Road, Peelamedu',
+      city: 'Coimbatore', clinic_state: 'Tamil Nadu', pin_code: '641001',
       consent: true, consent_at: new Date('2026-11-01'),
       state: 'inactive', created_at: new Date(), created_by: 'u-07' },
     { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
       registration_number: 'DL-7781', state_council: 'Delhi',
       mobile: '+91 90000 10009', email: 'b.singh@example.com',
       registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
+      // No state and no clinic address on this one, on purpose: it is the
+      // dentist a parcel cannot be addressed to, and the refusal should be
+      // something a person can walk into rather than only a test.
       clinic: 'Northline Clinic', city: 'Delhi', pin_code: '110001',
       consent: true, consent_at: new Date('2026-11-01'),
       state: 'active', created_at: new Date(), created_by: 'u-08' },

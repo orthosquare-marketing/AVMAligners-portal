@@ -28,7 +28,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef, setRef, LOGINS, OUT_OF_PHASE } from '@avm/core';
+import { makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress } from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
 import { hashPassword } from '@avm/api/src/auth.js';
@@ -355,6 +355,21 @@ async function tallies(built = null) {
   }
   for (const pt of patients) {
     if (!P.has(String(pt.partner_id))) wrong.push(`a patient's partner does not exist`);
+  }
+
+  // An active dentist can be sent a parcel.
+  //
+  // Added 06-12-2026, with Gaurav's decision that the treating dentist
+  // receives the aligners. The address is no longer a record of where
+  // somebody practises — it is where a box goes — and a clinic with no
+  // state or a four-digit pin code is a parcel that cannot be booked. The
+  // dispatch bench is the worst place to find that out, so it is found
+  // here instead.
+  for (const d of dentists.filter((x) => x.state === 'active')) {
+    const where = deliveryAddress(d);
+    if (!where.ok) {
+      wrong.push(`${d.ref ?? d.name}: a parcel cannot be addressed to this clinic (no ${where.missing.join(', no ')})`);
+    }
   }
 
   // A plan belongs to exactly one case, and a case that has been planned
@@ -903,6 +918,11 @@ const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
       ? null
       : `${partner.name} — ${['Andheri', 'Bandra', 'Koramangala', 'Adyar', 'Rohini'][i % 5]}`,
     city: partner.city,
+    // The clinic is the delivery address now (06-12-2026), so the state and
+    // a street line are not optional colour — a courier refuses without
+    // them. Paired with the pin code so the two agree.
+    clinic_address: `${12 + i} ${['Link Road', 'Hill Road', 'Residency Road', 'Besant Avenue', 'Sector 7'][i % 5]}`,
+    clinic_state: ['Maharashtra', 'Maharashtra', 'Karnataka', 'Tamil Nadu', 'Delhi'][i % 5],
     pin_code: ['400053', '400050', '560034', '600020', '110085'][i % 5],
     consent: true,
     consent_at: day(101),
@@ -1406,7 +1426,7 @@ const boxes = await add(ALL_RECORDS.Box, shipped.map((c, i) => {
     case_id: String(c._id),
     set_from: 1,
     set_to: 10,
-    packaging_type: 'retail',
+    packaging_type: 'standard',
     weight_grams: 240 + i * 10,
     ...lived(c.state === 'dispatched' ? 'in_transit' : 'delivered', at), ...stamp(at),
   };
