@@ -21,7 +21,7 @@ import mongoose from 'mongoose';
 
 import { retentionDue, SETTINGS, move } from '@avm/core';
 import { ALL_RECORDS, registersOn } from '@avm/schema';
-import { gridFiles } from '../packages/api/src/files.js';
+import { filesFromEnv } from '../packages/api/src/files.js';
 
 const check = process.argv.includes('--check');
 const now = new Date();
@@ -33,7 +33,12 @@ if (!url) {
 }
 
 await mongoose.connect(url);
-const files = gridFiles();
+// The same store the portal writes with, chosen the same way. Hard-wiring
+// GridFS here would have left the sweep marking records expired while the
+// bytes it was meant to delete sat in S3 for ever — the whole point of the
+// retention promise, quietly not kept.
+const files = filesFromEnv();
+console.log(`  Bytes in ${files.kind}${files.kind === 's3' ? ` (${files.bucket}, ${files.region})` : ''}\n`);
 const File = ALL_RECORDS.FileRecord;
 // The registers live in their own database, reached the same way the portal
 // reaches them. R01 is the audit trail.
