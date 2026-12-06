@@ -30,7 +30,9 @@
 
 import { Router } from 'express';
 
-import { can, scopedQuery, isDenied, LEAD_SOURCES, TURNS, waitingFor } from '@avm/core';
+import {
+  can, scopedQuery, isDenied, levelFor, LEAD_SOURCES, TURNS, waitingFor,
+} from '@avm/core';
 
 /**
  * The collection behind each lifecycle that carries turns.
@@ -187,6 +189,14 @@ export function homeRoutes() {
       if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
       const u = req.user;
       const mayRead = (area) => can(u, area, 'read').ok;
+      // Whether this seat actually has the screen, not merely read access to
+      // the area behind it. Added 07-12-2026: Accounts holds dispatch at
+      // read level for the charges that reach an invoice, so the new box
+      // and parcel tiles appeared on the accountant's home — two figures
+      // about somebody else's day, on the seat Gaurav had just asked to
+      // clear of other people's work. A tile you cannot open a screen about
+      // is the same redundancy one step earlier.
+      const hasScreen = (key) => levelFor(u, key).level > 0;
 
       const range = rangeFrom(req.query);
       const inRange = { $gte: range.from, $lte: range.to };
@@ -345,6 +355,128 @@ export function homeRoutes() {
             });
           }
         }
+      }
+
+      // ---- the money ------------------------------------------------------
+      //
+      // Added 07-12-2026. There was no money block at all: the home screen
+      // covered access, partners, cases and leads and nothing else, so the
+      // accountant opened a dashboard with no money on it and the channel
+      // partner one with nothing they owed. Gaurav, on the accountant's
+      // seat: "you want accountant to see the money, and that is what your
+      // primary task should be."
+      //
+      // Scope does the rest. The same block counts the whole book for
+      // Accounts and one account's own for a partner, because every row
+      // below has been through `scopedQuery` — one block, two dashboards,
+      // and no second copy to keep in step.
+      const invoices = await rowsOf('invoices');
+      if (invoices && mayRead('money') && hasScreen('M22')) {
+        const owed = (i) => Math.max(0, (i.total_paise ?? 0) - (i.paid_paise ?? 0));
+        const open = invoices.filter((i) => !['paid', 'cancelled'].includes(i.state));
+        const outstandingPaise = open.reduce((sum, i) => sum + owed(i), 0);
+        const overdue = open.filter((i) => i.state === 'overdue'
+          || (i.due_date && new Date(i.due_date) < range.to));
+
+        now.push({ key: 'moneyOutstanding', value: outstandingPaise, unit: 'paise' });
+        now.push({ key: 'invoicesOpen', value: open.length });
+        now.push({
+          key: 'moneyOverdue',
+          value: overdue.reduce((sum, i) => sum + owed(i), 0),
+          unit: 'paise',
+          tone: overdue.length ? 'warn' : undefined,
+        });
+
+        const raisedIn = invoices.filter(
+          (i) => i.created_at >= range.from && i.created_at <= range.to);
+        period.push({ key: 'invoicesRaised', value: raisedIn.length });
+        period.push({
+          key: 'invoicedValue',
+          value: raisedIn.reduce((sum, i) => sum + (i.total_paise ?? 0), 0),
+          unit: 'paise',
+        });
+
+        charts.push({ key: 'invoicesByState', kind: 'bar', rows: byField(invoices, 'state'), labels: 'state' });
+
+        // The oldest unpaid ones, named, because "₹4,13,000 outstanding" is
+        // a number and "INV-2026-0441, 29 days" is something to do today.
+        const oldest = [...open].sort(
+          (a, b) => new Date(a.created_at) - new Date(b.created_at)).slice(0, 6);
+        if (oldest.length) {
+          blocks.push({
+            key: 'oldestUnpaid',
+            rows: oldest.map((i) => ({
+              ref: i.ref,
+              name: i.ref,
+              value: owed(i),
+              unit: 'paise',
+              days: Math.max(0, Math.round((Date.now() - new Date(i.created_at)) / 86400000)),
+            })),
+            more: Math.max(0, open.length - oldest.length),
+          });
+        }
+      }
+
+      // What was actually collected, which is the figure an accountant is
+      // asked for and the one a partner checks against their own bank.
+      const receipts = await rowsOf('payments');
+      if (receipts && mayRead('money') && hasScreen('M22')) {
+        const inRangeReceipts = receipts.filter(
+          (p) => p.created_at >= range.from && p.created_at <= range.to);
+        period.push({
+          key: 'moneyCollected',
+          value: inRangeReceipts.reduce((sum, p) => sum + (p.amount_paise ?? 0), 0),
+          unit: 'paise',
+        });
+        charts.push({
+          key: 'collectedOverTime',
+          kind: 'line',
+          ...overTime(inRangeReceipts, 'created_at', range),
+        });
+
+        // A payment that reached the bank and found no invoice is the one
+        // thing in the money that nobody is told about by any other screen.
+        const unmatched = receipts.filter((p) => !p.invoice_id && p.state !== 'reversed');
+        if (unmatched.length) {
+          waiting.push({ key: 'paymentsUnmatched', count: unmatched.length, module: 'M22', tone: 'warn' });
+        }
+      }
+
+      // ---- dispatch --------------------------------------------------------
+      //
+      // Also new on 07-12-2026, and the reason a dispatcher's home said
+      // nothing at all: there was no block for the area their whole day is
+      // in. Four screens' worth of menu and an empty dashboard above it.
+      const boxes = await rowsOf('boxes');
+      if (boxes && mayRead('dispatch') && hasScreen('M20')) {
+        now.push({ key: 'boxesBuilding', value: boxes.filter((b) => b.state === 'building').length });
+        now.push({ key: 'boxesClosed', value: boxes.filter((b) => b.state === 'closed').length });
+        period.push({
+          key: 'boxesHandedOver',
+          value: boxes.filter((b) => b.state === 'handed_over'
+            && b.updated_at >= range.from && b.updated_at <= range.to).length,
+        });
+        charts.push({ key: 'boxesByState', kind: 'bar', rows: byField(boxes, 'state'), labels: 'state' });
+
+        // A box being built with no photograph on it cannot be closed, and
+        // the dispatcher finds that out by pressing a disabled button. Here
+        // it is before they go looking.
+        const noPhoto = boxes.filter((b) => b.state === 'building' && !b.pack_photo);
+        if (noPhoto.length) {
+          waiting.push({ key: 'boxesNoPhoto', count: noPhoto.length, module: 'M20' });
+        }
+      }
+
+      const consignments = await rowsOf('consignments');
+      if (consignments && mayRead('dispatch') && hasScreen('M21')) {
+        const out = consignments.filter((c) => !['delivered', 'returned', 'lost'].includes(c.state));
+        now.push({ key: 'consignmentsOut', value: out.length });
+        period.push({
+          key: 'consignmentsDelivered',
+          value: consignments.filter((c) => c.state === 'delivered'
+            && c.updated_at >= range.from && c.updated_at <= range.to).length,
+        });
+        charts.push({ key: 'consignmentsByState', kind: 'bar', rows: byField(consignments, 'state'), labels: 'state' });
       }
 
       // ---- leads ---------------------------------------------------------
