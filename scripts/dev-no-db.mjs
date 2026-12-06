@@ -15,7 +15,20 @@ import { Readable } from 'node:stream';
 import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
-import { seqKey, REFS } from '../packages/core/src/index.js';
+import {
+  seqKey, REFS, ALIGNER, PRODUCT_KEYS, UNPRICED_PAISE,
+} from '../packages/core/src/index.js';
+
+/**
+ * One rate per product: ₹700 for an aligner, ₹1 for everything Gaurav has
+ * not priced. The same shape scripts/demo-data.mjs writes, so what a walk
+ * sees on the dev portal is what Accounts sees on the real one.
+ */
+const devRates = () => PRODUCT_KEYS.map((product) => ({
+  product,
+  rate_paise: product === ALIGNER ? 70000 : UNPRICED_PAISE,
+  slabs: [],
+}));
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 import { memoryFiles } from '../packages/api/src/files.js';
 import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF, SAMPLE_RECORD_JPG } from './sample-files.mjs';
@@ -369,32 +382,36 @@ const store = memoryStore({
       desk: 'sales', sourced_by: 'u-06', sourced_desk: 'sales',
       created_at: new Date('2026-11-24'), created_by: 'u-06' },
   ],
+  // Every product on every list, which is how the portal now writes them.
+  //
+  // Two faults lived here until 06-12-2026. The aligner said ₹18,500 — a
+  // whole case wearing the name of a unit, so a hundred aligners billed
+  // ₹18.5 lakh instead of ₹70,000. And the quantity breaks and the OEM
+  // premium (₹675, ₹650, ₹725, ₹765) were figures I invented to make the
+  // fixture look real; nobody had agreed any of them. An invented number
+  // that looks decided is how the first fault survived, so both are gone.
+  //
+  // ₹700 is Gaurav's figure. Everything else sits at UNPRICED_PAISE (₹1)
+  // and the screen says "Not priced yet". No slabs until he sets them.
   price_lists: [
-    // One aligner is one arch: ₹700, less by quantity. These said ₹18,500
-    // for one "aligner" until 06-12-2026 — a whole case wearing the name of
-    // a unit.
-    { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',
+    { _id: 'prl-1', name: 'Distributor — full supply 2026', customer_type: 'distributor',
       supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-      rates: [
-        { product: 'aligner', rate_paise: 70000,
-          slabs: [{ from: 100, rate_paise: 67500 }, { from: 500, rate_paise: 65000 }] },
-        { product: 'retainer', rate_paise: 325000 },
-      ],
+      rates: devRates(),
       approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
-    { _id: 'prl-2', name: 'Distributor full 2026-12', customer_type: 'distributor',
+    { _id: 'prl-2', name: 'Distributor — full supply 2026 (revised)', customer_type: 'distributor',
       supply_type: 'full', state: 'draft', in_force_from: new Date('2026-12-01'),
-      rates: [{ product: 'aligner', rate_paise: 72500,
-        slabs: [{ from: 100, rate_paise: 70000 }, { from: 500, rate_paise: 67500 }] }],
+      rates: devRates(),
       created_at: new Date('2026-11-25'), created_by: 'u-18' },
-    // A white-label partner buys the same aligners in their own box.
-    { _id: 'prl-4', name: 'OEM full 2026-10', customer_type: 'oem',
+    // A white-label partner buys the same aligners in their own box. At the
+    // same rate: whether OEM pays a premium is a commercial decision nobody
+    // has taken, and inventing one here would be taking it.
+    { _id: 'prl-4', name: 'OEM — full supply 2026', customer_type: 'oem',
       supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-      rates: [{ product: 'aligner', rate_paise: 74000,
-        slabs: [{ from: 100, rate_paise: 71500 }, { from: 500, rate_paise: 69000 }] }],
+      rates: devRates(),
       approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
-    { _id: 'prl-3', name: 'OEM phased 2026-07', customer_type: 'oem',
+    { _id: 'prl-3', name: 'OEM — phased supply 2026 (superseded)', customer_type: 'oem',
       supply_type: 'phased', state: 'superseded', in_force_from: new Date('2026-07-01'),
-      rates: [{ product: 'aligner', rate_paise: 76500 }], superseded_by: 'prl-4',
+      rates: devRates(), superseded_by: 'prl-4',
       created_at: new Date('2026-06-20'), created_by: 'u-18' },
   ],
   territories: [
@@ -597,16 +614,20 @@ const store = memoryStore({
   // partner had already paid for in their block — the same trays billed
   // twice.
   //
-  // 200 at the ₹675 slab: ₹1,35,000 and ₹1,59,300 with GST.
-  // 500 at the ₹650 slab: ₹3,25,000 and ₹3,83,500 with GST.
+  // At ₹700 an aligner, flat — the quantity breaks these used (₹675 and
+  // ₹650) were figures I invented, not ones Gaurav set, and a made-up rate
+  // on a sample invoice is read as the real rate by whoever reads it next.
+  //
+  // 200 aligners: ₹1,40,000 and ₹1,65,200 with GST at 18%.
+  // 500 aligners: ₹3,50,000 and ₹4,13,000 with GST at 18%.
   invoices: [
     { _id: 'inv-1', ref: 'INV-2026-0438', partner_id: 'p-coastal',
-      einvoice_number: '112026000438', total_paise: 15930000,
-      tax_paise: 2430000, paid_paise: 15930000, state: 'paid',
+      einvoice_number: '112026000438', total_paise: 16520000,
+      tax_paise: 2520000, paid_paise: 16520000, state: 'paid',
       created_at: new Date('2026-11-20'), created_by: 'u-18' },
     { _id: 'inv-2', ref: 'INV-2026-0441', partner_id: 'p-coastal',
-      einvoice_number: null, total_paise: 38350000,
-      tax_paise: 5850000, paid_paise: 0, state: 'raised',
+      einvoice_number: null, total_paise: 41300000,
+      tax_paise: 6300000, paid_paise: 0, state: 'raised',
       created_at: new Date('2026-11-29'), created_by: 'u-18' },
   ],
   // A block is bought against the account, so the line names no case.
@@ -614,15 +635,15 @@ const store = memoryStore({
     { _id: 'il-1', at: new Date('2026-11-20'), invoice_ref: 'INV-2026-0438',
       partner_id: 'p-coastal', case_ref: null, product: 'aligner',
       description: '200 aligners',
-      quantity: 200, rate_paise: 67500, discount_paise: 0, tax_rate: 18,
-      tax_paise: 2430000, amount_paise: 15930000, price_list_id: 'prl-1',
+      quantity: 200, rate_paise: 70000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 2520000, amount_paise: 16520000, price_list_id: 'prl-1',
       price_list_in_force_from: new Date('2026-10-01'),
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
     { _id: 'il-2', at: new Date('2026-11-29'), invoice_ref: 'INV-2026-0441',
       partner_id: 'p-coastal', case_ref: null, product: 'aligner',
       description: '500 aligners',
-      quantity: 500, rate_paise: 65000, discount_paise: 0, tax_rate: 18,
-      tax_paise: 5850000, amount_paise: 38350000, price_list_id: 'prl-1',
+      quantity: 500, rate_paise: 70000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 6300000, amount_paise: 41300000, price_list_id: 'prl-1',
       price_list_in_force_from: new Date('2026-10-01'),
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
   ],
@@ -637,13 +658,13 @@ const store = memoryStore({
   // round number somebody typed.
   aligner_credits: [
     { _id: 'ac-1', at: new Date('2026-11-20'), credit_ref: 'AC-2026-00001',
-      partner_id: 'p-coastal', kind: 'purchased', aligners: 200, rate_paise: 67500,
+      partner_id: 'p-coastal', kind: 'purchased', aligners: 200, rate_paise: 70000,
       invoice_ref: 'INV-2026-0438', case_ref: null, arch: null,
       set_from: null, set_to: null, reason: null,
       actor_id: 'u-18', actor_role: 'accounts', actor_name: 'Accounts',
       created_by: 'u-18', release: '0.1.0-dev' },
     { _id: 'ac-2', at: new Date('2026-11-29'), credit_ref: 'AC-2026-00002',
-      partner_id: 'p-coastal', kind: 'purchased', aligners: 500, rate_paise: 65000,
+      partner_id: 'p-coastal', kind: 'purchased', aligners: 500, rate_paise: 70000,
       invoice_ref: 'INV-2026-0441', case_ref: null, arch: null,
       set_from: null, set_to: null, reason: null,
       actor_id: 'u-18', actor_role: 'accounts', actor_name: 'Accounts',
@@ -659,12 +680,12 @@ const store = memoryStore({
   receipts: [
     { _id: 'rc-1', at: new Date('2026-11-25'), receipt_ref: 'RCP-2026-0012',
       partner_id: 'p-coastal', method: 'neft', bank_reference: 'NEFT88120',
-      amount_paise: 15930000, matched_to: ['INV-2026-0438'],
+      amount_paise: 16520000, matched_to: ['INV-2026-0438'],
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
   ],
   payments: [
     { _id: 'pm-1', partner_id: 'p-coastal', method: 'neft', reference: 'NEFT88120',
-      amount_paise: 15930000, received_at: new Date('2026-11-25'),
+      amount_paise: 16520000, received_at: new Date('2026-11-25'),
       matched_to: ['INV-2026-0438'], receipt_ref: 'RCP-2026-0012', state: 'matched',
       created_at: new Date(), created_by: 'u-18' },
   ],
