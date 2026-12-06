@@ -156,6 +156,40 @@ test('a cancelled invoice names its replacement', async () => {
   assert.equal(full.body.replaced_by, 'INV-2026-0442');
 });
 
+test('a cancelled invoice stops counting as billed', async () => {
+  // The statement summed every line this partner had, whatever became of
+  // the invoice behind it. So cancelling one left its money against the
+  // partner for good, and their closing balance stayed wrong with nothing
+  // on screen to say why.
+  const { app } = seed();
+  const inv = (await raise(app)).body;
+
+  const before = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
+  assert.equal(before.body.billed_paise, 7965000 + 1850000);
+  assert.ok(before.body.invoices.some((i) => i.ref === inv.ref));
+
+  await call(app, 'POST', `/api/invoices/${inv.ref}/state`, {
+    as: 'accounts',
+    body: { to: 'cancelled', reason: 'raised against the wrong account', replacement_ref: 'INV-2026-0999' },
+  });
+
+  const after = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
+  assert.equal(after.body.billed_paise, 1850000, 'the cancelled invoice is still billed');
+  assert.ok(!after.body.invoices.some((i) => i.ref === inv.ref), 'it is still listed');
+  // And the account still reconciles against what is left.
+  assert.equal(
+    after.body.closing_paise,
+    after.body.opening_paise + after.body.billed_paise - after.body.received_paise,
+  );
+
+  // The lines themselves are untouched. R09 is append-only and a line is
+  // the evidence of what was billed on the day; what changed is the
+  // reading, not the record.
+  const still = await call(app, 'GET', `/api/invoices/${inv.ref}`, { as: 'accounts' });
+  assert.equal(still.body.state, 'cancelled');
+  assert.ok(still.body.lines.length > 0, 'the lines were removed');
+});
+
 // --- payments -------------------------------------------------------------
 
 test('money received is matched and the invoice follows', async () => {
