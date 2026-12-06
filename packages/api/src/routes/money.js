@@ -318,7 +318,15 @@ export function invoiceRoutes() {
     });
 
   r.post('/:ref/state', authorizeMove('money'),
-    validate(z.object({ to: z.string().min(1), reason: z.string().optional(), replacement_ref: z.string().optional() })),
+    validate(z.object({
+      to: z.string().min(1),
+      reason: z.string().optional(),
+      replacement_ref: z.string().optional(),
+      // "Nothing replaces this." Deliberate, and recorded: an invoice raised
+      // in error has no replacement, and naming one that does not exist is
+      // worse than saying so.
+      no_replacement: z.boolean().optional(),
+    })),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('invoices', req.scoped({ ref: req.params.ref }));
@@ -327,6 +335,7 @@ export function invoiceRoutes() {
         const out = move('invoice', found, req.body.to, req.user, {
           reason: req.body.reason,
           replacement_ref: req.body.replacement_ref,
+          no_replacement: req.body.no_replacement === true,
           matched_paise: found.paid_paise ?? 0,
         });
         if (!out.ok) {
@@ -338,6 +347,10 @@ export function invoiceRoutes() {
         if (req.body.to === 'cancelled') {
           patch.cancelled_reason = req.body.reason ?? null;
           patch.replaced_by = req.body.replacement_ref ?? null;
+          // Recorded as its own fact, not inferred from an empty field: a
+          // blank `replaced_by` on an old row means nobody said, and this
+          // means somebody did.
+          patch.no_replacement = req.body.no_replacement === true;
         }
 
         const updated = await req.db.update('invoices', { _id: found._id }, patch);

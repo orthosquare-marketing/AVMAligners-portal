@@ -778,6 +778,10 @@ export const Invoice = model('Invoice', 'invoices', {
   due_date: { type: Date, index: true },
   cancelled_reason: { type: String, default: null },
   replaced_by: { type: String, default: null },
+  // Somebody said out loud that nothing replaces this one. Its own field
+  // rather than an empty `replaced_by`, because a blank there means nobody
+  // was asked — every invoice cancelled before 06-12-2026 has one.
+  no_replacement: { type: Boolean, default: false },
   // The Razorpay page this invoice can be paid on. The id is kept so that a
   // second request returns the link already issued rather than a second one,
   // and so a payment arriving on a link can be traced back to the invoice it
