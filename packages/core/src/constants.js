@@ -218,6 +218,30 @@ export const NOT_IN_MENU = {
   //
   // Not the planning lead: she sees both, and does.
   planner:         ['M04', 'M27'],
+
+  // Two entries were tried here on 06-12-2026 and taken back out, which is
+  // worth writing down so the next person does not spend the same afternoon.
+  //
+  // This list does not mean "leave it off the menu". `needsModule` reads it
+  // and answers **404 on the route as well** — deliberately, so that a screen
+  // which is not yours cannot be confirmed to exist. That makes it the wrong
+  // tool for a screen somebody should not be *offered* but whose records they
+  // may still read.
+  //
+  // `partner: ['M12']` was the thinking that a channel partner has no say on
+  // a treatment plan, so should not be offered the approval queue. But they
+  // hold Read on that area for a real reason — seeing that their dentist has
+  // not yet signed off is how they know why nothing has been ordered — and
+  // taking the module away turned an honest 403 on the seal into a 404 on a
+  // plan they had just read at 200. The portal's own rule already covers the
+  // worry: a control the server would refuse is drawn disabled with the
+  // reason beside it.
+  //
+  // `dentist: ['M04']` was the thinking that a list of dentists holding one
+  // record — themselves — is silly. It is, a little. But the patients route
+  // reads the dentist's own record to attribute a new patient to the right
+  // chair, so removing the module broke a dentist admitting a patient, which
+  // is the thing they are most for.
 };
 
 // One row per login, one letter per area, in AREAS order.

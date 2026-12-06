@@ -13,7 +13,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  LIFECYCLES, LOGINS, MODULES, TURNS, turnOf, heldBy, turnsFor, waitingFor,
+  LIFECYCLES, LOGINS, MODULES, TURNS, ESCALATES_TO,
+  turnOf, heldBy, turnsFor, waitingFor, chaseFor,
 } from '../src/index.js';
 
 /** Every role that exists, by key. LOGINS is a list of records, not names. */
@@ -216,4 +217,78 @@ test('a turn can only be read off a row the reader was already given', () => {
   assert.deepEqual(waitingFor({ _id: 'u', role: 'admin' }, {}), []);
   assert.deepEqual(waitingFor({ _id: 'u', role: 'admin' }, { dentist: [] }), []);
   assert.deepEqual(turnsFor(null, { dentist: [{ state: 'proposed' }] }), []);
+});
+
+// --- chasing a turn nobody has picked up ----------------------------------
+// A notice is raised once, when work passes to somebody. The dashboard and
+// the digest then display it for as long as it sits there, and neither
+// chases. A plan can wait twelve days with a dentist who has not signed in
+// and the portal will keep calmly showing it to nobody. That is how a case
+// dies without anybody deciding to kill it.
+
+test('a turn inside its time is not chased', () => {
+  const now = new Date('2026-12-06T00:00:00Z');
+  const fresh = turnOf('plan', {
+    _id: 'p', state: 'waiting_approval', dentist_id: 'd1',
+    state_changed_at: new Date('2026-12-05'),
+  }, { now });
+  assert.equal(chaseFor(fresh, { now }), null, 'one day with a dentist is a busy clinic');
+});
+
+test('a turn at twice its allowance is said again to whoever holds it', () => {
+  const now = new Date('2026-12-06T00:00:00Z');
+  // A plan is allowed two days with a dentist.
+  const turn = turnOf('plan', {
+    _id: 'p', state: 'waiting_approval', dentist_id: 'd1',
+    state_changed_at: new Date('2026-12-02'),
+  }, { now });
+  const chase = chaseFor(turn, { now });
+  assert.equal(chase.stage, 'chase');
+  assert.deepEqual(chase.to, ['rel:dentist_id'], 'the holder, and nobody else yet');
+});
+
+test('a turn at three times its allowance is told to somebody above', () => {
+  const now = new Date('2026-12-06T00:00:00Z');
+  const turn = turnOf('plan', {
+    _id: 'p', state: 'waiting_approval', dentist_id: 'd1',
+    state_changed_at: new Date('2026-11-24'),
+  }, { now });
+  const chase = chaseFor(turn, { now });
+  assert.equal(chase.stage, 'escalate');
+  assert.ok(chase.to.includes('rel:dentist_id'), 'the holder still hears about it');
+  assert.ok(chase.to.includes('role:planning_lead'), 'and so does the lead');
+});
+
+test('a one-day turn is not chased the morning after', () => {
+  // Quality is allowed a day to judge a set. Twice an allowance of one is
+  // two, which would be a chase overnight, so there is a floor.
+  const now = new Date('2026-12-06T00:00:00Z');
+  const sameDay = turnOf('print_order', {
+    _id: 'o', state: 'quality', state_changed_at: new Date('2026-12-05'),
+  }, { now });
+  assert.equal(chaseFor(sameDay, { now }), null);
+
+  const twoDays = turnOf('print_order', {
+    _id: 'o', state: 'quality', state_changed_at: new Date('2026-12-04'),
+  }, { now });
+  assert.equal(chaseFor(twoDays, { now }).stage, 'chase');
+});
+
+test('every entity that can be chased has somebody to escalate to', () => {
+  const missing = [];
+  for (const entity of Object.keys(TURNS)) {
+    if (!ESCALATES_TO[entity]?.length) missing.push(entity);
+  }
+  // A chase that escalates to nobody is a louder way of telling the same
+  // person who was already not listening.
+  assert.deepEqual(missing, [], `nowhere to escalate: ${missing.join(', ')}`);
+});
+
+test('the role a chase escalates to is a real login that can act', () => {
+  const wrong = [];
+  for (const [entity, roles] of Object.entries(ESCALATES_TO)) {
+    if (!TURNS[entity]) { wrong.push(`${entity}: no turns at all`); continue; }
+    for (const r of roles) if (!ROLES.has(r)) wrong.push(`${entity} → ${r}`);
+  }
+  assert.deepEqual(wrong, [], wrong.join(', '));
 });

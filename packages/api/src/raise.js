@@ -122,7 +122,7 @@ async function isWhiteLabel(db, person) {
  * after and the record's id. Nothing new has to be passed from a route,
  * which is what lets this hook the audit trail instead of each one.
  */
-export async function raiseNotices({ db, channels, moved, actor }) {
+export async function raiseNotices({ db, channels, moved, actor, override = null }) {
   const { entity, after, entity_id: id } = moved ?? {};
   if (!entity || !after) return { raised: 0 };
 
@@ -141,7 +141,20 @@ export async function raiseNotices({ db, channels, moved, actor }) {
     : null;
   if (!row) return { raised: 0 };
 
-  const notices = noticesFor(entity, after, row);
+  // A chase is not raised by a state move — it is raised by a record *not*
+  // moving, which only the scheduled run can notice — so it hands its own
+  // recipients and words in rather than being looked up from the handover
+  // table. Everything after this point is the same for both, which is the
+  // point of taking the override here and not writing a second sender.
+  const notices = override
+    ? [{
+      ...override,
+      entity,
+      state: after,
+      entity_id: row._id,
+      ref: override.vars?.ref ?? row.ref ?? row.case_ref ?? null,
+    }]
+    : noticesFor(entity, after, row);
   if (!notices.length) return { raised: 0 };
 
 
@@ -149,7 +162,18 @@ export async function raiseNotices({ db, channels, moved, actor }) {
   const sent = [];
 
   for (const notice of notices) {
-    const people = await peopleFor(db, notice.to, row);
+    // One address, or several where a chase names the holder and the role
+    // it escalates to. Flattened here so there is one loop below.
+    const addresses = Array.isArray(notice.to) ? notice.to : [notice.to];
+    const people = [];
+    const seen = new Set();
+    for (const address of addresses) {
+      for (const person of await peopleFor(db, address, row)) {
+        if (seen.has(String(person._id))) continue;   // the holder may also be the role
+        seen.add(String(person._id));
+        people.push(person);
+      }
+    }
 
     for (const person of people) {
       // The mover knows. Telling them is noise, and noise is what makes a
@@ -163,7 +187,7 @@ export async function raiseNotices({ db, channels, moved, actor }) {
         whatsapp_consent: Boolean(person.whatsapp_consent_at),
         white_label: notice.channels.whatsapp ? await isWhiteLabel(db, person) : false,
         say: notice.say,
-        vars: varsFor(row),
+        vars: notice.vars ?? varsFor(row),
         urgency: notice.urgency,
         channels: notice.channels,
         entity,

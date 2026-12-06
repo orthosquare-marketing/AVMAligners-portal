@@ -26,9 +26,12 @@
 
 import mongoose from 'mongoose';
 
+import { CHASE_SAYS, channelsFor, varsFor } from '@avm/core';
 import { ALL_RECORDS } from '@avm/schema';
 import { mongoStore } from '../packages/api/src/store.js';
-import { digestFor } from '../packages/api/src/digest.js';
+import { digestFor, chasesDue } from '../packages/api/src/digest.js';
+import { noticeChannels } from '../packages/api/src/notices.js';
+import { raiseNotices } from '../packages/api/src/raise.js';
 // The ten languages and the ten-column string table, read from the screens'
 // own files rather than copied: a digest and a screen wording the same thing
 // differently is worse than either wording being wrong.
@@ -101,6 +104,53 @@ function write(digest) {
 
   return lines.join('\n');
 }
+
+// --- first, chase anything that has stopped moving ----------------------
+//
+// A notice is raised once, when work passes to somebody; the dashboard and
+// the digest then show it for as long as it sits there, and neither chases.
+// A plan can wait twelve days with a dentist who has not signed in, and the
+// portal will keep calmly displaying it to nobody. This is the part that
+// notices a case has stopped.
+//
+// Run before the digests so that a chase raised this morning appears in the
+// same morning's digest, rather than tomorrow's.
+const channels = noticeChannels({ db });
+const due = await chasesDue(db, { now: new Date() });
+let chased = 0;
+
+for (const { entity, row, turn, chase, say } of due) {
+  const { urgency } = CHASE_SAYS[chase.stage];
+
+  if (check) {
+    console.log(`  chase  ${entity} ${turn.ref ?? row._id}: ${chase.stage}, ${chase.held} days, → ${chase.to.join(', ')}`);
+    chased += 1;
+    continue;
+  }
+
+  // Through the same resolver the state moves use, so a chase reaches the
+  // case's own dentist and the role above by exactly the rules a notice
+  // does — and carries only what the notice allowlist permits.
+  const out = await raiseNotices({
+    db,
+    channels,
+    moved: { entity, after: row.state, entity_id: row._id },
+    actor: null,
+    // The chase has its own words and its own recipients, which are the
+    // turn's holders plus whoever it escalates to — not the handover list.
+    override: {
+      to: chase.to,
+      say,
+      urgency,
+      channels: channelsFor(urgency),
+      vars: { ...varsFor(row), days: chase.held },
+      module: turn.module,
+    },
+  });
+  chased += out.raised;
+}
+
+console.log(`${chased} chases ${check ? 'due' : 'raised'}.`);
 
 const people = await MODELS.users.find(
   only ? { _id: only } : { state: 'active' },

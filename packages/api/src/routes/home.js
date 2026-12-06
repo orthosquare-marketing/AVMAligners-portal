@@ -276,7 +276,14 @@ export function homeRoutes() {
       // ---- partners -----------------------------------------------------
       const partnerFilter = picked.territory ? { territory: picked.territory } : {};
       const partners = await rowsOf('partners', partnerFilter);
-      if (partners && mayRead('partners')) {
+      // A channel partner's own scope on `partners` is their own account and
+      // nothing else, so counting them tells them "Live channel partners: 1"
+      // and "Accounts opened: 0" — a tally of themselves, which is noise
+      // dressed as a figure. Found 06-12-2026 by reading the partner's own
+      // dashboard. The same applies to a dentist and the dentist count.
+      const countsOthers = u.role !== 'partner';
+
+      if (partners && mayRead('partners') && countsOthers) {
         const live = partners.filter((p) => p.state === 'live');
         now.push({ key: 'partnersLive', value: live.length });
         now.push({
@@ -289,6 +296,7 @@ export function homeRoutes() {
         });
 
         charts.push({ key: 'partnersByState', kind: 'bar', rows: byField(partners, 'state'), labels: 'state' });
+
 
         // Territory is only worth offering where there is more than one.
         const territories = [...new Set(partners.map((p) => p.territory).filter(Boolean))].sort();
@@ -310,7 +318,11 @@ export function homeRoutes() {
           waiting.push({ key: 'escalations', count: escalated.length, module: 'M04', tone: 'warn' });
         }
 
-        now.push({ key: 'activeDentists', value: dentists.filter((d) => d.state === 'active').length });
+        // A dentist's scope on `dentists` is their own record, so this read
+        // "Active dentists: 1" on their own screen.
+        if (u.role !== 'dentist') {
+          now.push({ key: 'activeDentists', value: dentists.filter((d) => d.state === 'active').length });
+        }
 
         const cases = await rowsOf('cases') ?? [];
         const raised = cases.filter((c) => c.created_at >= range.from && c.created_at <= range.to);

@@ -268,3 +268,16 @@ export const noticeHolders = (entity, to) =>
   (NOTICES[`${entity}.${to}`] ?? []).map((n) => n.to);
 
 export { rel as noticeRel, role as noticeRole, self as noticeSelf };
+
+/**
+ * The two sentences a chase uses, so the allowlist check covers them too.
+ *
+ * Not in NOTICES, because a chase is not raised by a state move — it is
+ * raised by a record *not* moving, which only a scheduled run can notice.
+ * But it travels down the same three channels and through the same
+ * allowlist, so it is named here rather than invented in the script.
+ */
+export const CHASE_SAYS = {
+  chase: { say: 'notice.stillWaiting', urgency: 'action' },
+  escalate: { say: 'notice.stuck', urgency: 'urgent' },
+};

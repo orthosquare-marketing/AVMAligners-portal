@@ -21,7 +21,9 @@
 // **The notice allowlist.** The words come from the same `vars` the bell
 // uses, so no patient's name travels. An email leaves the portal.
 
-import { scopedQuery, isDenied, TURNS, waitingFor } from '@avm/core';
+import {
+  scopedQuery, isDenied, TURNS, waitingFor, turnOf, chaseFor,
+} from '@avm/core';
 
 /** The collection behind each lifecycle that carries turns. */
 export const TURN_COLLECTION = {
@@ -124,3 +126,54 @@ export async function digestsFor(db, people, opts = {}) {
   }
   return out;
 }
+
+/**
+ * Turns that have been sat on, and who should now hear about it again.
+ *
+ * Separate from the digest because they are different acts: a digest is a
+ * summary somebody reads over tea, a chase is the portal deciding that a
+ * case has stopped moving and saying so where it will be noticed. One runs
+ * for everybody; this runs over records.
+ *
+ * **Once a day at most, per record.** The chase is raised by a scheduled
+ * script, and a script that is run twice — or run again after a failure —
+ * must not say the same thing twice. So a chase already raised for this
+ * record inside `quietFor` hours is skipped. The notices collection is the
+ * memory for that; nothing extra is stored.
+ */
+export async function chasesDue(db, { now = new Date(), quietFor = 20 } = {}) {
+  const quietSince = new Date(now.getTime() - quietFor * 60 * 60 * 1000);
+  const due = [];
+
+  for (const entity of Object.keys(TURNS)) {
+    const collection = TURN_COLLECTION[entity];
+    if (!collection || OFF_IN_PHASE_1.has(collection)) continue;
+
+    // Read without scope: a stalled case is the portal's problem, not one
+    // person's, and there is no reader here to scope to. Nothing of the row
+    // travels except what the notice allowlist permits.
+    const { rows } = await db.find(
+      collection, { state: { $in: Object.keys(TURNS[entity]) } }, { limit: 4000 },
+    );
+
+    for (const row of rows ?? []) {
+      const turn = turnOf(entity, row, { now });
+      const chase = turn && chaseFor(turn, { now });
+      if (!chase) continue;
+
+      // Said already today? Then not again. A chase that repeats every run
+      // teaches people to ignore chases, which is the opposite of the point.
+      const { rows: already } = await db.find('notices', {
+        entity, entity_id: String(row._id), say: SAY[chase.stage], at: { $gte: quietSince },
+      }, { limit: 1 });
+      if (already?.length) continue;
+
+      due.push({ entity, row, turn, chase, say: SAY[chase.stage] });
+    }
+  }
+
+  return due;
+}
+
+/** What a chase says. Two sentences, because the second is a different act. */
+const SAY = { chase: 'notice.stillWaiting', escalate: 'notice.stuck' };

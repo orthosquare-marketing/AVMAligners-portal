@@ -291,3 +291,83 @@ export function waitingFor(me, rowsByEntity, { now = new Date() } = {}) {
     .map((l) => (l.late ? { ...l, tone: 'warn' } : l))
     .sort((a, b) => b.late - a.late || b.oldest - a.oldest);
 }
+
+/**
+ * How long is too long to leave a turn alone, and who hears about it.
+ *
+ * A notice is raised once, when work passes to somebody. The dashboard and
+ * the morning digest then show it for as long as it sits there. Neither of
+ * those chases: a plan can wait twelve days with a dentist who has not
+ * signed in, and the portal will keep calmly displaying it to nobody.
+ *
+ * That is how a case dies without anybody deciding to kill it, and it is the
+ * failure this portal is least able to notice on its own. So a turn held
+ * well past its time is said again, louder, and then said to somebody else.
+ *
+ * Two multiples of the turn's own allowance rather than fixed day counts,
+ * because the allowances already encode how urgent each thing is: a quality
+ * check is a day and a partner's paperwork is a fortnight, and "chase after
+ * three days" would be absurd for one and negligent for the other.
+ */
+export const CHASE_AT = 2;        // twice its allowance: tell the holder again
+export const ESCALATE_AT = 3;     // three times: tell somebody above them
+
+/** A floor, so a one-day allowance is not chased the morning after. */
+const CHASE_FLOOR = 2;
+
+/**
+ * Who is told when a turn has been sat on.
+ *
+ * Deliberately not the holder's manager by name — the portal holds no
+ * reporting lines and inventing them here would be a second org chart to
+ * maintain. It is the role that owns the area's decisions, which is who
+ * would be asked about it in the building.
+ */
+export const ESCALATES_TO = {
+  case: ['sales_program_head'],
+  plan: ['planning_lead'],
+  dentist: ['sales_program_head'],
+  partner: ['sales_program_head'],
+  print_order: ['factory_head'],
+  batch: ['factory_head'],
+  box: ['factory_head'],
+  nonconformance: ['factory_head'],
+  lead: ['sales_program_head'],
+  invoice: ['accounts'],
+  payment: ['accounts'],
+  brand_kit: ['sales_program_head'],
+  // Support is out of phase 1, so no ticket is issued yet — but the table
+  // has to answer for every entity that carries a turn, or the guard below
+  // is a guard with a hole in it. Admin, because there is no support head.
+  ticket: ['admin'],
+};
+
+/**
+ * Should this turn be chased, and how far?
+ *
+ * Returns null, or `{ stage, held, days, to }` where stage is 'chase' — say
+ * it again to the person holding it — or 'escalate', which also tells the
+ * role above. `days: 0` turns, an invoice already marked overdue, are
+ * chased from the floor upward rather than never.
+ */
+export function chaseFor(turn, { now = new Date() } = {}) {
+  if (!turn || turn.held === null || turn.days === undefined) return null;
+
+  const allowance = Math.max(turn.days, 1);
+  const chaseAfter = Math.max(allowance * CHASE_AT, CHASE_FLOOR);
+  const escalateAfter = Math.max(allowance * ESCALATE_AT, CHASE_FLOOR + 1);
+
+  if (turn.held < chaseAfter) return null;
+
+  const stage = turn.held >= escalateAfter ? 'escalate' : 'chase';
+  return {
+    stage,
+    held: turn.held,
+    days: turn.days,
+    // The holder always. The role above as well, once it has gone on long
+    // enough that somebody else needs to know it is going on.
+    to: stage === 'escalate'
+      ? [...turn.holders, ...(ESCALATES_TO[turn.entity] ?? []).map((r) => `role:${r}`)]
+      : [...turn.holders],
+  };
+}

@@ -227,3 +227,60 @@ test('sealing a plan tells the partner, though it is not the state route', async
   // And it opens the screen where ordering happens, not the plan queue.
   assert.equal(told.module, 'M10');
 });
+
+test('a chase reaches the holder and the role above, once each', async () => {
+  // The holder may also be the escalation role, and a person told twice in
+  // one breath is a person who starts ignoring the second one.
+  const { app, store } = portal({
+    outOfPhase: [],
+    seed: { ...SEED, plans: [{
+      _id: 'pl-old', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal',
+      dentist_id: 'd-1', planner_id: 'u-10', version: 1,
+      state: 'waiting_approval', plan_file_id: 'f-plan-1',
+      upper_count: 18, lower_count: 16,
+      state_changed_at: new Date(Date.now() - 12 * 864e5),
+      created_at: new Date(Date.now() - 20 * 864e5), created_by: 'u-10',
+    }] },
+  });
+
+  const { chasesDue } = await import('../src/digest.js');
+  const { raiseNotices } = await import('../src/raise.js');
+  const { noticeChannels } = await import('../src/notices.js');
+  const { CHASE_SAYS, channelsFor, varsFor } = await import('@avm/core');
+
+  const due = (await chasesDue(store)).filter((d) => d.entity === 'plan');
+  assert.equal(due.length, 1, 'twelve days on a two-day allowance');
+
+  const [one] = due;
+  const { urgency } = CHASE_SAYS[one.chase.stage];
+  const out = await raiseNotices({
+    db: store,
+    channels: noticeChannels({ db: store }),
+    moved: { entity: 'plan', after: one.row.state, entity_id: one.row._id },
+    actor: null,
+    override: {
+      to: one.chase.to,
+      say: one.say,
+      urgency,
+      channels: channelsFor(urgency),
+      vars: { ...varsFor(one.row), days: one.chase.held },
+      module: one.turn.module,
+    },
+  });
+  assert.ok(out.raised >= 1);
+
+  // The dentist holding it hears about it, and it says how long.
+  const theirs = await bell(app, 'dentist');
+  const chase = theirs.rows.find((n) => n.say === 'notice.stuck');
+  assert.ok(chase, 'the dentist is chased');
+  assert.equal(chase.vars.days, 12);
+  assert.equal(chase.urgency, 'urgent');
+  // Urgent is the one urgency that earns WhatsApp, and there is no Wati
+  // account — so it says so rather than appearing to have been sent.
+  assert.equal(chase.whatsapped, false);
+
+  // Nobody is told twice.
+  const everyone = store._data.notices.filter((n) => n.say === 'notice.stuck');
+  const to = everyone.map((n) => n.to_user_id);
+  assert.equal(new Set(to).size, to.length, 'one chase per person');
+});
