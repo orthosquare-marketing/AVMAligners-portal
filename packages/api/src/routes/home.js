@@ -317,6 +317,12 @@ export function homeRoutes() {
       }
 
       // ---- cases and dentists, which live in the cases area ---------------
+      //
+      // Split on 07-12-2026. The whole block hung off `dentists`, so a role
+      // that may read cases but not the dentist register — the planner, for
+      // one — lost every case figure as well, and opened a home with a date
+      // filter and nothing under it. The dentist register is one collection
+      // in this area, not the key to it.
       const dentists = await rowsOf('dentists');
       if (dentists && mayRead('cases')) {
         // An escalation is a flag on a proposed dentist rather than a state
@@ -334,6 +340,9 @@ export function homeRoutes() {
           now.push({ key: 'activeDentists', value: dentists.filter((d) => d.state === 'active').length });
         }
 
+      }
+
+      if (mayRead('cases')) {
         const cases = await rowsOf('cases') ?? [];
         const raised = cases.filter((c) => c.created_at >= range.from && c.created_at <= range.to);
         period.push({ key: 'casesRaised', value: raised.length });
@@ -355,6 +364,59 @@ export function homeRoutes() {
             });
           }
         }
+      }
+
+      // ---- offers, which is Marketing's whole desk -------------------------
+      //
+      // Marketing was given its own login on 07-12-2026 with one screen on
+      // it, and a home screen that said nothing at all — a date filter above
+      // an empty page. What they need on a Monday is which offers are
+      // running, which end this week, and what is still in draft.
+      const offers = await rowsOf('offers');
+      if (offers && mayRead('sales') && hasScreen('M28')) {
+        const live = offers.filter((o) => o.state === 'live');
+        now.push({ key: 'offersLive', value: live.length });
+        now.push({ key: 'offersDraft', value: offers.filter((o) => o.state === 'draft').length });
+
+        // An offer that ends while nobody is looking is a price that changes
+        // without anybody deciding to change it.
+        const week = new Date(Date.now() + 7 * 86400000);
+        const ending = live.filter((o) => o.runs_to && new Date(o.runs_to) <= week);
+        if (ending.length) {
+          blocks.push({
+            key: 'offersEnding',
+            rows: ending.slice(0, 6).map((o) => ({ ref: o.ref, name: o.name, at: o.runs_to })),
+            more: Math.max(0, ending.length - 6),
+          });
+        }
+        charts.push({ key: 'offersByState', kind: 'bar', rows: byField(offers, 'state'), labels: 'state' });
+      }
+
+      // ---- the quality bench ------------------------------------------------
+      const results = await rowsOf('quality_results');
+      if (results && mayRead('quality') && hasScreen('M16')) {
+        const judged = results.filter((q) => q.at >= range.from && q.at <= range.to);
+        period.push({ key: 'setsJudged', value: judged.length });
+        period.push({
+          key: 'setsRejected',
+          value: judged.filter((q) => q.result === 'reject').length,
+          tone: 'warn',
+        });
+        charts.push({ key: 'qualityByResult', kind: 'bar', rows: byField(judged, 'result'), labels: 'plain' });
+
+        // What was rejected and why, named. A rate tells quality how the
+        // week went; a defect tells them what to go and look at.
+        const defects = byField(judged.filter((q) => q.result === 'reject'), 'defect');
+        if (defects.length) {
+          charts.push({ key: 'qualityByDefect', kind: 'bar', rows: defects, labels: 'plain' });
+        }
+      }
+
+      const machines = await rowsOf('machines');
+      if (machines && mayRead('quality') && hasScreen('M15')) {
+        const due = machines.filter(
+          (m) => m.calibration_due && new Date(m.calibration_due) <= range.to);
+        now.push({ key: 'machinesDue', value: due.length, tone: due.length ? 'warn' : undefined });
       }
 
       // ---- the money ------------------------------------------------------

@@ -378,6 +378,18 @@ export function Home({ me, onScreen, drill }) {
               </ul>
             )}
 
+            {b.key === 'offersEnding' && (
+              <ul className="plainlist">
+                {b.rows.map((row) => (
+                  <li key={row.ref}>
+                    <span className="ref">{row.ref}</span> {row.name}
+                    {row.at ? ` · ${formatDate(row.at)}` : ''}
+                  </li>
+                ))}
+                {b.more > 0 && <li className="muted">+{grouped(b.more)}</li>}
+              </ul>
+            )}
+
             {b.key === 'oldestUnpaid' && (
               <>
                 <p className="hint">{t('home.oldestUnpaidNote')}</p>
