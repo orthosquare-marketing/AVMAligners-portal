@@ -13,18 +13,18 @@ const seed = () => portal({
       // Ready for the treating dentist, whose chair c-869 is on.
       { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
         state: 'waiting_approval', planner_id: 'u-10',
-        setup_file: 'setup-1', upper_count: 18, lower_count: 16,
+        plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
         ipr_chart: { '13-12': 0.2 }, attachments: [], staging: null,
         created_at: new Date('2026-11-24'), created_by: 'u-10' },
       // A draft with nothing in it.
       { _id: 'pl-2', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,
         state: 'draft', planner_id: 'u-10',
-        setup_file: null, upper_count: null, lower_count: null,
+        plan_file_id: null, upper_count: null, lower_count: null,
         created_at: new Date('2026-11-25'), created_by: 'u-10' },
-      // A second plan on the same case, with the setup but no counts.
+      // A second plan on the same case, with the 3D plan uploaded but no counts.
       { _id: 'pl-5', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
         state: 'draft', planner_id: 'u-10',
-        setup_file: 'setup-5', upper_count: null, lower_count: null,
+        plan_file_id: 'f-plan-5', upper_count: null, lower_count: null,
         created_at: new Date('2026-11-26'), created_by: 'u-10' },
     ],
     approvals: [],
@@ -65,7 +65,7 @@ test('a plan with no setup or no counts cannot reach approval', async () => {
     as: 'planner', body: { to: 'waiting_approval' },
   });
   assert.equal(noSetup.status, 409);
-  assert.match(noSetup.body.error, /without a setup/);
+  assert.match(noSetup.body.error, /until the 3D plan is uploaded/);
 
   const noCounts = await call(app, 'POST', '/api/plans/pl-5/state', {
     as: 'planner', body: { to: 'waiting_approval' },
@@ -114,7 +114,7 @@ test('the plan is only approved once the register row exists', async () => {
 
 test('the fingerprint covers what was approved and not the rest', () => {
   const plan = {
-    _id: 'pl-1', version: 1, case_id: 'c-869', setup_file: 's',
+    _id: 'pl-1', version: 1, case_id: 'c-869', plan_file_id: 'f-plan-1',
     upper_count: 18, lower_count: 16, ipr_chart: null, attachments: [], staging: null,
   };
   const base = fingerprint(approvalPayload(plan));
@@ -122,14 +122,14 @@ test('the fingerprint covers what was approved and not the rest', () => {
   // A changed tray count is a different approval.
   assert.notEqual(base, fingerprint(approvalPayload({ ...plan, upper_count: 19 })));
   // A changed setup is a different approval.
-  assert.notEqual(base, fingerprint(approvalPayload({ ...plan, setup_file: 's2' })));
+  assert.notEqual(base, fingerprint(approvalPayload({ ...plan, plan_file_id: 'f-plan-2' })));
   // A note or an updated_at is not.
   assert.equal(base, fingerprint(approvalPayload({ ...plan, note: 'typo fixed', updated_at: new Date() })));
 });
 
 test('the fingerprint does not depend on the order the fields arrived in', () => {
-  const a = { _id: 'x', version: 1, case_id: 'c', setup_file: 's', upper_count: 1, lower_count: 2 };
-  const b = { lower_count: 2, upper_count: 1, setup_file: 's', case_id: 'c', version: 1, _id: 'x' };
+  const a = { _id: 'x', version: 1, case_id: 'c', plan_file_id: 'f-plan-1', upper_count: 1, lower_count: 2 };
+  const b = { lower_count: 2, upper_count: 1, plan_file_id: 'f-plan-1', case_id: 'c', version: 1, _id: 'x' };
   assert.equal(fingerprint(approvalPayload(a)), fingerprint(approvalPayload(b)));
 });
 
@@ -206,7 +206,7 @@ test('a refinement is a new version under the same case', async () => {
   const { app } = seed();
   const made = await call(app, 'POST', '/api/plans', {
     as: 'planner',
-    body: { case_id: 'c-884', setup_file: 'setup-9', upper_count: 12, lower_count: 10 },
+    body: { case_id: 'c-884', upper_count: 12, lower_count: 10 },
   });
   assert.equal(made.status, 201);
   assert.equal(made.body.version, 3);       // pl-2 and pl-5 are already there
@@ -243,7 +243,7 @@ test('the setup and the IPR chart are masked from Accounts', async () => {
   // the route asks for it by name. What they get is its existence, its case
   // and its state; the clinical content is masked.
   assert.equal(r.status, 200);
-  assert.equal(r.body.setup_file, MASK);
+  assert.equal(r.body.plan_file_id, MASK);
   assert.equal(r.body.ipr_chart ?? MASK, MASK);
   assert.ok(r.body.case_id, 'the case is visible, because that is what is billed');
 });
@@ -314,7 +314,7 @@ test('a plan carries the dentist of the case it is on', async () => {
   const { app } = seed();
   const made = await call(app, 'POST', '/api/plans', {
     as: 'planner',
-    body: { case_id: 'c-884', setup_file: 'setup-9', upper_count: 12, lower_count: 12 },
+    body: { case_id: 'c-884', upper_count: 12, lower_count: 12 },
   });
   assert.equal(made.status, 201);
   // Without this the person who has to seal it cannot see what they are
@@ -339,4 +339,88 @@ test('the sealed approval names the case by its reference', async () => {
   const row = store._data.approvals.at(-1);
   assert.match(row.case_ref, /^AVM-\d{4}-\d{4}$/);
   assert.ok(!row.case_ref.startsWith('c-'), 'the register recorded a database id');
+});
+
+// --- the dentist approves what they can watch -----------------------------
+//
+// Added 06-12-2026. The plan was a text field holding a file name somebody
+// typed, and a dentist was asked to seal a medicolegal approval on it. They
+// approve the film they watched and showed the patient.
+
+test('a plan cannot go for approval until the 3D plan is uploaded', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/plans/pl-2/state', {
+    as: 'planner', body: { to: 'waiting_approval' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /approves what they can watch/);
+});
+
+test('the named plan file has to be a 3D plan uploaded against this plan', async () => {
+  const { app, store } = seed();
+  store._data.files.push(
+    // Right kind, another plan.
+    { _id: 'f-other', kind: 'setup', plan_id: 'pl-9', filename: 'other.mp4',
+      content_type: 'video/mp4', size_bytes: 900, sha256: 'a'.repeat(64),
+      state: 'uploaded', created_at: new Date(), created_by: 'u-10' },
+    // This plan, wrong kind.
+    { _id: 'f-record', kind: 'record', plan_id: 'pl-2', filename: 'photo.jpg',
+      content_type: 'image/jpeg', size_bytes: 900, sha256: 'b'.repeat(64),
+      state: 'uploaded', created_at: new Date(), created_by: 'u-10' },
+  );
+
+  for (const id of ['f-other', 'f-record', 'f-nothing']) {
+    const r = await call(app, 'POST', '/api/plans/pl-2/plan-file', {
+      as: 'planner', body: { file_id: id },
+    });
+    assert.equal(r.status, 400, `${id} was accepted as this plan's film`);
+  }
+});
+
+test('naming the plan file lets it go for approval, and the seal covers that film', async () => {
+  const { app, store } = seed();
+  store._data.files.push(
+    { _id: 'f-film', kind: 'setup', plan_id: 'pl-2', filename: 'plan.mp4',
+      content_type: 'video/mp4', size_bytes: 90000, sha256: 'c'.repeat(64),
+      state: 'uploaded', created_at: new Date(), created_by: 'u-10' },
+  );
+
+  const named = await call(app, 'POST', '/api/plans/pl-2/plan-file', {
+    as: 'planner', body: { file_id: 'f-film' },
+  });
+  assert.equal(named.status, 200);
+
+  await call(app, 'POST', '/api/plans/pl-2', {
+    as: 'planner', body: { upper_count: 14, lower_count: 12 },
+  });
+  const sent = await call(app, 'POST', '/api/plans/pl-2/state', {
+    as: 'planner', body: { to: 'waiting_approval' },
+  });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+
+  // Swapping the film after the seal has to break the fingerprint — an
+  // approval that survived a different plan would cover a plan nobody
+  // approved.
+  const before = fingerprint(approvalPayload(store._data.plans.find((x) => x._id === 'pl-2')));
+  const after = fingerprint(approvalPayload({
+    ...store._data.plans.find((x) => x._id === 'pl-2'), plan_file_id: 'f-another',
+  }));
+  assert.notEqual(before, after);
+});
+
+test('an approved plan is not re-filmed', async () => {
+  const { app, store } = seed();
+  store._data.files.push(
+    { _id: 'f-film2', kind: 'setup', plan_id: 'pl-1', filename: 'plan.mp4',
+      content_type: 'video/mp4', size_bytes: 90000, sha256: 'd'.repeat(64),
+      state: 'uploaded', created_at: new Date(), created_by: 'u-10' },
+  );
+  const plan = store._data.plans.find((x) => x._id === 'pl-1');
+  if (plan) plan.state = 'approved';
+
+  const r = await call(app, 'POST', '/api/plans/pl-1/plan-file', {
+    as: 'planner', body: { file_id: 'f-film2' },
+  });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /Supersede it and plan again/);
 });

@@ -199,9 +199,9 @@ export const GUARDS = {
   },
 
   setup_present: (rec) =>
-    rec?.setup_file
+    rec?.plan_file_id
       ? allow()
-      : g('A plan cannot go for approval without a setup.'),
+      : g('A plan cannot go for approval until the 3D plan is uploaded. The dentist approves what they can watch.'),
 
   counts_present: (rec) =>
     Number.isInteger(rec?.upper_count) && Number.isInteger(rec?.lower_count)

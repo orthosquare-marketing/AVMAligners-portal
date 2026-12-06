@@ -385,6 +385,38 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- a pointer is only worth what it points at ----------------------------
+// A plan carries the id of its 3D plan, and the screen offers the dentist a
+// player and a download from that id alone. Every sample plan pointed at a
+// file store that was empty, and nothing noticed, because nothing asked for
+// the bytes. This asks.
+
+{
+  const plans = await call('GET', '/plans?limit=50', { token });
+  const rows = plans.status === 200 ? (plans.data.rows ?? []) : [];
+  const withFilm = rows.filter((p) => p.plan_file_id);
+
+  if (plans.status !== 200) {
+    skip('every plan film can actually be fetched', `the plans list answered ${plans.status}`);
+  } else if (!withFilm.length) {
+    skip('every plan film can actually be fetched', 'no plan here carries one');
+  } else {
+    let served = 0;
+    const missing = [];
+    for (const p of withFilm) {
+      const res = await fetch(`${PORTAL}/api/files/${p.plan_file_id}/content`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const length = parseInt(res.headers.get('content-length') ?? '0', 10);
+      if (res.status === 200 && length > 0) served += 1;
+      else missing.push(`${p.case_ref ?? p._id} → ${res.status}`);
+      if (res.body) await res.arrayBuffer();
+    }
+    check(`every plan film can actually be fetched (${served} of ${withFilm.length})`,
+      missing.length === 0, missing.join(', '));
+  }
+}
+
 // --- the floor ------------------------------------------------------------
 // A machine is the one production record that stands on its own: it needs no
 // case, no plan and no approval behind it, so it can be checked here without

@@ -484,7 +484,19 @@ export const Plan = model('Plan', 'plans', {
   // use. Without this on the plan, those screens had nothing else to print.
   case_ref: { type: String, default: null },
   planner_id: { type: String, required: true, index: true },
-  setup_file: { type: String, default: null },
+  // The 3D plan itself, uploaded. This was `setup_file`, a text field
+  // holding a name somebody typed — and a dentist cannot seal a
+  // medicolegal approval on a file name. They have to watch the plan, and
+  // show it to the patient in the chair.
+  //
+  // Held as a pointer, not counted from the files that exist, which is the
+  // opposite of how a case's records work — and deliberately so. Any record
+  // is a record, so counting them is right. A plan is not like that: the
+  // dentist approves one film, the approval seals that film's id, and a
+  // planner who uploads a revision must not silently become the thing that
+  // was approved. So the planner says which file is the plan, and changing
+  // it breaks the approval fingerprint, which is the point.
+  plan_file_id: { type: String, default: null },
   ipr_chart: { type: Schema.Types.Mixed, default: null },
   attachments: { type: [Schema.Types.Mixed], default: [] },
   staging: { type: Schema.Types.Mixed, default: null },

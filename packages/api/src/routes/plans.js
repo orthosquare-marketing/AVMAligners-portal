@@ -34,7 +34,9 @@ const validate = (schema) => (req, res, next) => {
 
 const newPlan = z.object({
   case_id: z.string().min(1),
-  setup_file: z.string().nullish(),
+  // The 3D plan arrives as an upload, not as a name typed into a box. It is
+  // attached through /plans/:ref/plan-file once the file exists.
+  plan_file_id: z.string().nullish(),
   ipr_chart: z.any().nullish(),
   attachments: z.array(z.any()).default([]),
   staging: z.any().nullish(),
@@ -52,7 +54,10 @@ export function approvalPayload(plan) {
     plan_id: String(plan._id),
     version: plan.version ?? 1,
     case_id: plan.case_id,
-    setup_file: plan.setup_file,
+    // The plan the dentist actually watched. Swapping the film after the
+    // seal has to break the fingerprint, or the approval covers a plan
+    // nobody approved.
+    plan_file_id: plan.plan_file_id,
     upper_count: plan.upper_count,
     lower_count: plan.lower_count,
     ipr_chart: plan.ipr_chart ?? null,
@@ -319,6 +324,49 @@ export function planRoutes() {
         });
         await req.audit(out.audit.action, 'plan', found._id, {
           before: out.audit.before, after: out.audit.after, reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * Which uploaded file is the plan.
+   *
+   * The file is uploaded first, against this plan, through /api/files. This
+   * names it as the one the dentist will watch and the approval will seal.
+   */
+  r.post('/:ref/plan-file',
+    authorize('cases', 'update'),
+    validate(z.object({ file_id: z.string().min(1) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+        if (!['draft', 'waiting_approval'].includes(found.state)) {
+          return res.status(409).json({
+            error: 'An approved plan is not re-filmed. Supersede it and plan again.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        // The file has to exist, and to have been uploaded against this very
+        // plan. Otherwise a file id somebody happens to know becomes the
+        // thing a dentist seals.
+        const film = await req.db.findOne('files', {
+          _id: req.body.file_id, kind: 'setup', plan_id: String(found._id),
+        });
+        if (!film) {
+          return res.status(400).json({ error: 'That file is not a 3D plan uploaded against this plan.' });
+        }
+
+        const updated = await req.db.update('plans', { _id: found._id }, {
+          plan_file_id: String(film._id),
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('plan.set_file', 'plan', found.ref ?? String(found._id), {
+          before: { plan_file_id: found.plan_file_id ?? null },
+          after: { plan_file_id: String(film._id) },
         });
         res.json(req.redact(updated));
       } catch (e) { next(e); }
