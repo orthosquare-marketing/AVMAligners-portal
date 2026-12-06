@@ -10,6 +10,19 @@ const seed = () => portal({
   outOfPhase: [],
   seed: {
     ...SEED,
+    // The two partner accounts behind the two partner logins. Added
+    // 07-12-2026 with the rates route: until then this suite had none, and
+    // the partner price test asked only for a status code.
+    partners: [
+      { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
+        customer_type: 'distributor', supply_type_default: 'full',
+        territory: 'West', state: 'live',
+        created_at: new Date('2026-08-01'), created_by: 'u-18' },
+      { _id: 'p-northline', ref: 'CP-0004', name: 'Northline Dental',
+        customer_type: 'distributor', supply_type_default: 'full',
+        territory: 'West', state: 'live',
+        created_at: new Date('2026-08-01'), created_by: 'u-18' },
+    ],
     price_lists: [
       { _id: 'pl-live', name: 'Distributor full 2026-10', customer_type: 'distributor',
         supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
@@ -185,10 +198,34 @@ test('rupees typed by a person become paise once, at the edge', async () => {
   assert.ok(!('rupees' in row.rates[0]));
 });
 
-test('a partner sees the price list and not our margin', async () => {
+test('a partner reads its own rates, from its own account', async () => {
+  // This test asked only for a 200 from `/api/price-lists` until 07-12-2026,
+  // and got one for months while the screen behind it was empty every single
+  // time: a partner's scope fragment asks for `partner_id`, and a price list
+  // has never carried one. A test that cannot tell an empty answer from a
+  // right one is the reason nobody noticed.
+  const { app } = seed();
+  const mine = await call(app, 'GET', '/api/partners/CP-0001/rates', { as: 'partnerA' });
+  assert.equal(mine.status, 200);
+  assert.ok(mine.body.rates?.length, 'a partner is shown no rates at all');
+  const aligner = mine.body.rates.find((x) => x.product === 'aligner');
+  assert.ok(aligner?.priced, 'the aligner rate is not priced for this account');
+  assert.ok(aligner.rate_paise > 0, 'the aligner rate came back as nothing');
+});
+
+test('a partner cannot read another account\'s rates', async () => {
+  const { app } = seed();
+  const theirs = await call(app, 'GET', '/api/partners/CP-0004/rates', { as: 'partnerA' });
+  // Out of scope is 404 in this portal, never 403.
+  assert.equal(theirs.status, 404);
+});
+
+test('the price list collection itself is not a partner\'s to browse', async () => {
+  // One list serves every partner of the same shape, so browsing the
+  // collection would show a partner what other kinds of partner are charged.
   const { app } = seed();
   const r = await call(app, 'GET', '/api/price-lists', { as: 'partnerA' });
-  assert.equal(r.status, 200);
+  assert.ok([403, 404].includes(r.status), `partner got ${r.status} browsing price lists`);
 });
 
 test('Logistics has no business with price lists', async () => {

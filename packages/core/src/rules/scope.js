@@ -205,7 +205,21 @@ const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files'];
 
 const PARTNER_VISIBLE = [
   'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes', 'files',
-  'consignments', 'invoices', 'payments', 'tickets', 'price_lists',
+  'consignments', 'invoices', 'payments', 'tickets',
+  // `price_lists` was here until 07-12-2026 and had never worked. Every
+  // other collection a partner owns carries `partner_id`, which is the
+  // fragment below; a price list does not, and never has — it is keyed by
+  // customer type, supply type and box way, and one list serves every
+  // partner of that shape. So the query asked for a field the records do not
+  // have, matched nothing, and the partner's price screen was empty from the
+  // day it was built. Exactly the quiet failure the note above warns about,
+  // in the same function.
+  //
+  // Their rates are theirs to see, so they are served from their own
+  // account — `GET /partners/:ref/rates` — which knows the three things that
+  // pick the right list and is scoped to their account like everything else.
+  // A fragment here could not have done it without copying the account's
+  // customer type onto the login, which is a second copy that drifts.
   // Its own invoice lines and receipts, so it can read its own statement.
   'invoice_lines', 'receipts', 'tracking_events',
   // Its own aligner block: what it bought and what it has spent. A partner

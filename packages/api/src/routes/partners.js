@@ -16,7 +16,7 @@ import { z } from 'zod';
 import {
   creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS,
   isWhiteLabel, boxLevelOf, ENGAGEMENT_KINDS, BOX_LEVELS, engagementsAreSound,
-  setupLine, BRANDING_PRODUCTS,
+  setupLine, BRANDING_PRODUCTS, priceListKeyFor, PRODUCT_KEYS, UNPRICED_PAISE,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
@@ -391,6 +391,68 @@ export function partnerRoutes() {
    * same as approving it, and it deliberately does not make the account live.
    * Recording who reviewed it is what makes the next step attributable.
    */
+  /**
+   * What this account is charged, read from its own account.
+   *
+   * 07-12-2026. A channel partner's price screen had been empty since the
+   * day it was built: the scope fragment for a partner asks for
+   * `partner_id`, which every record they own carries and a price list does
+   * not — one list serves every partner of the same customer type, supply
+   * type and box way. So the query matched nothing, quietly, and a partner
+   * could not see the rate they were being charged anywhere in the portal.
+   *
+   * The three things that pick the list are on the account, which is why
+   * this lives here and not on the price-list collection. Scope is
+   * unchanged: the account is found through `req.scoped`, so a partner
+   * reaches their own and nobody else's, and a 404 for anything else.
+   *
+   * It reads the live list rather than any draft, because a draft is a price
+   * nobody has agreed to yet, and it says plainly where a product is not
+   * priced instead of showing the ₹1 placeholder as if it were a rate.
+   */
+  r.get('/:ref/rates', authorize('partners', 'read'), async (req, res, next) => {
+    try {
+      const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
+      if (!partner) return notYours(res);
+
+      const key = priceListKeyFor({
+        customer_type: partner.customer_type ?? (isWhiteLabel(partner) ? 'oem' : 'distributor'),
+        supply_type: partner.supply_type_default ?? 'full',
+        box_level: boxLevelOf(partner),
+      });
+
+      const list = await req.db.findOne('price_lists', { ...key, state: 'live' });
+      if (!list) {
+        return res.json({
+          partner: partner.name, list: null, rates: [],
+          note: 'There is no live price list for this account yet.',
+        });
+      }
+
+      // Every product, so a partner can see what is priced and what is not,
+      // rather than a short list that looks complete.
+      const byProduct = new Map((list.rates ?? []).map((x) => [x.product, x]));
+      const rates = PRODUCT_KEYS.map((product) => {
+        const row = byProduct.get(product);
+        const priced = row && row.rate_paise !== UNPRICED_PAISE;
+        return {
+          product,
+          rate_paise: priced ? row.rate_paise : null,
+          priced: Boolean(priced),
+        };
+      });
+
+      res.json({
+        partner: partner.name,
+        list: { name: list.name, in_force_from: list.in_force_from },
+        customer_type: key.customer_type,
+        supply_type: key.supply_type,
+        box_level: key.box_level ?? null,
+        rates,
+      });
+    } catch (e) { next(e); }
+  });
+
   /**
    * A paper signed outside the portal, recorded here.
    *
