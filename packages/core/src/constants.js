@@ -412,7 +412,7 @@ export const MODULE_COLLECTION = {
   M16: 'quality_results', M17: 'nonconformances', M18: 'material_lots',
   M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
   M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
-  M26: 'aligner_credit', M27: 'patients',
+  M26: 'aligner_credit', M27: 'patients', M28: 'offers',
 };
 
 export const MODULES = [
@@ -450,6 +450,23 @@ export const MODULES = [
   // it has spent, what is left. Phase 1, because nothing can be released for
   // production without it.
   { key: 'M26', name: 'Aligner credit',           area: 'money',      phase: 1, built: true  },
+  // Added 06-12-2026. Gaurav: "if there are clear offers going on, on our
+  // portal... then that discount can be automatically added", and "running
+  // offers can be configured by marketing team".
+  //
+  // In the **sales** area rather than money, because an offer is a
+  // commercial instrument and not a bill — and because money write would
+  // hand whoever runs offers the invoice book as well.
+  //
+  // Who owns it: he said the marketing team, and this portal has no
+  // marketing login. Rather than invent one, drafting is open to the sales
+  // area and **publishing is the Sales Program Head's alone** (the lifecycle
+  // says so), which matches the other half of the same conversation: "that
+  // should be negotiated directly by program manager". A Marketing login is
+  // one row in ACCESS_GRID and one line in LOGINS the day he wants one —
+  // that is what the grid is for — and the lifecycle's `by` list is the only
+  // thing that would change with it.
+  { key: 'M28', name: 'Offers',                   area: 'sales',      phase: 1, built: true  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -880,6 +897,25 @@ export const LIFECYCLES = {
   // A price list is drafted by Accounts and made live by Admin. The access
   // grid cannot express that on its own — both hold Full in money — so the
   // rule lives here, as data, rather than as a role name inside a route.
+  /**
+   * An offer runs for a period and then stops.
+   *
+   * Drafting is open to the sales area; making one live is the Sales Program
+   * Head's alone, because a live offer discounts every sale it covers and
+   * that is a commercial decision with one owner. Ending one early is hers
+   * too. An offer that has run its course needs nobody: the dates do it, and
+   * `ended` is for stopping one before its end date.
+   */
+  offer: {
+    start: 'draft',
+    states: ['draft', 'live', 'ended'],
+    moves: [
+      { from: ['draft'], to: 'live', by: ['sales_program_head'], needs: ['offer_is_sound'] },
+      { from: ['live'], to: 'ended', by: ['sales_program_head'], needs: ['reason_given'] },
+      { from: ['draft'], to: 'ended', by: ['sales_program_head', 'sales_head'], needs: ['reason_given'] },
+    ],
+  },
+
   price_list: {
     start: 'draft',
     states: ['draft', 'live', 'superseded'],
@@ -1093,6 +1129,51 @@ export const BOX_LEVELS = ['plain', 'printed', 'custom'];
 export const BRANDABLE_PACKAGING = ['standard'];
 
 /**
+ * What an OEM pays over a distributor, per box way.
+ *
+ * Gaurav, 06-12-2026: "OEM prices have to be a little bit on a higher side",
+ * then the three ways — "10% will be higher charges for white box and 15%
+ * higher charges for ordinary text black and white white box. And for
+ * customization, the charges of the ordinary box will apply plus branding —
+ * 100 rupees extra and 5000 rupees for template."
+ *
+ * So, against ₹700 an aligner for a distributor:
+ *
+ *   plain    +10%  →  ₹770
+ *   printed  +15%  →  ₹805
+ *   custom   +15%  →  ₹805, and the ₹5,000 template fee and ₹100 a box on
+ *                     top — those are BRANDING_CHARGES and stay separate.
+ *                     "So custom branding is different issue."
+ *
+ * These percentages are how the figures were **derived**, written down so
+ * that the day he changes the base rate anybody can see where ₹770 came
+ * from. They are not applied at sale time: an OEM box way has its own price
+ * list and the invoice names the list it priced from, which is what lets a
+ * December invoice still be explained in March. A premium computed at the
+ * till would be arithmetic nobody can point at afterwards.
+ */
+export const OEM_PREMIUM = { plain: 0.10, printed: 0.15, custom: 0.15 };
+
+/**
+ * The price list a sale should look for.
+ *
+ * A distributor's list names no box way, because our box carries our brand
+ * and there is nothing to choose. An OEM's does, because the three ways are
+ * three different prices.
+ */
+export function priceListKeyFor({ customer_type: kind, supply_type: supply, box_level: box }) {
+  const key = { customer_type: kind, supply_type: supply };
+  // Named only for an OEM. A distributor list carries no box way, so asking
+  // for `box_level: null` would be asking for a field to be *present and
+  // null* — which every list written before 06-12-2026 does not have, so the
+  // till would find none of them and refuse every sale. The same shape as the
+  // `channel_partner` fault earlier the same day: a query that stopped
+  // matching rows nobody had changed.
+  if (kind === 'oem') key.box_level = box ?? null;
+  return key;
+}
+
+/**
  * What a partner pays us for carrying their brand.
  *
  * Gaurav's decision of 06-12-2026: "They have one fixed price they have to
@@ -1122,6 +1203,60 @@ export const BRANDABLE_PACKAGING = ['standard'];
  * boxes those aligners will be sent in is not known on the day they are
  * bought.
  */
+/**
+ * What we sell a channel partner, besides the aligner itself.
+ *
+ * Scoped 06-12-2026, when Gaurav asked what a partner would be paying for
+ * and the honest answer was "aligners, and nothing else the portal knows
+ * about". A partner buys more than trays — the plan behind them, the
+ * refinements when teeth move differently, the retainer at the end, the
+ * freight, a scanner — and none of it could be put on an invoice, because
+ * the only product the portal had a name for was `aligner`.
+ *
+ * So this is the list of names. It is deliberately a list in the spine and
+ * not free text on a price list: the rate box asked for a product by typing
+ * until today, which means `retainer` and `Retainer` and `retianer` were
+ * three different products and two of them could never be sold. The same
+ * shape as the `customer_type` fault found an hour earlier, waiting to
+ * happen again.
+ *
+ * `unit` is what one of the thing is, in the partner's words, so an invoice
+ * line reads as something a person would say out loud.
+ */
+export const PRODUCTS = {
+  aligner:            { unit: 'per aligner (one arch)', of: 'aligners' },
+  treatment_plan:     { unit: 'per case',               of: 'planning' },
+  plan_revision:      { unit: 'per revision',           of: 'planning' },
+  refinement:         { unit: 'per aligner',            of: 'aligners' },
+  replacement_tray:   { unit: 'per tray',               of: 'aligners' },
+  retainer:           { unit: 'per arch',               of: 'aligners' },
+  express_production: { unit: 'per case',               of: 'service' },
+  freight:            { unit: 'per consignment',        of: 'service' },
+  starter_kit:        { unit: 'per kit',                of: 'goods' },
+  scanner:            { unit: 'per scanner',            of: 'goods' },
+  training:           { unit: 'per session',            of: 'service' },
+};
+
+export const PRODUCT_KEYS = Object.keys(PRODUCTS);
+
+/**
+ * A rate nobody has decided yet.
+ *
+ * Gaurav's instruction on 06-12-2026, having just been shown what an
+ * undecided number does when it is left looking plausible: put the new
+ * services in at one rupee until he prices them.
+ *
+ * One rupee is the right placeholder precisely because it is absurd. The
+ * fault found an hour earlier was ₹18,500 for one aligner — a number that
+ * looked like a price, sat in the sample data, was seeded onto the live
+ * database, and would have billed a partner ₹18.5 lakh for a block of a
+ * hundred. Nobody questioned it because it looked decided.
+ *
+ * Nothing costs one rupee. So every screen that shows a rate marks this one
+ * as not yet priced, and nobody can mistake it for a decision.
+ */
+export const UNPRICED_PAISE = 100;
+
 export const BRANDING_CHARGES = {
   plain:   { setup_paise: 0,      per_box_paise: 0 },
   printed: { setup_paise: 0,      per_box_paise: 0 },
@@ -1309,6 +1444,46 @@ export const SETTINGS = {
   // decision and the day it changes should be a settings change.
   signing_fee_borne_by: 'partner',   // 'partner' | 'us'
 
+  /**
+   * Whether an invoice must carry a government e-invoice number (an IRN)
+   * before it can be filed and sent.
+   *
+   * Decided false, 06-12-2026. Gaurav: "No, no, we are not above 5 crores."
+   * E-invoicing is compulsory for business-to-business invoices once the
+   * billing entity's annual turnover crosses ₹5 crore, and it is a property
+   * of the entity, not of the invoice — a small invoice from a large firm
+   * needs one and a large invoice from a small firm does not. So this is one
+   * setting for the whole portal and not a field on an invoice.
+   *
+   * Until today the portal demanded the number anyway, which meant **no
+   * invoice could be sent or paid at all** without somebody first typing a
+   * number the entity has no way to obtain. That was the gate that stopped
+   * the test payment.
+   *
+   * It is held here rather than deleted, because the day turnover crosses the
+   * threshold this flips back to true and the gate returns with it. A number
+   * entered while this is false is still kept on the invoice.
+   *
+   * Gaurav is confirming the entity and its turnover with his CA. This is a
+   * tax matter and I am not a tax adviser: the figure above is the threshold
+   * as I understand it, not advice.
+   */
+  einvoicing: false,                 // true once turnover crosses ₹5 crore
+
+  /**
+   * The consignment value at or above which we bear the freight.
+   *
+   * Gaurav, 06-12-2026. Asked who pays the courier he said we do — then
+   * "that has to have some minimum value, like 5000 rupees", and below it the
+   * partner pays "actual courier cost". So ₹5,000, and the rule is in
+   * rules/freight.js.
+   *
+   * A setting rather than a number in the flow, because who bears a cost is
+   * a commercial decision and the day it changes should be a settings change
+   * — the same reasoning as signing_fee_borne_by above.
+   */
+  freight_borne_by_us_above_paise: 500000,     // ₹5,000
+
   // Not decided — see docs/handover/11-decisions-log.md
   credit_limit_default: null,       // D01
   discount_limit_sales_head: null,  // D02
@@ -1343,6 +1518,7 @@ export const REFS = {
   batch:        { prefix: 'BT',   shape: 'BT-NNNN',        width: 4 },
   box:          { prefix: 'BX',   shape: 'BX-NNNN',        width: 4 },
   invoice:      { prefix: 'INV',  shape: 'INV-YYYY-NNNN',  width: 4 },
+  offer:        { prefix: 'OF',   shape: 'OF-YYYY-NNN',    width: 3 },
   receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
   ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },

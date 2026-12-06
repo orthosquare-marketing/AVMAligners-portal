@@ -1209,6 +1209,14 @@ button.small { padding: 5px 10px; font-size: 13px; }
 .viewas > span { font-size: 0.78rem; opacity: 0.75; }
 .viewas select { width: 100%; min-height: 44px; }
 
+/* Two seats on one login. Both on screen, the current one marked and not
+   pressable, so the far side is visible rather than hidden in a list. */
+.seats { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.seatlabel { font-size: 0.78rem; opacity: 0.75; }
+.seats .here { font-weight: 600; opacity: 1; }
+.seats button[disabled] { cursor: default; }
+.seats > .hint { font-size: 0.75rem; line-height: 1.35; margin-top: 2px; }
+
 /* --- home ----------------------------------------------------------------
    What is waiting on you first, then the figures, then the lists. The order
    is the decision of 03-12-2026 and the layout follows it rather than

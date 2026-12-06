@@ -21,7 +21,7 @@ import {
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 import { MOST_WE_SEND } from '../leegality.js';
-import { invoiceForBranding } from '../branding-invoice.js';
+import { invoiceForCharges } from '../charges-invoice.js';
 
 /**
  * Who the trail says acted when Leegality did.
@@ -914,7 +914,7 @@ export function partnerRoutes() {
             // back over a billing failure is a box the factory cannot make.
             // It is said out loud instead, in the audit trail.
             try {
-              await invoiceForBranding(req, { partner, lines: [line] });
+              await invoiceForCharges(req, { partner, lines: [line] });
             } catch (err) {
               await req.audit('invoice.failed', 'partner', partner.ref, {
                 after: { for: BRANDING_PRODUCTS.setup, why: err.message },

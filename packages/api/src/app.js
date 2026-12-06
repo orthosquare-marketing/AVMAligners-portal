@@ -20,7 +20,7 @@ import { memoryFiles } from './files.js';
 import { noticesOnAudit } from './raise.js';
 import { noticeChannels } from './notices.js';
 import { userFromClaims } from './middleware.js';
-import { viewAs, viewableRoles } from '@avm/core';
+import { viewAs, viewableRoles, seatFor, seatsFor } from '@avm/core';
 import { meta, metaForUser } from './meta.js';
 
 /**
@@ -146,6 +146,9 @@ export function createApi({
         // and an audit trail is exactly the wrong place to rely on "should".
         actor_id: who?.id ?? 'anonymous',
         actor_role: who?.role ?? 'none',
+        // The seat they signed in under, where it differs from the seat that
+        // acted. Null on every ordinary login, which is almost all of them.
+        actor_signed_in_as: req.seat?.second ? req.seat.signed_in_as : null,
         actor_name: who?.name,
         created_by: who?.id ?? 'anonymous',
         ip: req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip,
@@ -224,10 +227,44 @@ export function createApi({
         // The role on the record wins over the role in the token, so a role
         // change also takes effect at once rather than at the next sign-in.
         req.user.role = live.role ?? req.user.role;
+        // And the second seat, for the same reason: a seat taken away should
+        // be gone on the next request, not at the next sign-in.
+        req.user.second_seat = live.second_seat ?? null;
+        req.user.partner_id = live.partner_id ?? req.user.partner_id ?? null;
+        req.user.dentist_id = live.dentist_id ?? req.user.dentist_id ?? null;
       }
     } catch {
       // The rules then see the role alone, which is the floor and never more.
     }
+
+    // Which seat they are sitting in (06-12-2026). One login can hold two —
+    // a treating dentist who also buys from us — and the seat **replaces**
+    // the role for the whole request. That is the whole mechanism: every rule
+    // downstream reads req.user.role and sees exactly one role, so there is
+    // no place in the portal where the two seats' powers are added together,
+    // because no code can ask for that.
+    //
+    // Done here for the same reason the role view is: no route has to
+    // remember to ask, because none of them can tell.
+    const askedSeat = req.get('x-seat');
+    const seat = seatFor(req.user, askedSeat);
+    if (!seat.ok) return res.status(403).json({ error: seat.reason, code: seat.code });
+    // Kept whole so the trail can say which seat acted — the same person
+    // approving a plan as the treating dentist and ordering trays as the
+    // partner are different acts and must not read as one.
+    // Worked out and kept here, while req.user.role is still the seat they
+    // signed in under. Asking afterwards would ask the wrong question: in the
+    // second seat, req.user reads as role 'dentist' with second_seat
+    // 'dentist', which is unsound, so the list would come back with one seat
+    // and the switch would disappear exactly when somebody needs it to get
+    // back. The honest fix is to not ask twice.
+    req.seat = {
+      signed_in_as: req.user.role,
+      acting_as: seat.role,
+      second: seat.second,
+      holds: seatsFor(req.user),
+    };
+    req.user.role = seat.role;
 
     // Viewing as a role (03-12-2026). The real user is kept, and req.user —
     // the one every rule in the portal reads — becomes the role's floor.
@@ -285,6 +322,18 @@ export function createApi({
   app.get('/api/me', (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
     const body = metaForUser(req.user, { release, outOfPhase });
+
+    // The seats this login holds, and the one it is sitting in. Sent only
+    // where there is more than one, so an ordinary login's answer is
+    // unchanged and the switch is drawn only for the people who have one.
+    //
+    // The menu above already belongs to the acting seat, because the seat
+    // replaced the role before any of this ran. That is why switching needs
+    // no second menu kept in step with the first.
+    if (req.seat && req.seat.holds.length > 1) {
+      body.seats = { holds: req.seat.holds, acting_as: req.seat.acting_as };
+    }
+
     if (req.viewing_as) {
       body.viewing_as = {
         role: req.viewing_as.key,

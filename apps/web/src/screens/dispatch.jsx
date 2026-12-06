@@ -14,7 +14,7 @@
 import React, { useState } from 'react';
 
 import { get, post } from '../api.js';
-import { formatDate } from '../i18n/index.js';
+import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import { PACKAGING, PACKAGING_TYPES } from '@avm/core';
 import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
@@ -543,6 +543,9 @@ function OneConsignment({ consignment, role, mayWrite, onChanged, onClose }) {
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ status: '', location: '', courier_at: '', proof_of_delivery: '' });
   const [claim, setClaim] = useState(null);
+  // What the courier billed, in rupees. Typed rather than guessed: "actual
+  // courier cost" means the figure on their bill.
+  const [charge, setCharge] = useState('');
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const ready = form.status.trim().length >= 2 && form.courier_at;
@@ -575,6 +578,57 @@ function OneConsignment({ consignment, role, mayWrite, onChanged, onClose }) {
       </div>
 
       <Refusal>{refusal}</Refusal>
+
+      {/* Who pays the courier on this one, and what it came to. Gaurav's rule
+          of 06-12-2026: ours at ₹5,000 or more, the partner's actual courier
+          cost below that. Shown because it is decided at hand-over and read
+          off the record afterwards — nobody should have to work out which
+          half a parcel fell into. */}
+      <div className="step mt">
+        <h3>{t('ui.freight')}</h3>
+        <p className="hint">
+          {c?.freight_borne_by === 'us' && t('ui.freightOurs')}
+          {c?.freight_borne_by === 'partner' && t('ui.freightTheirs')}
+          {!c?.freight_borne_by && t('ui.freightUndecided')}
+        </p>
+        <dl className="facts">
+          <dt>{t('col.goodsValue')}</dt>
+          <dd>{c?.goods_value_paise ? formatMoney(c.goods_value_paise) : '—'}</dd>
+          <dt>{t('col.courierCharge')}</dt>
+          <dd>
+            {c?.courier_charge_paise
+              ? formatMoney(c.courier_charge_paise)
+              : <span className="hint">{t('ui.notBilledYet')}</span>}
+          </dd>
+          {c?.freight_invoice_ref && (
+            <>
+              <dt>{t('col.invoice')}</dt>
+              <dd className="ref">{c.freight_invoice_ref}</dd>
+            </>
+          )}
+        </dl>
+
+        {mayWrite && !c?.courier_charge_paise && (
+          <div className="row">
+            <Field label={t('col.courierCharge')} htmlFor="e-charge" hint={t('ui.courierChargeHint')}>
+              <input
+                id="e-charge" type="number" min="1" step="1"
+                value={charge} onChange={(e) => setCharge(e.target.value)}
+              />
+            </Field>
+            <button
+              type="button"
+              disabled={busy || !(Number(charge) > 0)}
+              onClick={() => act(
+                () => post(`/consignments/${c.ref}/courier-charge`, { rupees: Number(charge) }),
+                t('ui.courierChargeRecorded'),
+              ).then(() => setCharge(''))}
+            >
+              {t('ui.recordIt')}
+            </button>
+          </div>
+        )}
+      </div>
 
       {mayWrite && (
         <div className="step mt">

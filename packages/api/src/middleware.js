@@ -161,6 +161,10 @@ export function userFromClaims(c) {
     level: c.level,
     partner_id: c.partner_id ?? null,
     dentist_id: c.dentist_id ?? null,
+    // A second seat is read from the record on every request, like the role
+    // and the grants, so taking it away takes effect at once rather than at
+    // the next sign-in. The claim is only a starting value.
+    second_seat: c.second_seat ?? null,
     territories: c.territories ?? [],
     stations: c.stations ?? [],
   };

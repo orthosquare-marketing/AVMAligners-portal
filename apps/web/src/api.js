@@ -4,7 +4,11 @@
 // sessionStorage, which is cleared when the tab closes — a shared factory
 // machine should not stay signed in because somebody walked away.
 
-const BASE = import.meta.env.VITE_API_URL || '/api';
+// `?.` so this file can be imported by a plain node test. Vite replaces
+// import.meta.env at build time; node leaves it undefined, and without the
+// guard the module throws on load — which is why the client had no tests at
+// all, including for the recovery paths that nobody exercises by hand.
+const BASE = import.meta.env?.VITE_API_URL || '/api';
 
 let accessToken = null;
 let onSignOut = () => {};
@@ -15,7 +19,14 @@ export function setTokens(t) {
   accessToken = t?.access_token ?? null;
   try {
     if (t?.refresh_token) sessionStorage.setItem('rt', t.refresh_token);
-    else if (t === null) sessionStorage.removeItem('rt');
+    else if (t === null) {
+      sessionStorage.removeItem('rt');
+      // The seat goes with the session. Left behind, the next person signing
+      // in at this browser would be asked to act in a seat that is not
+      // theirs, and refused — which reads as a broken login.
+      sessionStorage.removeItem('seat');
+      seat = null;
+    }
   } catch { /* a locked-down browser is not a reason to fail */ }
 }
 
@@ -32,6 +43,26 @@ export const hasSession = () => {
 let viewingAs = null;
 export const setViewingAs = (role) => { viewingAs = role || null; };
 export const getViewingAs = () => viewingAs;
+
+// Which seat a two-seat login is sitting in (06-12-2026). One header, set
+// once and sent on everything, for the same reason as the line above.
+//
+// This one *is* kept, in sessionStorage: a role view is a thing he is doing
+// for a minute and should not survive a reload, but a seat is where somebody
+// is working. A dentist who switched to her partner side, reloaded, and found
+// herself back in the chair would switch again every time the page refreshed.
+// It is cleared on sign-out with the tokens, so the next person at the same
+// browser starts in their own first seat.
+let seat = null;
+try { seat = sessionStorage.getItem('seat') || null; } catch { /* ignore */ }
+export const setSeat = (role) => {
+  seat = role || null;
+  try {
+    if (seat) sessionStorage.setItem('seat', seat);
+    else sessionStorage.removeItem('seat');
+  } catch { /* a browser that refuses storage still switches, just not across a reload */ }
+};
+export const getSeat = () => seat;
 
 let refreshing = null;
 
@@ -63,6 +94,11 @@ export async function api(method, path, body, retry = true) {
       // Not sent to the endpoint that starts or ends a view, so that leaving
       // one never depends on the view being off already.
       ...(viewingAs && path !== '/view-as' ? { 'x-view-as': viewingAs } : {}),
+      // The seat is not sent on the session endpoints: signing in happens
+      // before there is a login to have seats, and a stale seat from the
+      // last person at this browser would be refused and look like a broken
+      // password.
+      ...(seat && !path.startsWith('/session/') ? { 'x-seat': seat } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -70,6 +106,21 @@ export async function api(method, path, body, retry = true) {
   if (res.status === 401 && retry && !path.startsWith('/session/')) {
     if (await refresh()) return api(method, path, body, false);
     onSignOut();
+  }
+
+  // A seat that has been taken away must not lock her out of the portal.
+  //
+  // An admin can remove a second seat while she is sitting in it, and the
+  // stored seat then rides on every request — including the one that fetches
+  // the menu — so the portal would answer 403 to everything and look broken
+  // with no way back in. Dropped once and retried, which lands her in her
+  // first seat: the right answer, because that is the only seat she has left.
+  if (res.status === 403 && retry && seat && !path.startsWith('/session/')) {
+    const said = await res.clone().json().catch(() => ({}));
+    if (/no .* seat/i.test(said.error ?? '')) {
+      setSeat(null);
+      return api(method, path, body, false);
+    }
   }
 
   const data = await res.json().catch(() => ({}));

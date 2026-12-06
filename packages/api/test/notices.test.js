@@ -346,3 +346,160 @@ test('somebody with no partner and no chair is one of ours', async () => {
   const db = store([], []);
   assert.equal(await wouldRevealUs(db, { role: 'planner' }), false);
 });
+
+// --- a white-label chair hears only from its own partner -------------------
+//
+// Gaurav settled this on 06-12-2026: "For branded, you can directly
+// communicate with patient. But for white labeled, you cannot. You can only
+// communicate with reseller... If dentist want, dentist can see on a portal...
+// but no communication with AVM aligners brand."
+//
+// So the dentist on such a chair keeps the bell — they are already inside the
+// portal — and loses every channel that leaves it, including the email, which
+// gives us away by the address it comes from whatever it says inside. The same
+// notice goes to the partner, who is the person we are allowed to talk to.
+
+const whiteLabelSeed = () => portal({
+  outOfPhase: [],
+  seed: {
+    ...SEED,
+    partners: [
+      { _id: 'p-oem', ref: 'CP-0007', name: 'Dentique Clinics',
+        engagements: [{ kind: 'oem', box_level: 'custom' }],
+        supply_type_default: 'full', territory: 'west', state: 'live',
+        created_at: new Date('2026-10-02'), created_by: 'u-06' },
+    ],
+    dentists: [
+      { _id: 'd-oem', ref: 'DR-00020', partner_id: 'p-oem', name: 'Dr. White Label',
+        registration_number: 'MH-9001', state_council: 'Maharashtra',
+        mobile: '+91 90000 20001', email: 'wl@example.test',
+        clinic: 'Dentique Pune', city: 'Pune', clinic_state: 'Maharashtra',
+        pin_code: '411001', engagement: 'oem',
+        consent: true, consent_at: new Date('2026-11-01'),
+        state: 'active', user_id: 'u-40',
+        created_at: new Date(), created_by: 'u-06' },
+    ],
+    users: [
+      ...SEED.users,
+      { _id: 'u-40', name: 'Dr. White Label', email: 'wl@example.test',
+        role: 'dentist', state: 'active', dentist_id: 'd-oem',
+        whatsapp: '+91 90000 20001', whatsapp_consent_at: new Date('2026-11-01'),
+        territories: [], stations: [],
+        created_at: new Date(), created_by: 'u-01' },
+      { _id: 'u-41', name: 'Dentique Clinics', email: 'dentique@example.test',
+        role: 'partner', state: 'active', partner_id: 'p-oem',
+        territories: [], stations: [],
+        created_at: new Date(), created_by: 'u-01' },
+    ],
+    plans: [
+      { _id: 'pl-wl', case_id: 'c-wl', partner_id: 'p-oem', dentist_id: 'd-oem',
+        planner_id: 'u-10', version: 1, state: 'draft',
+        plan_file_id: 'f-plan-1', upper_count: 18, lower_count: 16,
+        created_at: new Date('2026-11-20'), created_by: 'u-10' },
+    ],
+    cases: [
+      ...SEED.cases,
+      { _id: 'c-wl', ref: 'AVM-2026-0999', partner_id: 'p-oem', dentist_id: 'd-oem',
+        patient_id: 'pt-1', state: 'in_planning', supply_type: 'full', product: 'aligner',
+        created_at: new Date(), created_by: 'u-40' },
+    ],
+  },
+});
+
+test('a white-label dentist keeps the bell and loses everything that leaves the portal', async () => {
+  const { app, store } = whiteLabelSeed();
+
+  const moved = await call(app, 'POST', '/api/plans/pl-wl/state', {
+    as: 'planner', body: { to: 'waiting_approval' },
+  });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+
+  const theirs = store._data.notices.filter((n) => n.to_user_id === 'u-40');
+  assert.equal(theirs.length, 1, 'the dentist is still told, in the portal');
+  // And the row says a channel was held back, and which rule held it. The
+  // bell is the only record of a notice that exists before a provider is
+  // configured, so this is where the fact has to live.
+  assert.equal(theirs[0].withheld, 'white_label_chair');
+});
+
+test('what the white-label dentist cannot be told, the partner is', async () => {
+  const { app, store } = whiteLabelSeed();
+  await call(app, 'POST', '/api/plans/pl-wl/state', {
+    as: 'planner', body: { to: 'waiting_approval' },
+  });
+
+  const partners = store._data.notices.filter((n) => n.to_user_id === 'u-41');
+  assert.equal(partners.length, 1, 'the partner is the person we deal with');
+  assert.equal(partners[0].say, 'notice.planWaiting');
+  // Nothing held back from them: they are who we are allowed to talk to.
+  assert.equal(partners[0].withheld ?? null, null);
+});
+
+test('a branded chair is unchanged — the dentist is who we deal with', async () => {
+  const { app, store } = seed();
+  await call(app, 'POST', '/api/plans/pl-wait/state', {
+    as: 'planner', body: { to: 'waiting_approval' },
+  });
+
+  const theirs = store._data.notices.filter((n) => n.say === 'notice.planWaiting');
+  assert.ok(theirs.length >= 1);
+  const dentist = theirs.find((n) => n.to_user_id === 'u-22');
+  assert.ok(dentist, 'the treating dentist is told');
+  assert.equal(dentist.withheld ?? null, null, 'and nothing is withheld');
+});
+
+// --- nobody messages a patient ---------------------------------------------
+//
+// Gaurav, 06-12-2026, after being asked whether branded patients should get
+// messages and portal logins of their own: "No, no, no, no, don't add patients
+// for login", and "Let dentist be only the final person whom we are
+// interacting."
+//
+// There is nothing to build for that — it is already true — and that is
+// exactly why it needs a test. A decision that is true by accident stops being
+// true the first time somebody adds a convenience, and a patient's telephone
+// number on a messaging path is not a bug anybody notices from a screen.
+
+test('there is no patient login, and no notice can be addressed to a patient', async () => {
+  const { LOGINS, NOTICES } = await import('@avm/core');
+
+  assert.equal(LOGINS.some((l) => l.key === 'patient'), false, 'no patient role');
+
+  // Every address in the notice table, flattened. None of them may resolve to
+  // a patient record: `peopleFor` knows roles, relations to a login and a
+  // partner's own staff, and these are the names it is given.
+  const addresses = new Set();
+  for (const list of Object.values(NOTICES)) {
+    for (const notice of list ?? []) {
+      for (const to of [notice.to].flat().filter(Boolean)) addresses.add(to);
+    }
+  }
+  // The first version of this read a table called HANDOVERS, which this
+  // package does not export — so it looped over nothing and passed without
+  // looking at a single address. A check that cannot fail is worse than no
+  // check, so the count is asserted before the addresses are.
+  assert.ok(addresses.size > 10, `only found ${addresses.size} addresses; the scan is wrong`);
+
+  for (const to of addresses) {
+    assert.equal(/patient/i.test(to), false, `a notice is addressed to ${to}`);
+  }
+});
+
+test('nothing on the messaging path reads a patient contact detail', async () => {
+  // `guardian_contact` exists on a patient for consent — a minor's consent is
+  // given by somebody — and must never become a messaging destination. This
+  // reads the source rather than the behaviour, because the fault would be a
+  // line somebody adds in good faith and no test would otherwise cover.
+  const { readFile } = await import('node:fs/promises');
+  const path = await import('node:path');
+  const here = path.resolve(import.meta.dirname, '..', 'src');
+
+  for (const file of ['raise.js', 'notices.js', 'digest.js']) {
+    const source = await readFile(path.join(here, file), 'utf8');
+    assert.equal(
+      /guardian_contact|patient_phone|patient\.(?:phone|email|whatsapp)/.test(source),
+      false,
+      `${file} reads a patient's contact details`,
+    );
+  }
+});

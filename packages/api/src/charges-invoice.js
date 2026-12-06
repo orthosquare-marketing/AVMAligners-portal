@@ -1,10 +1,16 @@
-// Billing a partner for carrying their own brand.
+// Billing a partner for a charge that comes off no price list.
 //
-// Two charges, both Gaurav's, decided 06-12-2026: ₹5,000 once for the
-// template work, and ₹100 on every custom-branded box. They are raised from
-// two different places — the kit's approval and the box's hand-over — but
-// they are the same kind of bill, so there is one function that writes it
-// rather than two that drift.
+// Three so far, all Gaurav's, all decided 06-12-2026: ₹5,000 once for the
+// branding template, ₹100 on every custom-branded box, and the actual
+// courier cost on a consignment under ₹5,000. They are raised from three
+// different places — the kit's approval, the box's hand-over and the
+// courier's bill — but they are the same kind of bill, so there is one
+// function that writes it rather than three that drift.
+//
+// This was `invoiceForBranding` in branding-invoice.js until the freight
+// charge arrived. A name that describes one of its callers is a name that
+// stops being true the second time somebody uses it, and a wrong name is how
+// a reader ends up looking in the wrong file for the bug.
 //
 // The shape follows `invoiceForBlock` in routes/credit.js deliberately: an
 // invoice, then its R09 line, in that order, with no transaction. If a line
@@ -34,7 +40,7 @@ const TAX_RATE = 18;
  * that gets null raises nothing, which is the point: a zero invoice is a
  * document somebody has to read to discover it says nothing.
  */
-export async function invoiceForBranding(req, { partner, lines, now = new Date(), caseRef = null }) {
+export async function invoiceForCharges(req, { partner, lines, now = new Date(), caseRef = null }) {
   const billable = (lines ?? []).filter((l) => l && l.amount_paise > 0);
   if (!billable.length) return null;
 

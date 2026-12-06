@@ -22,6 +22,8 @@
 // explained.
 
 import { deny, allow, CODES } from './result.js';
+import { BOX_LEVELS } from '../constants.js';
+import { bestOffer } from './offers.js';
 
 /** The product every price list must carry. One aligner, one arch. */
 export const ALIGNER = 'aligner';
@@ -137,12 +139,31 @@ export function rateFor(priceList, product, quantity) {
  */
 export function priceBlock({
   priceList, product = ALIGNER, quantity, negotiated_paise = null, reason = null, tax_rate = 18,
+  offers = [], partnerId = null, customerType = null, boxLevel = null, on = null,
 } = {}) {
   const found = rateFor(priceList, product, quantity);
   if (!found.ok) return found;
 
   let rate = found.rate_paise;
   let source = found.from > 1 ? 'slab' : 'list';
+  let offer = null;
+
+  // A running offer, applied without anybody asking for it — Gaurav,
+  // 06-12-2026: "then that discount can be automatically added". The best
+  // one for the partner, and only one; see rules/offers.js for why two are
+  // never added together.
+  const best = bestOffer(offers, {
+    partnerId, customerType, boxLevel, product, quantity, on, ratePaise: rate,
+  });
+  if (best) {
+    rate = best.rate_paise;
+    source = 'offer';
+    offer = {
+      ref: best.offer.ref ?? null,
+      name: best.offer.name ?? null,
+      off_paise: best.off_paise,
+    };
+  }
 
   if (negotiated_paise !== null && negotiated_paise !== undefined) {
     if (!Number.isInteger(negotiated_paise) || negotiated_paise < 0) {
@@ -155,6 +176,26 @@ export function priceBlock({
         + 'A negotiated rate cannot be higher than that.',
       );
     }
+    // A negotiated rate the offer already beats is not applied, and the
+    // partner keeps the better one. Taking the negotiated rate here because
+    // somebody typed it would mean a partner paying *more* than the offer
+    // everybody else got, which is the one outcome nobody intended.
+    if (offer && negotiated_paise > rate) {
+      return {
+        ...allow(),
+        rate_paise: rate,
+        list_rate_paise: found.rate_paise,
+        slab_from: found.from,
+        source: 'offer',
+        offer,
+        quantity,
+        gross_paise: rate * quantity,
+        tax_paise: Math.round(rate * quantity * (tax_rate / 100)),
+        total_paise: rate * quantity + Math.round(rate * quantity * (tax_rate / 100)),
+        tax_rate,
+        note: `The running offer ${offer.name} is better than the rate agreed, so it was applied.`,
+      };
+    }
     if (!reason || String(reason).trim().length < 5) {
       return deny(
         CODES.GUARD,
@@ -163,6 +204,9 @@ export function priceBlock({
     }
     rate = negotiated_paise;
     source = 'negotiated';
+    // An offer that was not applied is not mentioned on the line: saying
+    // "offer X, not used" on an invoice invites an argument about why.
+    offer = null;
   }
 
   const gross = rate * quantity;
@@ -174,6 +218,7 @@ export function priceBlock({
     list_rate_paise: found.rate_paise,
     slab_from: found.from,
     source,
+    offer,
     quantity,
     gross_paise: gross,
     tax_paise: tax,
@@ -214,4 +259,44 @@ export function lineIsSound(line) {
   return named
     ? deny(CODES.GUARD, `${line?.product ?? 'This charge'} is a fixed figure, not a price-list rate.`)
     : allow();
+}
+
+/**
+ * Is this price list one that may be written?
+ *
+ * Added 06-12-2026 with the OEM premium. An OEM list prices one box way, so
+ * it has to name which; a distributor list must not name one, because our box
+ * carries our brand and there is nothing to choose. A list that names the
+ * wrong thing, or nothing, is a list the till will not find — and a sale
+ * refused with "there is no live price list" sends somebody hunting through
+ * the wrong half of the system.
+ *
+ * That exact failure happened an hour earlier on 06-12-2026, when the live
+ * lists still said `channel_partner` and the till looked for `distributor`:
+ * nothing matched, nothing could be sold to anybody, and nothing complained
+ * at write time because nothing was checking. This is the check.
+ */
+export function listIsSound(list) {
+  if (!list?.customer_type) {
+    return deny(CODES.GUARD, 'A price list has to say who it prices for.');
+  }
+  if (list.customer_type === 'oem') {
+    if (!list.box_level) {
+      return deny(
+        CODES.GUARD,
+        'An OEM price list has to say which box way it prices: plain, printed or custom.',
+      );
+    }
+    if (!BOX_LEVELS.includes(list.box_level)) {
+      return deny(CODES.GUARD, `There is no box way called ${list.box_level}.`);
+    }
+    return allow();
+  }
+  if (list.box_level) {
+    return deny(
+      CODES.GUARD,
+      'A distributor list prices our own box, so it does not name a box way.',
+    );
+  }
+  return allow();
 }

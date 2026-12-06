@@ -41,6 +41,7 @@ const MODELS = {
   invoices: ALL_RECORDS.Invoice,
   payments: ALL_RECORDS.Payment,
   price_lists: ALL_RECORDS.PriceList,
+  offers: ALL_RECORDS.Offer,
   territories: ALL_RECORDS.Territory,
   tickets: ALL_RECORDS.Ticket,
   notices: ALL_RECORDS.Notice,

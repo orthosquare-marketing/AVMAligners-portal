@@ -14,7 +14,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, seqKey } from '@avm/core';
+import { move, makeRef, seqKey, SETTINGS } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -287,17 +287,26 @@ export function invoiceRoutes() {
    * chosen, this is the one place that changes.
    */
   r.post('/:ref/file', authorize('money', 'approve'),
-    validate(z.object({ einvoice_number: z.string().min(6) })),
+    // Optional since 06-12-2026: e-invoicing does not apply to this billing
+    // entity (SETTINGS.einvoicing, which carries the reasoning). A number
+    // sent anyway is still kept; the lifecycle guard, not this schema,
+    // decides whether one is required, so there is one place to change when
+    // turnover crosses the threshold.
+    validate(z.object({ einvoice_number: z.string().min(6).optional() })),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('invoices', req.scoped({ ref: req.params.ref }));
         if (!found) return notYours(res);
 
-        const updated = await req.db.update('invoices', { _id: found._id }, {
-          einvoice_number: req.body.einvoice_number,
-          updated_at: new Date(),
-          updated_by: req.user.id,
-        });
+        // Only write the field when one was actually given. Writing undefined
+        // would wipe a number already on the invoice.
+        const updated = req.body.einvoice_number
+          ? await req.db.update('invoices', { _id: found._id }, {
+            einvoice_number: req.body.einvoice_number,
+            updated_at: new Date(),
+            updated_by: req.user.id,
+          })
+          : found;
 
         const out = move('invoice', updated, 'filed', req.user, {});
         if (!out.ok) {
@@ -308,11 +317,13 @@ export function invoiceRoutes() {
         });
 
         await req.audit('invoice.filed', 'invoice', found.ref, {
-          after: req.body.einvoice_number,
+          after: req.body.einvoice_number ?? null,
         });
         res.json({
           ...req.redact(filed),
-          note: 'Entered by hand. No e-invoicing provider has been chosen yet (decision D02).',
+          note: SETTINGS.einvoicing
+            ? 'Entered by hand. No e-invoicing provider has been chosen yet (decision D02).'
+            : 'Filed as an ordinary GST tax invoice. E-invoicing does not apply to this entity.',
         });
       } catch (e) { next(e); }
     });

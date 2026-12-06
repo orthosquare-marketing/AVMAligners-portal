@@ -10,6 +10,7 @@
 // names the setting. It does not guess.
 
 import { SETTINGS, PHASE, guardInPhase } from '../constants.js';
+import { offerIsSound } from './offers.js';
 import { allow, deny, CODES } from './result.js';
 
 const g = (reason) => deny(CODES.GUARD, reason);
@@ -321,12 +322,39 @@ export const GUARDS = {
       ? allow()
       : g('A consignment is not marked delivered without proof of delivery.'),
 
+  // --- offers --------------------------------------------------------------
+
+  /**
+   * An offer is checked before it goes live, not when it is applied.
+   *
+   * An unsound offer that reached `live` would silently cover nothing, and
+   * nobody would find out until a partner asked why they had not had their
+   * discount — by which time the offer has expired and the sale is invoiced.
+   */
+  offer_is_sound: (rec) => {
+    const r = offerIsSound(rec);
+    return r.ok ? allow() : r;
+  },
+
   // --- money ---------------------------------------------------------------
 
-  einvoice_number: (rec) =>
-    rec?.einvoice_number
+  /**
+   * An e-invoice number is demanded only where e-invoicing applies to the
+   * billing entity — `SETTINGS.einvoicing`, which explains the threshold.
+   *
+   * With it off this guard allows the move, so an ordinary GST tax invoice
+   * can be filed and sent with nothing typed. With it on, nothing about the
+   * old refusal changes. `ctx.einvoicing` overrides the setting, which is how
+   * the test exercises the demanding half while the portal runs with it off:
+   * a gate nobody can make fire is not a gate.
+   */
+  einvoice_number: (rec, ctx) => {
+    const required = ctx?.einvoicing ?? SETTINGS.einvoicing;
+    if (!required) return allow();
+    return rec?.einvoice_number
       ? allow()
-      : g('This invoice has no e-invoice number yet.'),
+      : g('This invoice has no e-invoice number yet.');
+  },
 
   fully_matched: (rec, ctx) => {
     const paid = ctx?.matched_paise ?? 0;

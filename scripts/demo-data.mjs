@@ -28,7 +28,11 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 import { ALL_RECORDS, registersOn, REGISTER_DB } from '@avm/schema';
-import { makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock } from '@avm/core';
+import {
+  makeRef, setRef, LOGINS, OUT_OF_PHASE, deliveryAddress, priceBlock,
+  PRODUCT_KEYS, UNPRICED_PAISE, ALIGNER, secondSeatIsSound, byKey,
+  OEM_PREMIUM, BOX_LEVELS, priceListKeyFor, offerIsSound,
+} from '@avm/core';
 // The portal's own hashing, not a second copy of it. A demo login that was
 // hashed differently from a real one is a demo of something else.
 import { hashPassword } from '@avm/api/src/auth.js';
@@ -592,6 +596,44 @@ if (issuing) {
     made.push(`demo.${login.key}@avmaligners.test`);
   }
 
+  // And one login holding two seats (06-12-2026): a treating dentist who also
+  // buys from us, which Gaurav asked for as one login with a switch rather
+  // than two passwords. Issued as a login of its own so the pair is on the
+  // demo portal to be looked at — and so this check, which is the only thing
+  // that builds every record against real mongoose validation, covers the
+  // second_seat field at all.
+  if (aPartner && aDentist) {
+    const seats = { role: 'partner', second_seat: 'dentist' };
+    const sound = secondSeatIsSound({
+      ...seats,
+      partner_id: String(aPartner._id),
+      dentist_id: String(aDentist._id),
+    });
+    if (!sound.ok) {
+      // Refused by the portal's own rule, so it is not written. A demo login
+      // the portal would reject is worse than no demo login.
+      skipped.push(`two seats — ${sound.reason}`);
+    } else {
+      await ALL_RECORDS.User.create({
+        name: `${aDentist.name}, also ${aPartner.name} (demo)`,
+        email: 'demo.two.seats@avmaligners.test',
+        password_hash: hash,
+        role: seats.role,
+        level: byKey[seats.role].level,
+        second_seat: seats.second_seat,
+        partner_id: String(aPartner._id),
+        dentist_id: String(aDentist._id),
+        state: 'active',
+        must_change_password: false,
+        failed_sign_ins: 0,
+        grants: [],
+        created_at: new Date(), created_by: MARK,
+        updated_at: new Date(), updated_by: MARK,
+      });
+      made.push('demo.two.seats@avmaligners.test');
+    }
+  }
+
   if (made.length) {
     console.log(`  ${made.length} demo login(s) issued:\n`);
     for (const e of made) console.log(`    ${e}`);
@@ -952,27 +994,95 @@ const territories = await add(ALL_RECORDS.Territory, [
 // the offers and quantity" — when he gives the breaks, they go in here, and
 // until then the portal charges the list price rather than a guess.
 const ALIGNER_RATE = rupees(700);
-const priceList = (name, customerType, supplyType) => ({
+
+// Every product the portal knows, so a partner can be invoiced for the plan,
+// the refinements, the retainer and the freight rather than only for trays.
+// One rupee on each of them, as Gaurav asked on 06-12-2026: a placeholder
+// that is absurd on its face, so nobody mistakes it for a decided price the
+// way ₹18,500 was mistaken for one.
+/**
+ * What an aligner costs on a given list.
+ *
+ * ₹700 for a distributor. An OEM pays Gaurav's premium of 06-12-2026 — 10%
+ * on a plain white box, 15% on a printed one, and the printed rate again on
+ * a custom one, whose branding is charged separately. Worked out from
+ * OEM_PREMIUM rather than typed, so the three figures cannot drift from the
+ * base rate or from each other, and so the day he moves ₹700 they all move.
+ *
+ * Rounded to the rupee. A price list quotes whole rupees; a rate of
+ * ₹770.0000001 is a figure nobody can read aloud.
+ */
+const alignerRate = (customerType, boxLevel) => {
+  if (customerType !== 'oem') return ALIGNER_RATE;
+  const over = OEM_PREMIUM[boxLevel] ?? 0;
+  return Math.round(ALIGNER_RATE * (1 + over) / 100) * 100;
+};
+
+const rateFor = (product, customerType, boxLevel) => ({
+  product,
+  rate_paise: product === ALIGNER ? alignerRate(customerType, boxLevel) : UNPRICED_PAISE,
+  slabs: [],
+});
+
+const priceList = (name, customerType, supplyType, boxLevel = null) => ({
   name,
   customer_type: customerType,
   supply_type: supplyType,
+  box_level: customerType === 'oem' ? boxLevel : null,
   in_force_from: day(120),
-  rates: [{ product: 'aligner', rate_paise: ALIGNER_RATE, slabs: [] }],
+  rates: PRODUCT_KEYS.map((product) => rateFor(product, customerType, boxLevel)),
   ...lived('live', day(120)),
   ...stamp(day(120)),
 });
 
+// Eight lists: two for the distributor book, and one for each OEM box way on
+// each supply type. An OEM box way without a live list cannot be sold to at
+// all — the till looks for exactly that list — so a box way missing here is a
+// third of the OEM business the sample data never exercises.
+const boxWay = { plain: 'plain box', printed: 'printed box', custom: 'custom box' };
 const priceLists = await add(ALL_RECORDS.PriceList, [
   priceList('Distributor — full supply 2026', 'distributor', 'full'),
   priceList('Distributor — phased supply 2026', 'distributor', 'phased'),
-  // An OEM buys the same aligners in their own box, so the aligner costs the
-  // same. What differs is the branding, charged separately per
-  // `BRANDING_CHARGES`. Without these two the portal correctly refuses to
-  // sell an OEM anything, and the sample data would exercise half the
-  // business.
-  priceList('OEM — full supply 2026', 'oem', 'full'),
-  priceList('OEM — phased supply 2026', 'oem', 'phased'),
+  ...BOX_LEVELS.flatMap((level) => ['full', 'phased'].map((supply) => priceList(
+    `OEM ${boxWay[level]} — ${supply} supply 2026`, 'oem', supply, level,
+  ))),
 ]);
+
+// Offers, 06-12-2026. Gaurav: "if there are clear offers going on, on our
+// portal... then that discount can be automatically added."
+//
+// Two of them, one running and one stopped early, so the sample data
+// exercises both — and so this check, which is the only thing that builds
+// every record against real mongoose validation, covers the Offer model at
+// all. A new model with no row here is a model nothing validates until the
+// real server tries to use it.
+const offers = await add(ALL_RECORDS.Offer, [
+  {
+    ref: 'OF-2026-001', name: 'December push (demo)',
+    kind: 'percent', percent: 10, off_paise: 0,
+    runs_from: day(30), runs_to: day(-30),
+    min_quantity: 100, partner_ids: [], customer_types: ['distributor'],
+    box_levels: [], products: [],
+    ...lived('live', day(35)), ...stamp(day(35)),
+  },
+  {
+    ref: 'OF-2026-002', name: 'Diwali week (demo)',
+    kind: 'per_unit', percent: null, off_paise: 3500,
+    runs_from: day(90), runs_to: day(60),
+    min_quantity: null, partner_ids: [], customer_types: [],
+    box_levels: [], products: [],
+    ended_reason: 'the stock it was clearing has gone',
+    ...lived('ended', day(60)), ...stamp(day(95)),
+  },
+]);
+
+// Each one has to satisfy the rule the lifecycle asks before it goes live.
+// An unsound offer in the sample data is one the portal would refuse to
+// publish, which makes the demo a demo of something we do not have.
+for (const o of offers) {
+  const sound = offerIsSound(o);
+  if (!sound.ok) throw new Error(`${o.name}: ${sound.reason}`);
+}
 
 // --- partners, dentists, patients -----------------------------------------
 
@@ -1329,8 +1439,19 @@ for (const [i, p] of partners.entries()) {
   // what the price is read off — not the chair, and not the box. An account
   // that holds both buys its block under the first way it took on.
   const engagement = (p.engagements ?? [])[0]?.kind ?? 'distributor';
-  const list = priceLists.find((l) => l.customer_type === engagement
-    && l.supply_type === (p.supply_type_default ?? 'full'));
+  // And, for an OEM, the box way: the three ways are three prices, so the
+  // list is picked by the same key the till uses rather than by the first
+  // OEM list that happens to come back.
+  const key = priceListKeyFor({
+    customer_type: engagement,
+    supply_type: p.supply_type_default ?? 'full',
+    box_level: (p.engagements ?? []).find((e) => e.kind === engagement)?.box_level ?? null,
+  });
+  const list = priceLists.find((l) => Object.entries(key)
+    .every(([k, v]) => String(l[k] ?? null) === String(v ?? null)));
+  if (!list) {
+    throw new Error(`${p.name}: no price list for ${JSON.stringify(key)}`);
+  }
   const priced = priceBlock({ priceList: list, quantity: bought });
   if (!priced.ok) throw new Error(`${p.name}: ${priced.reason}`);
 

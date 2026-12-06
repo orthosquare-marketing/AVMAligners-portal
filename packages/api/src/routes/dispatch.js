@@ -11,11 +11,11 @@ import { z } from 'zod';
 
 import {
   move, makeRef, SETTINGS, seqKey, needsBrandKit, engagementOfDentist, engagementsOf,
-  perBoxLine,
+  perBoxLine, freightFor, freightLine,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
-import { invoiceForBranding } from '../branding-invoice.js';
+import { invoiceForCharges } from '../charges-invoice.js';
 
 /**
  * Bill the branding on a box that has just gone.
@@ -56,13 +56,75 @@ async function chargeForBranding(req, box) {
     const line = perBoxLine(partner, dentist, box.packaging_type);
     if (!line) return;
 
-    await invoiceForBranding(req, {
+    await invoiceForCharges(req, {
       partner, lines: [line], caseRef: kase?.ref ?? null,
     });
   } catch (err) {
     await req.audit('invoice.failed', 'box', box.ref, {
       after: { for: 'brand_box', why: err.message },
     });
+  }
+}
+
+/**
+ * What is in a box, in money, for the freight rule.
+ *
+ * Gaurav, 06-12-2026: we bear the courier cost at ₹5,000 or more and the
+ * partner pays the actual cost below it, so a consignment has to carry a
+ * value before anybody can say which half it is in.
+ *
+ * Counted from the rows that exist: the aligners drawn against this case,
+ * at the rate the partner actually paid for its block. Not from a price
+ * list, because the list may have moved since they bought; what the box is
+ * worth to them is what they paid.
+ *
+ * Read unscoped, deliberately. A dispatcher holds nothing in the money area,
+ * so `scopeFor` denies them the credit register outright — and this is the
+ * portal working out its own figure, not that person reading a partner's
+ * ledger. The same reasoning as the branding charge above, and the same trap:
+ * written `req.scopedFor('aligner_credits', …)` it returns no rows at all,
+ * every consignment gets no value, and we quietly bear the freight on every
+ * parcel we send, for ever, with nothing on any screen to say so. I put that
+ * version back and three of the tests below failed, which is how I know they
+ * are worth having.
+ *
+ * (Note for whoever reads this next: `req.scoped(…)` here would *not* catch
+ * it. This router is scoped to consignments, so that call applies the
+ * consignment fragment to a credit-register query — which matches everything
+ * and looks like it works. The dangerous mistake is the one that reads as
+ * more careful.)
+ *
+ * Returns null where it cannot be worked out. A box must never be held at
+ * the loading bay over a billing question.
+ */
+async function goodsValueOf(req, box) {
+  try {
+    const kase = box.case_id
+      ? await req.db.findOne('cases', { _id: String(box.case_id) })
+      : null;
+    if (!kase?.ref) return null;
+
+    const { rows } = await req.db.find('aligner_credits', {
+      partner_id: String(box.partner_id),
+    }, { limit: 500 });
+    if (!rows.length) return null;
+
+    const drawn = rows
+      .filter((r) => r.kind === 'consumed' && r.case_ref === kase.ref)
+      .reduce((n, r) => n + (r.aligners ?? 0), 0);
+    if (!drawn) return null;
+
+    // The rate on their latest purchase. A partner who has bought twice at
+    // two prices has their newer one used, which is the one they would
+    // recognise on a current bill.
+    const bought = rows
+      .filter((r) => r.kind === 'purchased' && r.rate_paise)
+      .sort((x, y) => new Date(y.at) - new Date(x.at));
+    if (!bought.length) return null;
+
+    return drawn * bought[0].rate_paise;
+  } catch {
+    return null;
   }
 }
 
@@ -312,6 +374,14 @@ export function consignmentRoutes() {
         const now = new Date();
         const seq = await req.db.nextSeq(seqKey('consignment'));
 
+        // The freight, decided here and written down, not re-decided later.
+        // A rule re-run in March against a threshold that has since moved
+        // would give a different answer about a parcel that has already
+        // gone, and the waybill in the courier's hand would disagree with
+        // the portal.
+        const valuePaise = await goodsValueOf(req, box);
+        const freight = freightFor(valuePaise);
+
         const created = await req.db.insert('consignments', {
           ref: makeRef('consignment', seq),
           partner_id: box.partner_id,
@@ -323,6 +393,14 @@ export function consignmentRoutes() {
           delivered_at: null,
           proof_of_delivery: null,
           claim_ref: null,
+          goods_value_paise: valuePaise ?? 0,
+          // Null where the value could not be worked out: the box still
+          // ships, and the gap is visible rather than resolved by guessing
+          // in the direction that charges somebody.
+          freight_borne_by: freight.ok ? freight.borne_by : null,
+          courier_charge_paise: 0,
+          courier_charge_at: null,
+          freight_invoice_ref: null,
           created_at: now,
           created_by: req.user.id,
           updated_at: now,
@@ -436,6 +514,96 @@ export function consignmentRoutes() {
 
         await req.audit('tracking.event', 'consignment', found.ref, { after: req.body.status });
         res.status(201).json(req.redact(event));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * What the courier actually billed for this consignment.
+   *
+   * Gaurav, 06-12-2026: below ₹5,000 the partner pays "actual courier cost".
+   * The actual cost is not known at hand-over — it arrives on the courier's
+   * own bill days later — so it is recorded here, and only then can it be
+   * charged on. Nothing is estimated: a freight figure a partner cannot
+   * check is one we cannot defend either.
+   *
+   * Recorded whoever bears it, because the cost of carrying our own parcels
+   * is worth knowing even when nobody is billed for it.
+   */
+  r.post('/:ref/courier-charge', authorize('dispatch', 'update'),
+    validate(z.object({
+      rupees: z.number().positive(),
+      reference: z.string().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('consignments', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const charge = Math.round(req.body.rupees * 100);
+        const updated = await req.db.update('consignments', { _id: found._id }, {
+          courier_charge_paise: charge,
+          courier_charge_at: new Date(),
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('consignment.courier_charge', 'consignment', found.ref, {
+          after: { charge_paise: charge, reference: req.body.reference ?? null },
+        });
+
+        // And on to the partner, where they bear it. The rule decides; this
+        // route does not know the threshold and should not.
+        const out = freightLine({
+          valuePaise: found.goods_value_paise ?? null,
+          charge_paise: charge,
+          consignmentRef: found.ref,
+        });
+
+        if (found.freight_borne_by !== 'partner') {
+          return res.json({
+            ...req.redact(updated),
+            note: 'Recorded. We bear the freight on this consignment, so nothing is charged on.',
+          });
+        }
+        if (!out.ok) {
+          return res.json({ ...req.redact(updated), note: out.reason });
+        }
+
+        const partner = await req.db.findOne('partners', { _id: String(found.partner_id) });
+        if (!partner) {
+          // The charge is recorded either way. A bill we cannot pass on is a
+          // gap to go and look at, not a reason to lose the courier's figure
+          // — and a 500 here would lose it.
+          await req.audit('invoice.failed', 'consignment', found.ref, {
+            after: { for: 'freight', why: 'the partner on this consignment could not be read' },
+          });
+          return res.json({
+            ...req.redact(updated),
+            note: 'Recorded. The partner on this consignment could not be read, so the '
+              + 'freight has not been charged on; the trail says so.',
+          });
+        }
+
+        const kase = found.case_id
+          ? await req.db.findOne('cases', { _id: String(found.case_id) })
+          : null;
+        const invoice = await invoiceForCharges(req, {
+          partner,
+          lines: [out.line],
+          caseRef: kase?.ref ?? null,
+        });
+        await req.db.update('consignments', { _id: found._id }, {
+          freight_invoice_ref: invoice?.ref ?? null,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+
+        return res.json({
+          ...req.redact(updated),
+          freight_invoice_ref: invoice?.ref ?? null,
+          note: invoice?.ref
+            ? `Charged on to the partner on ${invoice.ref}.`
+            : 'Recorded. The freight could not be invoiced; the trail says why.',
+        });
       } catch (e) { next(e); }
     });
 

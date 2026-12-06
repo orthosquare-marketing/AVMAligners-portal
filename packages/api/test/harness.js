@@ -251,6 +251,26 @@ export const SEED = {
       approved_by: 'u-02',
       created_at: new Date('2026-11-25'), created_by: 'u-09',
     },
+    // The OEM book, 06-12-2026: three box ways, three prices — ₹770 plain,
+    // ₹805 printed, ₹805 custom, which is ₹700 plus Gaurav's 10% and 15%.
+    // Each box way needs its own live list because the till looks for
+    // exactly the one matching the account's box way.
+    {
+      _id: 'prl-oem-plain', name: 'OEM plain full 2026-12',
+      customer_type: 'oem', supply_type: 'full', box_level: 'plain',
+      state: 'live', in_force_from: new Date('2026-12-01'),
+      rates: [{ product: 'aligner', rate_paise: 77000, slabs: [] }],
+      approved_by: 'u-02',
+      created_at: new Date('2026-11-25'), created_by: 'u-09',
+    },
+    {
+      _id: 'prl-oem-printed', name: 'OEM printed full 2026-12',
+      customer_type: 'oem', supply_type: 'full', box_level: 'printed',
+      state: 'live', in_force_from: new Date('2026-12-01'),
+      rates: [{ product: 'aligner', rate_paise: 80500, slabs: [] }],
+      approved_by: 'u-02',
+      created_at: new Date('2026-11-25'), created_by: 'u-09',
+    },
   ],
   leads: [],
   territories: [],

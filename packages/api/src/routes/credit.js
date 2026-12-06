@@ -18,7 +18,7 @@ import { z } from 'zod';
 import {
   makeRef, seqKey, balanceOf, CREDIT_KINDS, NEEDS_REASON, ALIGNER, priceBlock, SETTINGS,
   lineIsSound,
-  ENGAGEMENT_KINDS, engagementsOf, engagementOf,
+  ENGAGEMENT_KINDS, engagementsOf, engagementOf, priceListKeyFor,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 
@@ -141,9 +141,21 @@ async function invoiceForBlock(req, { partner, priced, now }) {
     partner_id: String(partner._id),
     case_ref: null,
     product: ALIGNER,
-    description: priced.source === 'negotiated'
-      ? `${priced.quantity} aligners at a negotiated rate`
-      : `${priced.quantity} aligners`,
+    // The line says how it was priced, in words, because "why is this ₹630"
+    // is the question somebody asks three months later. An offer is named:
+    // Gaurav asked for the discount to be added automatically, and a
+    // discount that appears with no explanation is one the partner has to
+    // ring up about.
+    description: (() => {
+      if (priced.source === 'negotiated') {
+        return `${priced.quantity} aligners at a negotiated rate`;
+      }
+      if (priced.source === 'offer' && priced.offer) {
+        return `${priced.quantity} aligners, offer: ${priced.offer.name}`;
+      }
+      return `${priced.quantity} aligners`;
+    })(),
+    offer_ref: priced.offer?.ref ?? null,
     quantity: priced.quantity,
     rate_paise: priced.rate_paise,
     // What the slab or the list would have charged, less what was charged.
@@ -297,23 +309,54 @@ export function creditRoutes() {
             });
           }
 
+          // The box way, for an OEM. Gaurav's premium of 06-12-2026 prices
+          // the three ways differently — ₹770 plain, ₹805 printed, ₹805
+          // custom — so each has its own live list and the invoice names the
+          // one it priced from. A distributor's list names no box way.
+          const supply = partner.supply_type_default ?? 'full';
+          const boxWay = under === 'oem'
+            ? (engagementOf(partner, 'oem')?.box_level ?? null)
+            : null;
+
+          if (under === 'oem' && !boxWay) {
+            return res.status(400).json({
+              code: 'GUARD',
+              error: 'This OEM account has no box way set, so these aligners '
+                + 'cannot be priced. Set it on the account first.',
+            });
+          }
+
           const priceList = await req.db.findOne('price_lists', {
             state: 'live',
-            customer_type: under,
-            supply_type: partner.supply_type_default ?? 'full',
+            ...priceListKeyFor({ customer_type: under, supply_type: supply, box_level: boxWay }),
           });
           if (!priceList) {
             return res.status(409).json({
               code: 'GUARD',
-              error: `There is no live price list for a ${under} on `
-                + `${partner.supply_type_default ?? 'full'} supply, so these aligners have no price.`,
+              error: `There is no live price list for a ${under}`
+                + `${boxWay ? ` on a ${boxWay} box` : ''} on ${supply} supply, `
+                + 'so these aligners have no price.',
             });
           }
+
+          // Every offer that is running, read unscoped: an offer belongs to
+          // nobody, and Accounts selling a block holds nothing in the sales
+          // area where offers live. The rule decides which of them covers
+          // this sale — this route does not know and should not.
+          //
+          // Gaurav, 06-12-2026: "then that discount can be automatically
+          // added". Automatic means nobody has to remember, which means it
+          // has to be read here rather than typed on a form.
+          const { rows: offers } = await req.db.find('offers', { state: 'live' }, { limit: 200 });
 
           const out = priceBlock({
             priceList,
             product: ALIGNER,
             quantity: aligners,
+            offers,
+            partnerId: String(partner._id),
+            customerType: under,
+            boxLevel: boxWay,
             negotiated_paise: req.body.rate_rupees === undefined
               ? null
               : Math.round(req.body.rate_rupees * 100),

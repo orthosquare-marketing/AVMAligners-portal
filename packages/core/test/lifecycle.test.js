@@ -215,8 +215,17 @@ test('a box with no waybill is not handed over', () => {
   assert.match(r.reason, /without a waybill/);
 });
 
-test('an invoice with no e-invoice number cannot be filed', () => {
+// Reversed 06-12-2026 with SETTINGS.einvoicing: e-invoicing begins at ₹5
+// crore of turnover and this billing entity is below it, so demanding the
+// number from every invoice meant none could be sent or paid. The demanding
+// half is held in pricing.test.js by passing the flag.
+test('an invoice files with no e-invoice number while e-invoicing is off', () => {
   const r = canMove('invoice', INVOICES.raised, 'filed', USERS.accounts);
+  assert.equal(r.ok, true, r.reason);
+});
+
+test('with e-invoicing on, filing demands the number again', () => {
+  const r = canMove('invoice', INVOICES.raised, 'filed', USERS.accounts, { einvoicing: true });
   assert.match(r.reason, /no e-invoice number/);
 });
 

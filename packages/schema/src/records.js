@@ -16,7 +16,7 @@ import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
-  ENGAGEMENT_KINDS, BOX_LEVELS,
+  ENGAGEMENT_KINDS, BOX_LEVELS, OFFER_KINDS,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -59,6 +59,13 @@ export const User = model('User', 'users', {
   // what their whole scope hangs on: no dentist_id, no cases, no plans, and
   // nothing to seal.
   dentist_id: { type: String, default: null, index: true },
+  // A second seat on one login, added 06-12-2026. A treating dentist who also
+  // buys from us holds a partner account and a dentist record, and asked not
+  // to have two logins for it. The seat they are sitting in replaces their
+  // role for the whole request, so they are never in both at once — the rules
+  // are in packages/core/src/rules/seats.js and SECOND_SEATS says which pairs
+  // are allowed. Null is the ordinary case.
+  second_seat: { type: String, default: null },
   territories: { type: [String], default: [] },
   stations: { type: [String], default: [] },
   // Access beyond the role, one module at a time. The role is the floor and
@@ -760,6 +767,28 @@ export const Consignment = model('Consignment', 'consignments', {
   delivered_at: { type: Date, default: null },
   proof_of_delivery: { type: String, default: null },
   claim_ref: { type: String, default: null },
+  // What is in the box, in money. Added 06-12-2026 with Gaurav's freight
+  // rule: we bear the courier cost at ₹5,000 or more and the partner pays
+  // the actual cost below it, so the value is what sorts a consignment into
+  // one half or the other.
+  //
+  // Written once, at hand-over, rather than recounted later. A declared
+  // value goes on the waybill and the waybill is evidence: a figure that
+  // changes afterwards because a price list changed would contradict the
+  // paper the courier holds.
+  goods_value_paise: paise(),
+  // Who bears the freight on this one, decided by rules/freight.js from the
+  // value above. Kept on the record because it is what the invoice and the
+  // courier booking both read, and because a rule re-run in March against a
+  // changed threshold would give a different answer about a parcel that has
+  // already gone.
+  freight_borne_by: { type: String, default: null, enum: ['us', 'partner', null] },
+  // What the courier actually billed. Null until their bill arrives — "actual
+  // courier cost" means the actual cost, and an estimate on a partner's
+  // invoice is a figure they cannot check and we cannot defend.
+  courier_charge_paise: paise(),
+  courier_charge_at: { type: Date, default: null },
+  freight_invoice_ref: { type: String, default: null },
 }, [
   [{ courier: 1, delivered_at: 1 }],           // the logistics follow-up list
 ]);
@@ -822,6 +851,15 @@ export const PriceList = model('PriceList', 'price_lists', {
   // the till, which is the worst place to find it.
   customer_type: { type: String, required: true, enum: ENGAGEMENT_KINDS },
   supply_type: { type: String, required: true, enum: ['full', 'phased'] },
+  // Which box way this OEM list prices, added 06-12-2026 with Gaurav's OEM
+  // premium: plain ₹770, printed ₹805, custom ₹805 plus its own branding
+  // charges. Null on a distributor list, because our box carries our brand
+  // and there is nothing to choose.
+  //
+  // A field on the list rather than a multiplier at the till: the invoice
+  // names the list it priced from, and a premium worked out at the moment of
+  // sale is arithmetic nobody can point at in March.
+  box_level: { type: String, default: null, enum: [...BOX_LEVELS, null] },
   in_force_from: { type: Date, required: true, index: true },
   rates: { type: [Schema.Types.Mixed], default: [] },
   acknowledged_by: { type: [String], default: [] },
@@ -830,7 +868,45 @@ export const PriceList = model('PriceList', 'price_lists', {
   // the list that was in force when it was raised.
   superseded_by: { type: String, default: null },
 }, [
-  [{ customer_type: 1, supply_type: 1, state: 1, in_force_from: -1 }],
+  [{ customer_type: 1, supply_type: 1, box_level: 1, state: 1, in_force_from: -1 }],
+]);
+
+/**
+ * An offer: a discount the portal applies by itself while it runs.
+ *
+ * Gaurav, 06-12-2026: "if there are clear offers going on, on our portal...
+ * then that discount can be automatically added." Every narrowing field is a
+ * list, and an empty list means everybody — an offer for the whole book is
+ * the ordinary kind, and a list of every partner goes stale the next time an
+ * account is opened.
+ *
+ * The rules are in packages/core/src/rules/offers.js, and the lifecycle makes
+ * publishing the Sales Program Head's alone.
+ */
+export const Offer = model('Offer', 'offers', {
+  ...softState('offer'),
+  ...TRACE,
+  ref: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  kind: { type: String, required: true, enum: OFFER_KINDS },
+  // One of these, by `kind`. Both are kept rather than one mixed field, so a
+  // percentage can never be read as paise: 10 meaning 10% and 10 meaning ten
+  // paise in the same column is a fault waiting for a quiet afternoon.
+  percent: { type: Number, default: null },
+  off_paise: paise(),
+  runs_from: { type: Date, required: true, index: true },
+  // Required, deliberately. An offer with no end runs for ever, and the one
+  // thing everybody forgets is to turn a discount off.
+  runs_to: { type: Date, required: true, index: true },
+  min_quantity: { type: Number, default: null },
+  partner_ids: { type: [String], default: [] },
+  customer_types: { type: [String], default: [] },
+  box_levels: { type: [String], default: [] },
+  products: { type: [String], default: [] },
+  ended_reason: { type: String, default: null },
+  approved_by: { type: String, default: null },
+}, [
+  [{ state: 1, runs_from: 1, runs_to: 1 }],    // the live-offers lookup at the till
 ]);
 
 // A territory is a label scope uses, with a target against it.
@@ -876,6 +952,15 @@ export const Notice = model('Notice', 'notices', {
   // there was no account configured — the difference is in the audit trail.
   // A failed send is not retried from here: a notice is in the bell whatever
   // happens to the other two, which is why the bell is always on.
+  // Why a channel that would normally have carried this was not used.
+  // `white_label_chair` on 06-12-2026: a dentist supplied in their own box
+  // gets the bell and nothing that leaves the portal, because an email gives
+  // us away by the address it comes from. Null on an ordinary notice.
+  //
+  // Recorded rather than inferred, because "was this dentist told by email"
+  // is a question somebody will ask about one particular message, and the
+  // rule may have changed by the time they ask.
+  withheld: { type: String, default: null },
   emailed_at: { type: Date, default: null },
   whatsapped_at: { type: Date, default: null },
 }, [
@@ -1028,6 +1113,6 @@ export const FileRecord = model('FileRecord', 'files', {
 export const ALL_RECORDS = {
   User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
-  Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
+  Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord, Notice,
 };

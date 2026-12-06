@@ -9,6 +9,8 @@ import { z } from 'zod';
 import {
   move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, ENGAGEMENT_KINDS,
+  BOX_LEVELS, listIsSound, priceListKeyFor,
+  OFFER_KINDS, offerIsSound, makeRef, seqKey,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
@@ -39,12 +41,151 @@ const newPriceList = z.object({
   // for a customer type no account can be is a list nothing ever matches.
   customer_type: z.enum(ENGAGEMENT_KINDS),
   supply_type: z.enum(['full', 'phased']),
+  // Which box way an OEM list prices. Required on an OEM list and refused on
+  // a distributor one — listIsSound says so, and says it in a sentence,
+  // because a list the till will never find is worse than no list: the sale
+  // is refused with "there is no live price list" and somebody goes hunting
+  // through the wrong half of the system.
+  box_level: z.enum(BOX_LEVELS).nullish(),
   in_force_from: z.coerce.date(),
   rates: z.array(z.object({
     product: z.string().min(1),
     rupees: z.number().nonnegative(),
   })).min(1),
 });
+
+// ---------------------------------------------------------------------------
+// Offers. Drafted in the sales area, published by the Sales Program Head
+// alone, and applied by the till without anybody asking.
+//
+// Gaurav, 06-12-2026: "running offers can be configured by marketing team."
+// This portal has no marketing login; rather than invent an organisation
+// role, drafting is open to the sales area and the lifecycle makes
+// publishing hers — which matches the other half of the same conversation,
+// where bulk discounts are "negotiated directly by program manager". A
+// Marketing login is one row in ACCESS_GRID and one line in the lifecycle's
+// `by` list the day he wants one.
+
+const newOffer = z.object({
+  name: z.string().min(2),
+  kind: z.enum(OFFER_KINDS),
+  // One of these, by kind. Checked properly by offerIsSound, which is also
+  // what the lifecycle asks before it goes live, so the two cannot disagree.
+  percent: z.number().positive().nullish(),
+  off_rupees: z.number().positive().nullish(),
+  runs_from: z.coerce.date(),
+  // Nullable here on purpose, so that offerIsSound is the one thing that
+  // says what a sound offer is — and says it in a sentence.
+  //
+  // Two wrong turns before this: `z.coerce.date()` turns a null into 1
+  // January 1970, a perfectly valid date, so a missing end date was reported
+  // as "it cannot end before it starts" to somebody who had simply left the
+  // field empty. A zod `.refine` fixed the wording and then lost it again,
+  // because a schema failure comes back as "Some of that is not right" with
+  // the real sentence buried in `details`.
+  runs_to: z.coerce.date().nullish(),
+  min_quantity: z.number().int().positive().nullish(),
+  partner_ids: z.array(z.string()).optional(),
+  customer_types: z.array(z.enum(ENGAGEMENT_KINDS)).optional(),
+  box_levels: z.array(z.enum(BOX_LEVELS)).optional(),
+  products: z.array(z.string()).optional(),
+});
+
+export function offerRoutes() {
+  const r = Router();
+  r.use(needsModule('M28'), withScope('offers'));
+
+  r.get('/', authorize('sales', 'read'),
+    list({ filterable: ['state', 'kind'], sort: { runs_from: -1 } }));
+
+  r.get('/:ref', authorize('sales', 'read'), async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('offers', req.scoped({ ref: req.params.ref }));
+      if (!found) return notYours(res);
+      res.json(req.redact(found));
+    } catch (e) { next(e); }
+  });
+
+  r.post('/', authorize('sales', 'create'), validate(newOffer), async (req, res, next) => {
+    try {
+      const seq = await req.db.nextSeq(seqKey('offer', new Date()));
+      const now = new Date();
+      const body = {
+        ref: makeRef('offer', seq, { year: now.getFullYear() }),
+        name: req.body.name.trim(),
+        kind: req.body.kind,
+        percent: req.body.kind === 'percent' ? (req.body.percent ?? null) : null,
+        // Rupees at the edge, paise inside, like every other figure a person
+        // types in this portal.
+        off_paise: req.body.kind === 'per_unit'
+          ? Math.round((req.body.off_rupees ?? 0) * 100)
+          : 0,
+        runs_from: req.body.runs_from,
+        runs_to: req.body.runs_to ?? null,
+        min_quantity: req.body.min_quantity ?? null,
+        partner_ids: req.body.partner_ids ?? [],
+        customer_types: req.body.customer_types ?? [],
+        box_levels: req.body.box_levels ?? [],
+        products: req.body.products ?? [],
+        state: 'draft',
+        state_changed_at: now,
+        state_changed_by: req.user.id,
+        ended_reason: null,
+        approved_by: null,
+        created_at: now, created_by: req.user.id,
+        updated_at: now, updated_by: req.user.id,
+      };
+
+      // Said now rather than at publishing time. A draft the portal would
+      // refuse to publish is a draft somebody will come back to in a week
+      // and have to work out from a refusal; said here, the sentence arrives
+      // while they are still looking at the form.
+      const sound = offerIsSound(body);
+      if (!sound.ok) return res.status(400).json({ error: sound.reason, code: sound.code });
+
+      const created = await req.db.insert('offers', body);
+      await req.audit('create', 'offer', created.ref, { after: created });
+      res.status(201).json(req.redact(created));
+    } catch (e) { next(e); }
+  });
+
+  /**
+   * Publishing, ending — the lifecycle decides who, and it says the Sales
+   * Program Head. A sales member may draft an offer and cannot run one: a
+   * live offer discounts every sale it covers, which has one owner.
+   */
+  r.post('/:ref/state', authorizeMove('sales'),
+    validate(z.object({
+      to: z.enum(['live', 'ended']),
+      reason: z.string().nullish(),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('offers', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const out = move('offer', found, req.body.to, req.user, { reason: req.body.reason });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+
+        const patch = {
+          ...out.patch, updated_at: new Date(), updated_by: req.user.id,
+        };
+        if (req.body.to === 'live') patch.approved_by = req.user.id;
+        if (req.body.to === 'ended') patch.ended_reason = req.body.reason ?? null;
+
+        const updated = await req.db.update('offers', { _id: found._id }, patch);
+        await req.audit(`offer.${req.body.to}`, 'offer', found.ref, {
+          before: found.state, after: req.body.to, reason: req.body.reason ?? null,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  return r;
+}
 
 export function priceListRoutes() {
   const r = Router();
@@ -62,6 +203,10 @@ export function priceListRoutes() {
   });
 
   r.post('/', authorize('money', 'create'), validate(newPriceList), async (req, res, next) => {
+    const sound = listIsSound(req.body);
+    if (!sound.ok) return res.status(400).json({ error: sound.reason, code: sound.code });
+
+    req.body.box_level = req.body.customer_type === 'oem' ? req.body.box_level : null;
     req.body.rates = req.body.rates.map((x) => ({
       product: x.product,
       rate_paise: rupeesToPaise(x.rupees),
@@ -88,10 +233,13 @@ export function priceListRoutes() {
         return res.status(status).json({ error: out.reason, code: out.code });
       }
 
+      // The box way is part of what makes a list the same list. Without it,
+      // making the OEM printed list live would supersede the plain and the
+      // custom ones too, and two thirds of the OEM book would go dark with
+      // nothing to say why.
       const { rows } = await req.db.find('price_lists', {
         state: 'live',
-        customer_type: found.customer_type,
-        supply_type: found.supply_type,
+        ...priceListKeyFor(found),
       }, { limit: 50 });
 
       for (const old of rows) {

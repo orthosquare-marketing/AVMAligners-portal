@@ -15,7 +15,34 @@ import { Readable } from 'node:stream';
 import { createApi } from '../packages/api/src/app.js';
 import { memoryStore } from '../packages/api/src/store.js';
 import { verifyAccess, hashPassword } from '../packages/api/src/auth.js';
-import { seqKey, REFS } from '../packages/core/src/index.js';
+import {
+  seqKey, REFS, ALIGNER, PRODUCT_KEYS, UNPRICED_PAISE, OEM_PREMIUM,
+} from '../packages/core/src/index.js';
+
+/**
+ * One rate per product: ₹700 for an aligner, ₹1 for everything Gaurav has
+ * not priced. The same shape scripts/demo-data.mjs writes, so what a walk
+ * sees on the dev portal is what Accounts sees on the real one.
+ */
+const DEV_ALIGNER = 70000;   // ₹700 for a distributor
+
+/**
+ * One rate per product. ₹700 for an aligner on a distributor list; on an OEM
+ * list, Gaurav's premium of 06-12-2026 — 10% on a plain box, 15% on a printed
+ * one, and the printed rate again on a custom one, whose branding is charged
+ * separately. Everything he has not priced sits at ₹1 and the screen says
+ * "Not priced yet".
+ */
+const devRates = (customerType = 'distributor', boxLevel = null) => {
+  const aligner = customerType === 'oem'
+    ? Math.round(DEV_ALIGNER * (1 + (OEM_PREMIUM[boxLevel] ?? 0)) / 100) * 100
+    : DEV_ALIGNER;
+  return PRODUCT_KEYS.map((product) => ({
+    product,
+    rate_paise: product === ALIGNER ? aligner : UNPRICED_PAISE,
+    slabs: [],
+  }));
+};
 import { mountRoutes } from '../packages/api/src/routes/index.js';
 import { memoryFiles } from '../packages/api/src/files.js';
 import { SAMPLE_FILM_MP4, SAMPLE_PAPER_PDF, SAMPLE_RECORD_JPG } from './sample-files.mjs';
@@ -145,6 +172,18 @@ const store = memoryStore({
     person('u-09', 'Dr. A', 'planninglead@avmsmiles.com', 'planning_lead'),
     // The treating dentist, who seals the approval from 03-12-2026.
     person('u-22', 'Dr. A. Rao', 'dentist@example.com', 'dentist', { dentist_id: 'd-1' }),
+    // A dentist who also buys from us, 06-12-2026. Gaurav asked whether a
+    // dentist can become a channel partner — yes — and then asked not to make
+    // it two logins. So one login, two seats, and the switch is in the
+    // account menu. She treats at her own chair (d-3) and runs the Northline
+    // account (p-northline); the seat she is in replaces her role for the
+    // whole request, so she is never in both at once.
+    //
+    // Here rather than only in a test, because the screens walk opens every
+    // login's own menu and a seat nobody opens is a seat nobody has looked at.
+    person('u-30', 'Dr. R. Iyer', 'both@example.com', 'partner', {
+      partner_id: 'p-northline', dentist_id: 'd-3', second_seat: 'dentist',
+    }),
     person('u-10', 'Planner', 'planner@avmsmiles.com', 'planner'),
     person('u-04', 'Call Centre', 'bizdev@avmsmiles.com', 'bizdev'),
     person('u-21', 'BD Head', 'bdhead@avmsmiles.com', 'bizdev_head'),
@@ -241,6 +280,15 @@ const store = memoryStore({
       city: 'Coimbatore', clinic_state: 'Tamil Nadu', pin_code: '641001',
       consent: true, consent_at: new Date('2026-11-01'),
       state: 'inactive', created_at: new Date(), created_by: 'u-07' },
+    // Her chair. She owns the Northline account too — see the u-30 login.
+    { _id: 'd-3', ref: 'DR-00003', partner_id: 'p-northline', name: 'Dr. R. Iyer',
+      registration_number: 'DL-5520', state_council: 'Delhi',
+      mobile: '+91 90000 10003', email: 'both@example.com',
+      registration_verified_at: new Date('2026-11-02'), registration_verified_by: 'u-02',
+      clinic: 'Northline Dental Care', clinic_address: '22 Ring Road, Lajpat Nagar',
+      city: 'Delhi', clinic_state: 'Delhi', pin_code: '110024',
+      consent: true, consent_at: new Date('2026-11-01'),
+      state: 'active', user_id: 'u-30', created_at: new Date(), created_by: 'u-08' },
     { _id: 'd-9', ref: 'DR-00009', partner_id: 'p-northline', name: 'Dr. B. Singh',
       registration_number: 'DL-7781', state_council: 'Delhi',
       mobile: '+91 90000 10009', email: 'b.singh@example.com',
@@ -369,33 +417,72 @@ const store = memoryStore({
       desk: 'sales', sourced_by: 'u-06', sourced_desk: 'sales',
       created_at: new Date('2026-11-24'), created_by: 'u-06' },
   ],
+  // Every product on every list, which is how the portal now writes them.
+  //
+  // Two faults lived here until 06-12-2026. The aligner said ₹18,500 — a
+  // whole case wearing the name of a unit, so a hundred aligners billed
+  // ₹18.5 lakh instead of ₹70,000. And the quantity breaks and the OEM
+  // premium (₹675, ₹650, ₹725, ₹765) were figures I invented to make the
+  // fixture look real; nobody had agreed any of them. An invented number
+  // that looks decided is how the first fault survived, so both are gone.
+  //
+  // ₹700 is Gaurav's figure. Everything else sits at UNPRICED_PAISE (₹1)
+  // and the screen says "Not priced yet". No slabs until he sets them.
   price_lists: [
-    // One aligner is one arch: ₹700, less by quantity. These said ₹18,500
-    // for one "aligner" until 06-12-2026 — a whole case wearing the name of
-    // a unit.
-    { _id: 'prl-1', name: 'Distributor full 2026-10', customer_type: 'distributor',
+    { _id: 'prl-1', name: 'Distributor — full supply 2026', customer_type: 'distributor',
       supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-      rates: [
-        { product: 'aligner', rate_paise: 70000,
-          slabs: [{ from: 100, rate_paise: 67500 }, { from: 500, rate_paise: 65000 }] },
-        { product: 'retainer', rate_paise: 325000 },
-      ],
+      rates: devRates(),
       approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
-    { _id: 'prl-2', name: 'Distributor full 2026-12', customer_type: 'distributor',
+    { _id: 'prl-2', name: 'Distributor — full supply 2026 (revised)', customer_type: 'distributor',
       supply_type: 'full', state: 'draft', in_force_from: new Date('2026-12-01'),
-      rates: [{ product: 'aligner', rate_paise: 72500,
-        slabs: [{ from: 100, rate_paise: 70000 }, { from: 500, rate_paise: 67500 }] }],
+      rates: devRates(),
       created_at: new Date('2026-11-25'), created_by: 'u-18' },
-    // A white-label partner buys the same aligners in their own box.
-    { _id: 'prl-4', name: 'OEM full 2026-10', customer_type: 'oem',
-      supply_type: 'full', state: 'live', in_force_from: new Date('2026-10-01'),
-      rates: [{ product: 'aligner', rate_paise: 74000,
-        slabs: [{ from: 100, rate_paise: 71500 }, { from: 500, rate_paise: 69000 }] }],
+    // A white-label partner buys the same aligners in their own box and pays
+    // the OEM premium Gaurav set on 06-12-2026. One live list per box way:
+    // the three ways are three prices, and the till looks for the list that
+    // matches the account's own box way, so a missing one means that third of
+    // the OEM book cannot be sold to at all.
+    { _id: 'prl-4', name: 'OEM plain box — full supply 2026', customer_type: 'oem',
+      supply_type: 'full', box_level: 'plain', state: 'live',
+      in_force_from: new Date('2026-10-01'), rates: devRates('oem', 'plain'),
       approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
-    { _id: 'prl-3', name: 'OEM phased 2026-07', customer_type: 'oem',
-      supply_type: 'phased', state: 'superseded', in_force_from: new Date('2026-07-01'),
-      rates: [{ product: 'aligner', rate_paise: 76500 }], superseded_by: 'prl-4',
+    { _id: 'prl-5', name: 'OEM printed box — full supply 2026', customer_type: 'oem',
+      supply_type: 'full', box_level: 'printed', state: 'live',
+      in_force_from: new Date('2026-10-01'), rates: devRates('oem', 'printed'),
+      approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
+    { _id: 'prl-6', name: 'OEM custom box — full supply 2026', customer_type: 'oem',
+      supply_type: 'full', box_level: 'custom', state: 'live',
+      in_force_from: new Date('2026-10-01'), rates: devRates('oem', 'custom'),
+      approved_by: 'u-02', created_at: new Date('2026-09-20'), created_by: 'u-18' },
+    { _id: 'prl-3', name: 'OEM custom box — phased supply 2026 (superseded)',
+      customer_type: 'oem', supply_type: 'phased', box_level: 'custom',
+      state: 'superseded', in_force_from: new Date('2026-07-01'),
+      rates: devRates('oem', 'custom'), superseded_by: 'prl-6',
       created_at: new Date('2026-06-20'), created_by: 'u-18' },
+  ],
+  // Offers, 06-12-2026. One running, one drafted and one that was stopped
+  // early, so the screen shows all three states and the till has something
+  // real to apply.
+  offers: [
+    { _id: 'of-1', ref: 'OF-2026-001', name: 'December push', state: 'live',
+      kind: 'percent', percent: 10, off_paise: 0,
+      runs_from: new Date('2026-12-01'), runs_to: new Date('2026-12-31'),
+      min_quantity: 100, partner_ids: [], customer_types: ['distributor'],
+      box_levels: [], products: [], approved_by: 'u-20',
+      created_at: new Date('2026-11-28'), created_by: 'u-20' },
+    { _id: 'of-2', ref: 'OF-2026-002', name: 'New year, new chairs', state: 'draft',
+      kind: 'per_unit', percent: null, off_paise: 3500,
+      runs_from: new Date('2027-01-01'), runs_to: new Date('2027-01-31'),
+      min_quantity: null, partner_ids: [], customer_types: [],
+      box_levels: [], products: [],
+      created_at: new Date('2026-12-04'), created_by: 'u-06' },
+    { _id: 'of-3', ref: 'OF-2026-003', name: 'Diwali week', state: 'ended',
+      kind: 'percent', percent: 7.5, off_paise: 0,
+      runs_from: new Date('2026-10-15'), runs_to: new Date('2026-11-15'),
+      min_quantity: null, partner_ids: [], customer_types: [],
+      box_levels: [], products: [], approved_by: 'u-20',
+      ended_reason: 'the stock it was clearing has gone',
+      created_at: new Date('2026-10-10'), created_by: 'u-20' },
   ],
   territories: [
     { _id: 'tr-west', name: 'West', owner_id: 'u-05', target_paise: 400000000, period: '2026-Q4',
@@ -597,16 +684,20 @@ const store = memoryStore({
   // partner had already paid for in their block — the same trays billed
   // twice.
   //
-  // 200 at the ₹675 slab: ₹1,35,000 and ₹1,59,300 with GST.
-  // 500 at the ₹650 slab: ₹3,25,000 and ₹3,83,500 with GST.
+  // At ₹700 an aligner, flat — the quantity breaks these used (₹675 and
+  // ₹650) were figures I invented, not ones Gaurav set, and a made-up rate
+  // on a sample invoice is read as the real rate by whoever reads it next.
+  //
+  // 200 aligners: ₹1,40,000 and ₹1,65,200 with GST at 18%.
+  // 500 aligners: ₹3,50,000 and ₹4,13,000 with GST at 18%.
   invoices: [
     { _id: 'inv-1', ref: 'INV-2026-0438', partner_id: 'p-coastal',
-      einvoice_number: '112026000438', total_paise: 15930000,
-      tax_paise: 2430000, paid_paise: 15930000, state: 'paid',
+      einvoice_number: '112026000438', total_paise: 16520000,
+      tax_paise: 2520000, paid_paise: 16520000, state: 'paid',
       created_at: new Date('2026-11-20'), created_by: 'u-18' },
     { _id: 'inv-2', ref: 'INV-2026-0441', partner_id: 'p-coastal',
-      einvoice_number: null, total_paise: 38350000,
-      tax_paise: 5850000, paid_paise: 0, state: 'raised',
+      einvoice_number: null, total_paise: 41300000,
+      tax_paise: 6300000, paid_paise: 0, state: 'raised',
       created_at: new Date('2026-11-29'), created_by: 'u-18' },
   ],
   // A block is bought against the account, so the line names no case.
@@ -614,15 +705,15 @@ const store = memoryStore({
     { _id: 'il-1', at: new Date('2026-11-20'), invoice_ref: 'INV-2026-0438',
       partner_id: 'p-coastal', case_ref: null, product: 'aligner',
       description: '200 aligners',
-      quantity: 200, rate_paise: 67500, discount_paise: 0, tax_rate: 18,
-      tax_paise: 2430000, amount_paise: 15930000, price_list_id: 'prl-1',
+      quantity: 200, rate_paise: 70000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 2520000, amount_paise: 16520000, price_list_id: 'prl-1',
       price_list_in_force_from: new Date('2026-10-01'),
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
     { _id: 'il-2', at: new Date('2026-11-29'), invoice_ref: 'INV-2026-0441',
       partner_id: 'p-coastal', case_ref: null, product: 'aligner',
       description: '500 aligners',
-      quantity: 500, rate_paise: 65000, discount_paise: 0, tax_rate: 18,
-      tax_paise: 5850000, amount_paise: 38350000, price_list_id: 'prl-1',
+      quantity: 500, rate_paise: 70000, discount_paise: 0, tax_rate: 18,
+      tax_paise: 6300000, amount_paise: 41300000, price_list_id: 'prl-1',
       price_list_in_force_from: new Date('2026-10-01'),
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
   ],
@@ -637,13 +728,13 @@ const store = memoryStore({
   // round number somebody typed.
   aligner_credits: [
     { _id: 'ac-1', at: new Date('2026-11-20'), credit_ref: 'AC-2026-00001',
-      partner_id: 'p-coastal', kind: 'purchased', aligners: 200, rate_paise: 67500,
+      partner_id: 'p-coastal', kind: 'purchased', aligners: 200, rate_paise: 70000,
       invoice_ref: 'INV-2026-0438', case_ref: null, arch: null,
       set_from: null, set_to: null, reason: null,
       actor_id: 'u-18', actor_role: 'accounts', actor_name: 'Accounts',
       created_by: 'u-18', release: '0.1.0-dev' },
     { _id: 'ac-2', at: new Date('2026-11-29'), credit_ref: 'AC-2026-00002',
-      partner_id: 'p-coastal', kind: 'purchased', aligners: 500, rate_paise: 65000,
+      partner_id: 'p-coastal', kind: 'purchased', aligners: 500, rate_paise: 70000,
       invoice_ref: 'INV-2026-0441', case_ref: null, arch: null,
       set_from: null, set_to: null, reason: null,
       actor_id: 'u-18', actor_role: 'accounts', actor_name: 'Accounts',
@@ -659,12 +750,12 @@ const store = memoryStore({
   receipts: [
     { _id: 'rc-1', at: new Date('2026-11-25'), receipt_ref: 'RCP-2026-0012',
       partner_id: 'p-coastal', method: 'neft', bank_reference: 'NEFT88120',
-      amount_paise: 15930000, matched_to: ['INV-2026-0438'],
+      amount_paise: 16520000, matched_to: ['INV-2026-0438'],
       actor_id: 'u-18', actor_role: 'accounts', created_by: 'u-18', release: '0.1.0-dev' },
   ],
   payments: [
     { _id: 'pm-1', partner_id: 'p-coastal', method: 'neft', reference: 'NEFT88120',
-      amount_paise: 15930000, received_at: new Date('2026-11-25'),
+      amount_paise: 16520000, received_at: new Date('2026-11-25'),
       matched_to: ['INV-2026-0438'], receipt_ref: 'RCP-2026-0012', state: 'matched',
       created_at: new Date(), created_by: 'u-18' },
   ],

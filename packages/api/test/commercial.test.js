@@ -20,8 +20,28 @@ const seed = () => portal({
         rates: [{ product: 'aligner', rate_paise: 1950000 }],
         created_at: new Date('2026-11-25'), created_by: 'u-18' },
       { _id: 'pl-empty', name: 'OEM phased 2026-12', customer_type: 'oem',
-        supply_type: 'phased', state: 'draft', in_force_from: new Date('2026-12-01'),
+        supply_type: 'phased', box_level: 'custom', state: 'draft',
+        in_force_from: new Date('2026-12-01'),
         rates: [], created_at: new Date('2026-11-25'), created_by: 'u-18' },
+      // The three OEM box ways, live together. Gaurav's premium of
+      // 06-12-2026 prices them differently, so each is its own list — and
+      // these are here to prove that making one of them live leaves the
+      // other two alone.
+      { _id: 'pl-oem-plain', name: 'OEM plain full 2026-10', customer_type: 'oem',
+        supply_type: 'full', box_level: 'plain', state: 'live',
+        in_force_from: new Date('2026-10-01'),
+        rates: [{ product: 'aligner', rate_paise: 77000 }],
+        created_at: new Date('2026-09-20'), created_by: 'u-18' },
+      { _id: 'pl-oem-printed', name: 'OEM printed full 2026-10', customer_type: 'oem',
+        supply_type: 'full', box_level: 'printed', state: 'live',
+        in_force_from: new Date('2026-10-01'),
+        rates: [{ product: 'aligner', rate_paise: 80500 }],
+        created_at: new Date('2026-09-20'), created_by: 'u-18' },
+      { _id: 'pl-oem-printed-next', name: 'OEM printed full 2026-12', customer_type: 'oem',
+        supply_type: 'full', box_level: 'printed', state: 'draft',
+        in_force_from: new Date('2026-12-01'),
+        rates: [{ product: 'aligner', rate_paise: 82000 }],
+        created_at: new Date('2026-11-25'), created_by: 'u-18' },
     ],
     leads: [
       // Inbound: marketing sent these in and the call centre is on them.
@@ -86,6 +106,58 @@ test('making a list live supersedes the one it replaces, in the same step', asyn
   const live = store._data.price_lists.filter(
     (p) => p.state === 'live' && p.customer_type === 'distributor' && p.supply_type === 'full');
   assert.equal(live.length, 1);
+});
+
+test('making one OEM box way live leaves the other two alone', async () => {
+  // The bug this was written against: the supersede step matched on customer
+  // and supply type only, so publishing the printed list would have
+  // superseded the plain and custom ones with it — two thirds of the OEM
+  // book going dark, with nothing on any screen to say why, and every sale
+  // to those partners refused with "there is no live price list".
+  const { app, store } = seed();
+  const { status, body } = await call(app, 'POST', '/api/price-lists/pl-oem-printed-next/live', { as: 'admin' });
+  assert.equal(status, 200);
+  assert.equal(body.superseded, 1, 'only the printed list it replaces');
+
+  const byId = (id) => store._data.price_lists.find((p) => p._id === id);
+  assert.equal(byId('pl-oem-printed').state, 'superseded');
+  assert.equal(byId('pl-oem-plain').state, 'live', 'the plain box still has a price');
+  assert.equal(byId('pl-live').state, 'live', 'and so does the distributor book');
+});
+
+test('an OEM price list has to name its box way, and a distributor one must not', async () => {
+  const { app } = seed();
+  const rates = [{ product: 'aligner', rupees: 805 }];
+
+  const vague = await call(app, 'POST', '/api/price-lists', {
+    as: 'accounts',
+    body: {
+      name: 'OEM full 2027', customer_type: 'oem', supply_type: 'full',
+      in_force_from: '2027-01-01', rates,
+    },
+  });
+  assert.equal(vague.status, 400);
+  assert.match(vague.body.error, /plain, printed or custom/);
+
+  const wrong = await call(app, 'POST', '/api/price-lists', {
+    as: 'accounts',
+    body: {
+      name: 'Distributor full 2027', customer_type: 'distributor', supply_type: 'full',
+      box_level: 'plain', in_force_from: '2027-01-01', rates,
+    },
+  });
+  assert.equal(wrong.status, 400);
+  assert.match(wrong.body.error, /our own box/);
+
+  const ok = await call(app, 'POST', '/api/price-lists', {
+    as: 'accounts',
+    body: {
+      name: 'OEM printed full 2027', customer_type: 'oem', supply_type: 'full',
+      box_level: 'printed', in_force_from: '2027-01-01', rates,
+    },
+  });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.box_level, 'printed');
 });
 
 test('an empty price list cannot go live', async () => {
@@ -701,4 +773,82 @@ test('the desk roster is for whoever may hand work out, and nobody else', async 
 
   const caller = await call(app, 'GET', '/api/leads/desk-members?desk=bizdev', { as: 'bizdev' });
   assert.equal(caller.status, 403);
+});
+
+// --- offers ----------------------------------------------------------------
+//
+// Gaurav, 06-12-2026: "if there are clear offers going on, on our portal...
+// then that discount can be automatically added", and "running offers can be
+// configured by marketing team". There is no marketing login, so drafting is
+// open to the sales area and publishing is the program head's — the same
+// authority that negotiates bulk discounts.
+
+const OFFER = {
+  name: 'December push',
+  kind: 'percent',
+  percent: 10,
+  runs_from: '2026-12-01',
+  runs_to: '2026-12-31',
+};
+
+test('a sales member may draft an offer and may not run one', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/offers', { as: 'salesMember', body: OFFER });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.match(made.body.ref, /^OF-2026-\d{3}$/);
+  assert.equal(made.body.state, 'draft');
+
+  // A live offer discounts every sale it covers, which has one owner.
+  const byMember = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'salesMember', body: { to: 'live' },
+  });
+  assert.equal(byMember.status, 403);
+
+  const byHead = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'live' },
+  });
+  assert.equal(byHead.status, 200, JSON.stringify(byHead.body));
+  assert.equal(byHead.body.state, 'live');
+});
+
+test('an offer with no end date is refused while somebody is still looking at the form', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/offers', {
+    as: 'programHead', body: { ...OFFER, runs_to: null },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /needs a date it ends/);
+});
+
+test('rupees typed for an amount offer become paise once', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/offers', {
+    as: 'programHead',
+    body: {
+      ...OFFER, kind: 'per_unit', percent: null, off_rupees: 35,
+    },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.off_paise, 3500);
+  assert.equal(r.body.percent, null, 'and a percentage is not left lying beside it');
+});
+
+test('ending an offer early needs a reason', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/offers', { as: 'programHead', body: OFFER });
+  await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'live' },
+  });
+
+  const thin = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'ended' },
+  });
+  assert.equal(thin.status, 409);
+
+  const full = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'programHead', body: { to: 'ended', reason: 'the stock it was clearing has gone' },
+  });
+  assert.equal(full.status, 200);
+  assert.equal(full.body.state, 'ended');
+  assert.match(full.body.ended_reason, /stock it was clearing/);
 });
