@@ -21,6 +21,9 @@
 #            DEMO_PASSWORD in the environment, which is never printed
 #   attach   hand the sample data already here to the logins that exist now
 #   remove   take the sample data out again
+#   engagements  move accounts written before 06-12-2026 onto the
+#            engagements model — not sample data, but the same reason: the
+#            hosted database is only reachable from inside the container
 #
 # The seeding never stops the portal from starting. A portal that will not
 # come up because its sample data failed is a worse outcome than a portal
@@ -76,6 +79,21 @@ elif [ "$SEED_DEMO" = "attach" ]; then
   # reason to.
   echo "SEED_DEMO=attach — handing the sample data to the logins that exist now."
   node scripts/demo-data.mjs --attach || echo "Re-attach did not finish. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "engagements" ]; then
+  # Not sample data at all, but it belongs here for the same reason as the
+  # rest: the script has to reach the hosted database, and that database is
+  # only reachable from inside the container.
+  #
+  # Moves accounts written before 06-12-2026 onto the engagements model —
+  # the ones still carrying `type`, `box_level` or `white_label`, which the
+  # schema no longer declares and so can no longer be saved. It says what it
+  # would change first, then changes it, and reads every moved row back
+  # through the model to prove it validates. Running it twice is harmless:
+  # an account already moved is skipped.
+  echo "SEED_DEMO=engagements — moving accounts onto the engagements model."
+  node scripts/partner-engagements.mjs --check || echo "The check did not finish. Carrying on."
+  node scripts/partner-engagements.mjs || echo "The move did not finish. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
 elif [ "$SEED_DEMO" = "remove" ]; then
   echo "SEED_DEMO=remove — taking the sample data out before starting."
