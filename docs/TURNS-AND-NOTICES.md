@@ -249,30 +249,85 @@ and is what will be built. Gaurav's call.
 
 ---
 
-## 6. What has to be built
+## 6. What has been built, and what is left
 
-In order, each merging on its own.
+Built on 06-12-2026, each merging on its own:
 
-1. **`turnOf`** — the rule, with its table of turns per lifecycle state, who
-   holds them, and how many days is too long. No screen changes yet.
-2. **The dashboard's "waiting on you", rebuilt on turns.** This alone fixes
-   six roles being told to do Admin's job and four roles being told they are
-   idle. Biggest change for the least new machinery.
-3. **The bell** — a notice record per person, the count, the list, each line
-   opening the record it is about. In-portal only, so it works with nothing
-   configured.
-4. **The notice spine** — which turn-handovers raise which notice, to whom,
-   in what words, in ten languages, with the patient-name rule enforced
-   where the sentence is built.
-5. **Email**, behind the same four-method seam as the file store, so the
-   portal runs with no SMTP account and lights up when there is one.
-6. **The morning digest**, as a script on a schedule — never a timer inside
-   the web process, same rule as retention.
-7. **WhatsApp through Wati**, last, because it needs approved templates.
-8. **The dentist's and partner's own screens**, in their own language: the
-   patient list as the dentist's home, the plan approval first in the menu,
-   the clinical note, status as a sentence. Specified in the
-   treating-dentist scope of 06-12 and still the right order.
+1. **`turnOf`** — `packages/core/src/rules/turns.js`, with its table of
+   turns per lifecycle state, who holds them, and how long is too long. A
+   structural guard refuses a turn whose holder cannot make any move out of
+   that state; turns discharged outside the portal, such as paying an
+   invoice, are marked `offPortal` and say why.
+2. **The dashboard's "waiting on you", rebuilt on turns.** Six roles stopped
+   being told to do Admin's job; the dentist, the planner, the partner and
+   the production head started seeing their queues, with how long each has
+   waited and how many are late.
+3. **The bell** — `routes/notices.js` and `apps/web/src/bell.jsx`. Scope
+   answers `notices` above the role switch, so full access to the portal is
+   not access to an inbox.
+4. **The notice spine** — thirty handovers in `rules/notices.js`, hooked on
+   `req.audit` so all 209 moves are covered at once. `NOTICE_VARS` is the
+   allowlist and no patient's name can reach a notice.
+5. **The morning digest** — `scripts/digest.mjs`, built from
+   `packages/api/src/digest.js` so it is tested rather than only runnable
+   against Atlas.
+6. **The chase** — at twice a turn's allowance it is said again to the
+   holder, at three times to the role above. Once per record per day.
+
+Left:
+
+7. **Email**, behind the same four-method seam as the file store. The
+   interface is written and reports itself unconfigured; it needs a sender.
+8. **WhatsApp through Wati** — needs the approved templates and the
+   white-label decision in §5.
+9. **The dentist's and partner's own screens** — the patient list as the
+   dentist's home, the clinical note, status as a sentence. The case
+   timeline with its per-line actions is already built, which covers most of
+   what §4 of the treating-dentist scope asked for.
+
+### Two changes tried and taken back out
+
+`NOT_IN_MENU` does not mean "leave it off the menu": `needsModule` reads it
+and answers **404 on the route as well**, deliberately, so a screen that is
+not yours cannot be confirmed to exist. So it is the wrong tool for a screen
+somebody should not be *offered* but whose records they may still read.
+
+Taking M12 off the channel partner's menu turned an honest 403 on the seal
+into a 404 on a plan they had just read at 200 — and the screen already
+tells them only the treating dentist approves. Taking M04 off the dentist's
+broke a dentist admitting a patient, because the route reads their own
+record to attribute the patient to the right chair.
+
+---
+
+## 8. What the local checks could not see
+
+Worth recording, because four defects on the day this was built passed every
+check and three of them would have reached production.
+
+**Every local check runs on the in-memory store.** `npm test`, the dev
+portal and `npm run walk` all use `memoryStore`, which creates a collection
+the moment anything asks for one. `mongoStore` throws `No model for X`. So:
+
+- a mongoose model added to `records.js` and not to `ALL_RECORDS` stops the
+  real server dead on `createIndexes()`
+- a route reading a collection absent from the server's `MODELS` map throws
+  a 500 on every request, for as long as it exists — which is how
+  `brand_kits` and `sets` were found, both broken since the day they were
+  written
+
+**A bundler resolves imports, not identifiers.** `npm run build` passes a
+component using a name it never declared. `npm run lint` — one rule,
+`no-undef` — now catches it, and caught seven.
+
+**Nothing resolved a named import.** `node --check` and lint both pass
+`import { LANGUAGES } from '@avm/core'` where it does not live, and a script
+is the dangerous case because nothing imports it: it fails once, on a
+schedule, at six in the morning.
+
+Each of these now has a test, and each test was proved to fire on the real
+defect before being trusted. The pattern is the same every time: **a check
+that cannot fail is worse than no check**, because it reports success.
 
 ---
 
