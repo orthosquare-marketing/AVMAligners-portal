@@ -700,6 +700,34 @@ for (const [kind, spec] of Object.entries(REFS)) {
   for (let i = 0; i < next; i += 1) await store.nextSeq(key);
 }
 
+/**
+ * `--empty` strips everything but the sign-ins.
+ *
+ * Added 06-12-2026. CI runs the end-to-end suite against a freshly seeded
+ * portal with no records in it at all, and three new checks went red there
+ * while passing here — they asserted that a row carried its parent, on a
+ * portal that had no rows. A check that fires on an empty portal is
+ * reporting the portal's emptiness rather than its behaviour, and a red CI
+ * run everybody learns to ignore is worse than no check.
+ *
+ * This is how to find that out before pushing:
+ *
+ *   PORT=4100 node scripts/dev-no-db.mjs --empty
+ */
+if (process.argv.includes('--empty')) {
+  const keep = new Set(['users', 'sequences']);
+  for (const name of Object.keys(store._data)) {
+    if (!keep.has(name)) store._data[name] = [];
+  }
+  // And only the sign-ins that do not point at something just removed. A
+  // partner login whose partner record is gone is a state CI never has and
+  // the live portal cannot reach, and leaving it in made this flag lie
+  // about what it was standing in for.
+  store._data.users = (store._data.users ?? [])
+    .filter((u) => !u.partner_id && !u.dentist_id);
+  console.log(`Started empty: ${store._data.users.length} sign-in(s), no records.`);
+}
+
 store.events = [];
 store.audit = async (e) => { store.events.push(e); await store.insert('audit_events', e); };
 

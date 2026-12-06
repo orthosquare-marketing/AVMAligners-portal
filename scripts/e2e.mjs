@@ -488,15 +488,30 @@ check('nothing is made from a plan that does not exist',
     evil.data?.sorted);
 
   // The parent on every row, and the drill-down that uses it.
-  const withParent = (all.data.rows ?? []).find((d) => d.partner);
-  check('a dentist row carries the channel partner it belongs to',
-    Boolean(withParent?.partner?.name) && Boolean(withParent?.partner?.ref),
-    withParent?.partner);
-  check('the parent is a name and a reference, never a database id',
-    !withParent || !/^[0-9a-f]{24}$/.test(String(withParent.partner?.name ?? '')),
-    withParent?.partner);
+  // On a portal with no sample data there is nothing to carry a parent, so
+  // these skip rather than fail. A check that fires on an empty portal is
+  // reporting the portal's emptiness, not its behaviour — and a red CI run
+  // that everybody learns to ignore is worse than no check at all.
+  // A dentist whose partner this viewer can actually read. Picking one by
+  // `partner_id` alone was not enough: an id can name a record that is gone
+  // or out of scope, and then the parent is rightly absent and the check
+  // fails for being right.
+  const partnerList = await call('GET', '/partners?limit=100', { token });
+  const known = new Set((partnerList.data?.rows ?? []).map((p) => String(p._id)));
+  const withParent = (all.data.rows ?? []).find((d) => known.has(String(d.partner_id)));
+  if (!withParent) {
+    skip('a dentist row carries the channel partner it belongs to',
+      'no dentist here belongs to a partner this viewer can read');
+  } else {
+    check('a dentist row carries the channel partner it belongs to',
+      Boolean(withParent.partner?.name) && Boolean(withParent.partner?.ref),
+      withParent.partner);
+    check('the parent is a name and a reference, never a database id',
+      !/^[0-9a-f]{24}$/.test(String(withParent.partner?.name ?? '')),
+      withParent.partner);
+  }
 
-  if (withParent) {
+  if (withParent?.partner?.ref) {
     const ref = withParent.partner.ref;
     const drilled = await call('GET', `/dentists?partner=${encodeURIComponent(ref)}`, { token });
     const got = drilled.data.rows ?? [];
@@ -516,12 +531,16 @@ check('nothing is made from a plan that does not exist',
 
   // Patients are their own page now, and carry their dentist.
   const patients = await call('GET', '/patients?limit=50', { token });
-  const withDentist = (patients.data?.rows ?? []).find((p) => p.dentist);
-  check('a patient row carries the dentist whose chair it is',
-    patients.status === 200 && Boolean(withDentist?.dentist?.name),
-    withDentist?.dentist);
+  const withDentist = (patients.data?.rows ?? []).find((p) => p.dentist_id);
+  if (!withDentist) {
+    skip('a patient row carries the dentist whose chair it is', 'no patients here');
+  } else {
+    check('a patient row carries the dentist whose chair it is',
+      patients.status === 200 && Boolean(withDentist.dentist?.name),
+      withDentist.dentist);
+  }
 
-  if (withDentist) {
+  if (withDentist?.dentist) {
     const dref = withDentist.dentist.ref;
     const theirs = await call('GET', `/patients?dentist=${encodeURIComponent(dref)}`, { token });
     check(`patients narrow to one dentist (${dref})`,
@@ -531,10 +550,14 @@ check('nothing is made from a plan that does not exist',
 
   // And a case carries both, which is what makes the chain walkable.
   const cases = await call('GET', '/cases?limit=50', { token });
-  const aCase = (cases.data?.rows ?? []).find((c) => c.patient || c.dentist);
-  check('a case row carries its patient and its dentist',
-    cases.status === 200 && Boolean(aCase?.patient?.name || aCase?.dentist?.name),
-    { patient: aCase?.patient, dentist: aCase?.dentist });
+  const aCase = (cases.data?.rows ?? []).find((c) => c.patient_id || c.dentist_id);
+  if (!aCase) {
+    skip('a case row carries its patient and its dentist', 'no cases here');
+  } else {
+    check('a case row carries its patient and its dentist',
+      cases.status === 200 && Boolean(aCase.patient?.name || aCase.dentist?.name),
+      { patient: aCase.patient, dentist: aCase.dentist });
+  }
 }
 
 // --- the case history a dentist reads -------------------------------------
