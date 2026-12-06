@@ -16,7 +16,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import {
-  makeRef, seqKey, balanceOf, CREDIT_KINDS, NEEDS_REASON,
+  makeRef, seqKey, balanceOf, CREDIT_KINDS, NEEDS_REASON, ALIGNER, priceBlock, SETTINGS,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 
@@ -39,8 +39,15 @@ const newRow = z.object({
   // Rupees in, paise stored — the house rule everywhere money is typed.
   // Per aligner, not for the block: the rate is what was negotiated and the
   // total is arithmetic, so storing the rate keeps the one that was agreed.
+  //
+  // Left out, the price list decides: ₹700 for one, less by the slab. Given,
+  // it is a rate negotiated below the list, and `reason` becomes required —
+  // see `priceBlock`.
   rate_rupees: z.number().min(0).optional(),
-  invoice_ref: z.string().optional(),
+  // No `invoice_ref`. A purchase raises its own invoice below, so there is
+  // no step at which somebody types the reference of an invoice that may say
+  // a different figure from the block it is paying for. A correction row
+  // (`credited`, `written_off`) has no invoice at all.
   reason: z.string().min(5).optional(),
 });
 
@@ -60,6 +67,98 @@ async function blockOf(req, partnerId) {
     { sort: { at: -1 }, limit: 5000 },
   );
   return { ...balanceOf(rows), rows };
+}
+
+/**
+ * The invoice for a block of aligners.
+ *
+ * Written 06-12-2026, when Gaurav set out what we actually sell: the unit is
+ * one aligner at ₹700 + GST, a partner buys them by the hundred, and a case
+ * is never sold at all — it draws on a block already paid for. Invoicing
+ * used to happen the other way round, per approved plan, at a price list
+ * that charged ₹18,500 for one "aligner".
+ *
+ * So the invoice is raised here, by the act that sells the aligners, and not
+ * by a second screen somebody has to remember to visit. One act, one price,
+ * one figure — the block, its invoice and the R09 line cannot disagree about
+ * the quantity or the rate because none of them is typed twice.
+ *
+ * No transaction, as everywhere in this portal. The invoice is written
+ * first, then its line, then the credit row. If the credit row fails the
+ * invoice is **cancelled** rather than deleted: the R09 line is a register
+ * row and stands whatever fails after it, so deleting the invoice it names
+ * would leave a line pointing at nothing. A cancelled invoice with its line
+ * intact says what was attempted and that it did not complete, which is what
+ * somebody reading the account later needs to know.
+ */
+async function invoiceForBlock(req, { partner, priced, now }) {
+  const seq = await req.db.nextSeq(seqKey('invoice', now));
+  const ref = makeRef('invoice', seq, { year: now.getFullYear() });
+
+  // This partner's own terms first, the house default second.
+  const days = partner.payment_terms_days ?? SETTINGS.payment_terms_days;
+
+  const invoice = await req.db.insert('invoices', {
+    ref,
+    partner_id: String(partner._id),
+    einvoice_number: null,
+    total_paise: priced.total_paise,
+    tax_paise: priced.tax_paise,
+    paid_paise: 0,
+    // Null until somebody decides payment terms. A due date invented here
+    // would start a reminder clock nobody agreed to.
+    due_date: days ? new Date(now.getTime() + days * 86400000) : null,
+    state: 'raised',
+    state_changed_at: now,
+    state_changed_by: req.user.id,
+    created_at: now,
+    created_by: req.user.id,
+    updated_at: now,
+    updated_by: req.user.id,
+  });
+
+  // The line, in R09. It names no case, and that is right: a block is bought
+  // against the account and spent across however many cases come later.
+  // What it does name is the rate per aligner and the list rate it came off,
+  // so an invoice disputed in March can be explained by pointing at the
+  // price list that was live in December.
+  await req.db.insert('invoice_lines', {
+    at: now,
+    invoice_ref: ref,
+    partner_id: String(partner._id),
+    case_ref: null,
+    product: ALIGNER,
+    description: priced.source === 'negotiated'
+      ? `${priced.quantity} aligners at a negotiated rate`
+      : `${priced.quantity} aligners`,
+    quantity: priced.quantity,
+    rate_paise: priced.rate_paise,
+    // What the slab or the list would have charged, less what was charged.
+    // Zero on an ordinary sale; the concession, in money, on a negotiated
+    // one — which is the figure anybody reviewing discounts wants.
+    discount_paise: (priced.list_rate_paise - priced.rate_paise) * priced.quantity,
+    tax_rate: priced.tax_rate,
+    tax_paise: priced.tax_paise,
+    amount_paise: priced.total_paise,
+    price_list_id: String(priced.price_list_id),
+    price_list_in_force_from: priced.in_force_from,
+    actor_id: req.user.id,
+    actor_role: req.user.role,
+    actor_name: req.user.name,
+    created_by: req.user.id,
+    release: req.release,
+  });
+
+  await req.audit('invoice.raise', 'invoice', ref, {
+    after: {
+      total_paise: priced.total_paise,
+      quantity: priced.quantity,
+      rate_paise: priced.rate_paise,
+      priced_by: priced.source,
+    },
+  });
+
+  return { invoice, ref, days };
 }
 
 export function creditRoutes() {
@@ -98,12 +197,17 @@ export function creditRoutes() {
       } catch (e) { next(e); }
     });
 
+
   /**
    * Selling a block, or correcting one.
    *
    * Accounts and Admin only — the grid says Full on money for both and
    * nobody else has it. A partner reads its own block and cannot add to it,
    * which is the point: aligners arrive when the money has.
+   *
+   * A purchase is priced and invoiced here, in the same act. A correction
+   * (`credited`, `written_off`) moves aligners and no money, so it raises
+   * nothing and needs a reason instead.
    */
   r.post('/',
     authorize('money', 'create'),
@@ -139,53 +243,134 @@ export function creditRoutes() {
           }
         }
 
-        if (req.body.invoice_ref) {
-          const inv = await req.db.findOne('invoices', {
-            ref: req.body.invoice_ref, partner_id: String(partner._id),
+        const now = new Date();
+
+        // Pricing the block, and raising its invoice.
+        //
+        // Only for a purchase: that is the one kind where money changes
+        // hands. A correction moves aligners between the partner and us for
+        // a reason, and raising an invoice for it would bill them for our
+        // own mistake.
+        let priced = null;
+        let billed = null;
+        if (kind === 'purchased') {
+          const priceList = await req.db.findOne('price_lists', {
+            state: 'live',
+            customer_type: partner.type,
+            supply_type: partner.supply_type_default ?? 'full',
           });
-          if (!inv) {
-            return res.status(400).json({
-              error: `No invoice ${req.body.invoice_ref} on this partner's account.`,
+          if (!priceList) {
+            return res.status(409).json({
+              code: 'GUARD',
+              error: `There is no live price list for a ${partner.type} on `
+                + `${partner.supply_type_default ?? 'full'} supply, so these aligners have no price.`,
             });
           }
+
+          const out = priceBlock({
+            priceList,
+            product: ALIGNER,
+            quantity: aligners,
+            negotiated_paise: req.body.rate_rupees === undefined
+              ? null
+              : Math.round(req.body.rate_rupees * 100),
+            reason: reason ?? null,
+          });
+          if (!out.ok) {
+            return res.status(409).json({ code: out.code, error: out.reason });
+          }
+
+          priced = {
+            ...out,
+            price_list_id: priceList._id,
+            in_force_from: priceList.in_force_from,
+          };
+          billed = await invoiceForBlock(req, { partner, priced, now });
         }
 
-        const now = new Date();
         const seq = await req.db.nextSeq(seqKey('aligner_credit', now));
         const creditRef = makeRef('aligner_credit', seq, { date: now });
 
-        const row = await req.db.insert('aligner_credits', {
-          at: now,
-          credit_ref: creditRef,
-          partner_id: String(partner._id),
-          kind,
-          aligners,
-          rate_paise: req.body.rate_rupees === undefined
-            ? null
-            : Math.round(req.body.rate_rupees * 100),
-          invoice_ref: req.body.invoice_ref ?? null,
-          case_ref: null,
-          arch: null,
-          set_from: null,
-          set_to: null,
-          reason: reason ?? null,
-          actor_id: req.user.id,
-          actor_role: req.user.role,
-          actor_name: req.user.name,
-          created_by: req.user.id,
-          release: req.release,
-        });
+        let row;
+        try {
+          row = await req.db.insert('aligner_credits', {
+            at: now,
+            credit_ref: creditRef,
+            partner_id: String(partner._id),
+            kind,
+            aligners,
+            // The rate that was actually charged, whether it came off the
+            // slab or was negotiated — not only the one somebody typed. A
+            // row saying how many aligners arrived and nothing about what
+            // they cost is a row that cannot be reconciled with its own
+            // invoice.
+            rate_paise: priced?.rate_paise ?? null,
+            invoice_ref: billed?.ref ?? null,
+            case_ref: null,
+            arch: null,
+            set_from: null,
+            set_to: null,
+            reason: reason ?? null,
+            actor_id: req.user.id,
+            actor_role: req.user.role,
+            actor_name: req.user.name,
+            created_by: req.user.id,
+            release: req.release,
+          });
+        } catch (err) {
+          // The aligners did not arrive, so the bill for them must not
+          // stand. Cancelled and not deleted — see `invoiceForBlock`: its
+          // R09 line is a register row and cannot be removed, so an invoice
+          // deleted here would leave a line naming nothing.
+          if (billed) {
+            await req.db.update('invoices', { _id: billed.invoice._id }, {
+              state: 'cancelled',
+              state_changed_at: new Date(),
+              state_changed_by: req.user.id,
+              cancelled_reason: 'The aligners could not be credited to the account, '
+                + 'so this invoice was cancelled when it was raised.',
+              updated_at: new Date(),
+              updated_by: req.user.id,
+            });
+            await req.audit('invoice.cancel', 'invoice', billed.ref, {
+              reason: 'the credit row that this invoice was raised for could not be written',
+            });
+          }
+          throw err;
+        }
 
         await req.audit(`credit.${kind}`, 'partner', partner.ref, {
           after: {
             credit_ref: creditRef, kind, aligners,
-            invoice_ref: req.body.invoice_ref ?? null,
+            invoice_ref: billed?.ref ?? null,
+            rate_paise: priced?.rate_paise ?? null,
           },
           reason: reason ?? null,
         });
 
         const after = await blockOf(req, partner._id);
-        res.status(201).json({ row: req.redact(row), balance: after.balance });
+        res.status(201).json({
+          row: req.redact(row),
+          balance: after.balance,
+          // What they were charged, said back in the same breath as what
+          // they received. Accounts is looking at this screen and should
+          // not have to go and find the invoice to check the arithmetic.
+          invoice: billed ? {
+            ref: billed.ref,
+            quantity: priced.quantity,
+            rate_paise: priced.rate_paise,
+            list_rate_paise: priced.list_rate_paise,
+            priced_by: priced.source,
+            slab_from: priced.slab_from,
+            gross_paise: priced.gross_paise,
+            tax_paise: priced.tax_paise,
+            total_paise: priced.total_paise,
+            due_date: billed.invoice.due_date ?? null,
+          } : null,
+          note: billed && !billed.days
+            ? 'No due date: neither this partner\'s terms nor a house default has been decided.'
+            : undefined,
+        });
       } catch (e) { next(e); }
     });
 

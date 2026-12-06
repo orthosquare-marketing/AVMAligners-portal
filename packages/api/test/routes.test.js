@@ -148,13 +148,15 @@ test('a role with no business in cases is refused with the rule own words', asyn
 
 // --- redaction, over the wire ---------------------------------------------
 
-test('a partner sees its own case without our cost or our factory', async () => {
+test('a partner sees its own case without our factory', async () => {
   const { app } = portal();
   const { body } = await call(app, 'GET', '/api/cases/AVM-2026-0884', { as: 'partnerA' });
   assert.equal(body.ref, 'AVM-2026-0884');
   assert.equal(body.patient_name, 'Sample Patient A');
-  assert.equal(body.cost_paise, '••••');
   assert.equal(body.machine_id, '••••');
+  // No cost to mask any more: a case has no price, because we sell
+  // aligners and not cases. See `withAligners` in routes/cases.js.
+  assert.equal(body.cost_paise, undefined);
 });
 
 test('Accounts sees the case reference and not the clinical content', async () => {
@@ -163,7 +165,25 @@ test('Accounts sees the case reference and not the clinical content', async () =
   assert.equal(body.ref, 'AVM-2026-0884');
   assert.equal(body.prescription, '••••');
   assert.equal(body.patient_name, '••••');
-  assert.equal(body.cost_paise, 1850000);      // Accounts does see our money
+});
+
+test('a case counts the aligners it has drawn from the block', async () => {
+  // Not what it cost. The partner paid for a block of aligners and the case
+  // spends from it, so the figure worth showing is how many have gone — and
+  // it is counted from the same R13 rows the balance is read from, so the
+  // two cannot drift apart.
+  const { app } = portal();
+
+  const many = await call(app, 'GET', '/api/cases', { as: 'partnerA' });
+  const row = many.body.rows.find((c) => c.ref === 'AVM-2026-0884');
+  assert.equal(typeof row.aligners_used, 'number');
+
+  const one = await call(app, 'GET', '/api/cases/AVM-2026-0884', { as: 'partnerA' });
+  assert.equal(one.body.aligners_used, row.aligners_used, 'the list and the record disagree');
+
+  // Nothing released yet on this case is zero, not a dash: it is a real
+  // answer, unlike the cost that was never written.
+  assert.equal(row.aligners_used, 0);
 });
 
 test('the mask is in the list as well as the record', async () => {

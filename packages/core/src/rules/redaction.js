@@ -54,6 +54,11 @@ const CLASSES = {
 
 const FIELD_CLASS = {
   cost: 'our_money',
+  // No record carries `cost_paise` any more — it was taken off the case on
+  // 06-12-2026, when a case stopped having a price at all. The rule stays,
+  // because this table is read by field name and the cost of the next thing
+  // somebody adds should be masked from a partner by default rather than
+  // after somebody remembers to add it here.
   cost_paise: 'our_money',
   vendor_rate_paise: 'our_money',
   vendor_name: 'our_money',

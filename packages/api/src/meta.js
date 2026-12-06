@@ -93,6 +93,14 @@ export function metaForUser(user, { release = 'dev', outOfPhase = OUT_OF_PHASE.m
       role: user.role,
       role_name: LOGINS.find((l) => l.key === user.role)?.name ?? user.role,
       level: user.level,
+      // Who this login *is*, as the records name them. Added 06-12-2026 so a
+      // screen can answer "is this row mine?" — which is what `heldBy` asks
+      // of a turn. Without them a treating dentist reading their own case
+      // was told it was waiting on a treating dentist, in the third person.
+      // These are the reader's own identifiers and nobody else's, and they
+      // name no record the reader cannot already reach.
+      id: String(user._id ?? user.id ?? ''),
+      dentist_id: user.dentist_id ?? null,
       partner_id: user.partner_id ?? null,
       territories: user.territories ?? [],
       stations: user.stations ?? [],
@@ -114,6 +122,15 @@ export function metaForUser(user, { release = 'dev', outOfPhase = OUT_OF_PHASE.m
       .map((m) => ({
         key: m.key, name: m.name, area: m.area, built: m.built, phase: m.phase,
         level: m.held,
+        // What this module is called to the person reading it.
+        //
+        // A channel partner's "Channel partner accounts" holds exactly one
+        // account — their own — because that is what scope hands them. The
+        // name is right for us and wrong for them, and Gaurav said so the
+        // first time he opened his own portal as a partner. The screen now
+        // draws their account rather than a directory of one, and the menu
+        // should say the same thing.
+        ...(m.key === 'M05' && user.partner_id ? { label_key: 'ui.yourAccountTitle' } : {}),
       })),
     // One login sees one list of logins; there is no reason to tell a partner
     // who else exists in the system.

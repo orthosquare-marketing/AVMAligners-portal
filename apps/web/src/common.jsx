@@ -6,6 +6,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import { heldBy, holderWords, turnOf } from '@avm/core';
+
 import { get } from './api.js';
 import { t, stateWord } from './i18n/active.js';
 
@@ -390,4 +392,55 @@ export function Refusal({ children }) {
 /** Something worked. Said plainly and briefly, then gone on the next action. */
 export function Done({ children }) {
   return children ? <div className="done">{children}</div> : null;
+}
+
+/**
+ * Whose move it is on this record.
+ *
+ * Replaces a sentence that four screens inferred from the wrong question.
+ * They each held a table of the moves a role may make, found none for the
+ * state in front of them, and printed *"This case is waiting on somebody
+ * else. Nothing here is yours to move."* — which is not what no-button
+ * means. On a case at `approved` it meant the move is a panel rather than a
+ * button, so the partner was told they were waiting on somebody else
+ * directly underneath "Nothing is made until you do." On an invoice at
+ * `sent` it meant the payer has no state move to make, while the payment
+ * was the one thing anybody was waiting for.
+ *
+ * So the question is asked of the turn, which is read off the record's own
+ * state and the lifecycle's `by` list, and the three answers are different
+ * things:
+ *
+ *   - nobody's move — a closed case, a paid invoice: say that.
+ *   - yours — name the act, and how long it has sat.
+ *   - somebody else's — name them, and the act they owe.
+ *
+ * `extra` lets a screen add the control that discharges the turn (release
+ * sets, a payment page) under the sentence that asks for it, so the ask and
+ * the means are in one place.
+ */
+export function WhoseTurn({ entity, row, me, extra = null }) {
+  const turn = row ? turnOf(entity, row) : null;
+  if (!row) return null;
+
+  if (!turn) {
+    return <p className="hint">{t('ui.nobodysMove')}</p>;
+  }
+
+  const mine = heldBy(turn, me?.me, row);
+  const who = holderWords(turn).map((k) => t(k)).join(' / ');
+  const held = turn.held === null ? null
+    : t(turn.held === 1 ? 'ui.oneDaySoFar' : 'ui.daysSoFar').replace('{n}', turn.held);
+
+  return (
+    <>
+      <p className={turn.late ? 'alert' : 'hint'}>
+        <b>{mine ? t('ui.yoursToDo') : `${t('ui.waitingOn')} ${who}`}</b>
+        {' — '}{t(turn.does)}
+        {held ? ` · ${held}` : ''}
+        {turn.late ? ` · ${t('ui.late')}` : ''}
+      </p>
+      {mine ? extra : null}
+    </>
+  );
 }

@@ -97,6 +97,50 @@ async function latestPlan(req, caseId) {
   return rows.find((p) => p.state === 'approved') ?? rows[0] ?? null;
 }
 
+/**
+ * What a case has drawn from the block, counted from the register.
+ *
+ * A case has no price, and that is not an omission. Gaurav set out on
+ * 06-12-2026 what is actually sold: one aligner, one arch, ₹700 + GST,
+ * bought by the hundred. The partner pays for a block and the case draws it
+ * down — so the money is on the block's invoice and a figure on the case
+ * would be a second, softer copy of it, which is the thing CLAUDE.md says
+ * not to keep.
+ *
+ * What a case does have is a count: how many aligners have gone out for it.
+ * That is the figure a partner is actually watching, because it is their
+ * block being spent, and it is countable from R13 — the same rows the
+ * balance is read from, so the two can never disagree.
+ *
+ * The model's `cost_paise` was removed in the same pass. It was declared
+ * and nothing ever wrote it, so every reader saw a dash, Accounts included:
+ * an unwritten field masks exactly as neatly as a withheld one.
+ *
+ * Scoped, through `req.scopedFor`, and pinned to the references of cases
+ * that have already been through `req.scoped` — so it can name no case the
+ * reader may not read.
+ */
+async function withAligners(req, rows) {
+  const refs = rows.map((c) => c.ref).filter(Boolean);
+  if (!refs.length) return;
+
+  const { rows: spent } = await req.db.find(
+    'aligner_credits',
+    req.scopedFor('aligner_credits', { case_ref: { $in: refs }, kind: 'consumed' }),
+    { limit: 4000 },
+  );
+
+  const used = new Map();
+  for (const row of spent) {
+    const key = String(row.case_ref);
+    used.set(key, (used.get(key) ?? 0) + (row.aligners ?? 0));
+  }
+
+  // Zero, not null: nothing has been released for this case yet is a real
+  // and useful answer, unlike a cost that was never written.
+  for (const c of rows) c.aligners_used = used.get(String(c.ref)) ?? 0;
+}
+
 export function caseRoutes() {
   const r = Router();
 
@@ -113,11 +157,12 @@ export function caseRoutes() {
         partner: { from: 'partners', key: 'partner_id' },
       },
       sort: { created_at: -1 },
+      enrich: withAligners,
     }));
 
   r.get('/:ref',
     authorize('cases', 'read'),
-    get());
+    get({ enrich: withAligners }));
 
   /**
    * The history of this case, as the treating dentist reads it.

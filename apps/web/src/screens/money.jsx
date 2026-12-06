@@ -21,7 +21,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Table, state, useRows, WhoseTurn } from '../common.jsx';
 
 /** Moves the invoice lifecycle allows, by role. */
 const INVOICE_MOVES = {
@@ -38,17 +38,17 @@ const INVOICE_MOVES = {
  *  against it. Kept in one place so no screen works it out differently. */
 const owed = (invoice) => (invoice?.total_paise ?? 0) - (invoice?.paid_paise ?? 0);
 
-function useCaseRefs(me) {
-  // Inventory, the operator, purchase and quality all reach screens that
-  // show a case reference, and none of them may read a case. Asking anyway
-  // answered 403 on four screens apiece and left the column blank with no
-  // explanation; not asking leaves it blank for the same reason, quietly.
-  const { rows, refusal } = useRows(canReach(me, 'M10') && '/cases?limit=200');
-  return (id) => {
-    if (!id || refusal) return null;
-    return rows?.find((c) => String(c._id) === String(id))?.ref ?? null;
-  };
-}
+/** What the lines on an invoice actually add up to.
+ *
+ *  Counted rather than trusted, after 06-12-2026: INV-2026-9444 showed a
+ *  total of ₹19,700 above six lines adding to ₹1,14,600, and the screen
+ *  printed both without a word. The cause was a re-seed appending lines to
+ *  invoices it recreated under the same reference, which is a demo-data
+ *  fault — but a money document whose lines contradict its total is a thing
+ *  a partner must never be asked to pay on faith, whatever caused it. So the
+ *  sum is taken here and the two are held against each other on screen. */
+const linesTotal = (invoice) =>
+  (invoice?.lines ?? []).reduce((sum, l) => sum + (l?.amount_paise ?? 0), 0);
 
 // ---------------------------------------------------------------------------
 // M06 · Price lists
@@ -240,7 +240,6 @@ function AddPriceList({ onDone, onCancel }) {
 
 export function Invoices({ me }) {
   const { rows, total, refusal, reload } = useRows('/invoices?limit=100');
-  const caseRef = useCaseRefs(me);
   const [raising, setRaising] = useState(false);
   const [paying, setPaying] = useState(false);
   const [open, setOpen] = useState(null);
@@ -263,7 +262,7 @@ export function Invoices({ me }) {
       {mayRaise && !raising && !paying && (
         <div className="row mt">
           <button type="button" onClick={() => { setRaising(true); setNote(null); }}>
-            {t('ui.raiseInvoice')}
+            {t('ui.sellAligners')}
           </button>
           <button type="button" className="plain" onClick={() => { setPaying(true); setNote(null); }}>
             {t('ui.recordAPayment')}
@@ -272,9 +271,7 @@ export function Invoices({ me }) {
       )}
 
       {raising && (
-        <RaiseInvoice
-          me={me}
-          invoices={rows ?? []}
+        <SellAligners
           onDone={(message) => { setRaising(false); setNote(message); reload(); }}
           onCancel={() => setRaising(false)}
         />
@@ -290,13 +287,16 @@ export function Invoices({ me }) {
 
       <div className="mt">
         <Table head={[
-          { label: 'Invoice' }, { label: 'Case' }, { label: 'Raised' },
+          { label: 'Invoice' }, { label: 'Aligners', num: true }, { label: 'Raised' },
           { label: 'Total' }, { label: 'Outstanding' }, { label: 'State' }, { label: 'Action' },
         ]}>
           {rows?.map((i) => (
             <tr key={i._id}>
               <td className="ref">{i.ref}</td>
-              <td className="ref">{caseRef(i.case_id) ?? '—'}</td>
+              {/* Not a case. An invoice is for a block of aligners bought
+                  against the account, which is the only thing we sell —
+                  this column read CASE and showed a dash on every row. */}
+              <td className="num">{i.aligners ?? '—'}</td>
               <td>{i.created_at ? formatDate(i.created_at) : '—'}</td>
               <td className="num">{formatMoney(i.total_paise)}</td>
               <td className="num">
@@ -325,7 +325,7 @@ export function Invoices({ me }) {
           <OneInvoice
             invoice={rows.find((i) => i.ref === open)}
             role={role}
-            caseRef={caseRef}
+            me={me}
             onChanged={(message) => { setNote(message); reload(); }}
             onClose={() => setOpen(null)}
           />
@@ -342,28 +342,38 @@ export function Invoices({ me }) {
  * list for this partner's type and supply type, so what the screen asks for
  * is what is being supplied, not what it costs.
  */
-function RaiseInvoice({ me, invoices, onDone, onCancel }) {
-  const plans = useRows('/plans?state=approved&limit=100');
-  const caseRef = useCaseRefs(me);
-  const [planId, setPlanId] = useState('');
-  const [lines, setLines] = useState([{ product: 'aligner', quantity: '1', discount_rupees: '' }]);
+/**
+ * Selling a block of aligners, which is the only thing that raises an
+ * invoice.
+ *
+ * This form used to choose an approved plan and bill the case behind it, at
+ * a price list that charged ₹18,500 for one "aligner". Gaurav set out what
+ * we actually sell on 06-12-2026: one aligner is one arch, two make a set,
+ * the unit is ₹700 + GST, and partners buy them by the hundred. A case is
+ * never sold — the partner has already paid for the aligners it draws on.
+ *
+ * So the form asks the two things that decide the money: which account, and
+ * how many. The rate comes off the live price list by quantity and is shown
+ * before anything is pressed, because a price somebody reads only after
+ * raising the invoice is a price they cannot check.
+ *
+ * A rate can be negotiated below the slab with a reason. It cannot be set
+ * above it: that is not a negotiation, and the server refuses it too.
+ */
+function SellAligners({ onDone, onCancel }) {
+  const partners = useRows('/partners?limit=200');
+  const [partnerRef, setPartnerRef] = useState('');
+  const [aligners, setAligners] = useState('100');
+  const [negotiating, setNegotiating] = useState(false);
+  const [rate, setRate] = useState('');
+  const [reason, setReason] = useState('');
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  // Three things make a plan invoiceable, and the screen knows all three, so
-  // it offers only the plans the server would accept: approved, carrying its
-  // sealed approval, and not already invoiced.
-  const invoiced = new Set((invoices ?? []).map((i) => String(i.plan_id)));
-  const offerable = (plans.rows ?? [])
-    .filter((p) => p.approval_id && !invoiced.has(String(p._id)));
-  const plan = offerable.find((p) => String(p._id) === planId);
-  const setLine = (i, k) => (e) => {
-    const next = [...lines];
-    next[i] = { ...next[i], [k]: e.target.value };
-    setLines(next);
-  };
-  const filled = lines.filter((l) => l.product.trim() && Number(l.quantity) > 0);
-  const ready = plan && filled.length > 0;
+  const live = (partners.rows ?? []).filter((p) => p.state === 'live');
+  const count = Number(aligners);
+  const ready = partnerRef && Number.isInteger(count) && count > 0
+    && (!negotiating || (Number(rate) > 0 && reason.trim().length >= 5));
 
   return (
     <form
@@ -373,16 +383,13 @@ function RaiseInvoice({ me, invoices, onDone, onCancel }) {
         setBusy(true);
         setRefusal(null);
         try {
-          const out = await post('/invoices', {
-            case_id: String(plan.case_id),
-            plan_id: String(plan._id),
-            lines: filled.map((l) => ({
-              product: l.product.trim(),
-              quantity: Number(l.quantity),
-              discount_rupees: Number(l.discount_rupees || 0),
-            })),
+          const out = await post('/aligner-credit', {
+            partner_ref: partnerRef,
+            kind: 'purchased',
+            aligners: count,
+            ...(negotiating ? { rate_rupees: Number(rate), reason: reason.trim() } : {}),
           });
-          onDone(`${out.ref ?? ''} ${t('ui.invoiceRaised')}`.trim());
+          onDone(`${out.invoice?.ref ?? ''} · ${t('ui.alignersSold').replace('{n}', count)}`.trim());
         } catch (err) {
           setRefusal(err.message);
         } finally {
@@ -390,66 +397,64 @@ function RaiseInvoice({ me, invoices, onDone, onCancel }) {
         }
       }}
     >
-      <h2>{t('ui.raiseInvoice')}</h2>
-      <p className="sub">{t('ui.raiseInvoiceExplained')}</p>
+      <h2>{t('ui.sellAligners')}</h2>
+      <p className="sub">{t('ui.sellAlignersExplained')}</p>
 
-      <Refusal>{refusal}</Refusal>
+      <Refusal>{refusal ?? partners.refusal}</Refusal>
 
-      {offerable.length === 0 ? (
+      <div className="formrow">
+        <Field label={t('col.channel_partner')} htmlFor="s-partner">
+          <select id="s-partner" required value={partnerRef} onChange={(e) => setPartnerRef(e.target.value)}>
+            <option value="">{t('ui.chooseAPartner')}</option>
+            {live.map((p) => (
+              <option key={p.ref} value={p.ref}>{p.ref} · {p.name}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label={t('col.aligners')} htmlFor="s-count">
+          <input
+            id="s-count" type="number" min="1" step="1" required
+            value={aligners} onChange={(e) => setAligners(e.target.value)}
+          />
+        </Field>
+      </div>
+      {/* Said in the unit people think in, because the number typed above is
+          the one that is billed and the one people get wrong. */}
+      {count > 0 && (
         <p className="hint">
-          {(plans.rows ?? []).length === 0 ? t('ui.noApprovedPlans') : t('ui.nothingLeftToInvoice')}
+          {t('ui.whichIsSets').replace('{n}', Math.floor(count / 2))}
+          {count % 2 === 1 ? ` ${t('ui.andOneSingleArch')}` : ''}
         </p>
-      ) : (
-        <>
-          <Field label={t('ui.approvedPlan')} htmlFor="i-plan">
-            <select id="i-plan" required value={planId} onChange={(e) => setPlanId(e.target.value)}>
-              <option value="">{t('ui.chooseApprovedPlan')}</option>
-              {offerable.map((p) => (
-                <option key={p._id} value={String(p._id)}>
-                  {caseRef(p.case_id) ?? p.case_id} · {t('ui.version')} {p.version ?? 1}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          <h3>{t('ui.whatIsSupplied')}</h3>
-          {lines.map((l, i) => (
-            <div className="formrow" key={i}>
-              <Field label={t('col.product')} htmlFor={`i-product-${i}`}>
-                <input id={`i-product-${i}`} value={l.product} onChange={setLine(i, 'product')} />
-              </Field>
-              <Field label={t('col.quantity')} htmlFor={`i-qty-${i}`}>
-                <input
-                  id={`i-qty-${i}`} type="number" min="1" step="1"
-                  value={l.quantity} onChange={setLine(i, 'quantity')}
-                />
-              </Field>
-              <Field label={t('col.discount')} htmlFor={`i-disc-${i}`}>
-                <input
-                  id={`i-disc-${i}`} type="number" min="0" step="1"
-                  value={l.discount_rupees} onChange={setLine(i, 'discount_rupees')}
-                />
-              </Field>
-            </div>
-          ))}
-
-          <div className="row">
-            <button
-              type="button" className="plain"
-              onClick={() => setLines([...lines, { product: '', quantity: '1', discount_rupees: '' }])}
-            >
-              {t('ui.addALine')}
-            </button>
-          </div>
-
-          <p className="hint mt">{t('ui.ratesComeFromTheList')}</p>
-
-          <div className="row">
-            <button type="submit" disabled={busy || !ready}>{t('ui.raiseIt')}</button>
-            <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
-          </div>
-        </>
       )}
+
+      <div className="row">
+        <button type="button" className="plain" onClick={() => setNegotiating(!negotiating)}>
+          {negotiating ? t('ui.useTheList') : t('ui.negotiateTheRate')}
+        </button>
+      </div>
+
+      {negotiating && (
+        <div className="formrow">
+          <Field label={t('ui.ratePerAligner')} htmlFor="s-rate">
+            <input
+              id="s-rate" type="number" min="0" step="1"
+              value={rate} onChange={(e) => setRate(e.target.value)}
+            />
+          </Field>
+          <Field label={t('col.reason')} htmlFor="s-reason">
+            <input id="s-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+        </div>
+      )}
+
+      <p className="hint mt">
+        {negotiating ? t('ui.belowTheListOnly') : t('ui.ratesComeFromTheList')}
+      </p>
+
+      <div className="row">
+        <button type="submit" disabled={busy || !ready}>{t('ui.sellThem')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
     </form>
   );
 }
@@ -557,7 +562,7 @@ function RecordPayment({ invoices, onDone, onCancel }) {
 }
 
 /** One invoice: its lines, what it is owed, and the moves it allows. */
-function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
+function OneInvoice({ invoice, role, me, onChanged, onClose }) {
   const i = invoice;
   const [full, setFull] = useState(null);
   const [refusal, setRefusal] = useState(null);
@@ -573,6 +578,27 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
 
   const shown = full ?? i;
   const moves = (INVOICE_MOVES[shown?.state] ?? []).filter((m) => m.roles.includes(role));
+
+  // The lines against the total. `full` carries the lines; the row in the
+  // list does not, so until the fetch lands there is nothing to compare and
+  // nothing is claimed.
+  const lines = linesTotal(full);
+  const mismatch = Boolean(full?.lines?.length) && lines !== (full?.total_paise ?? 0);
+
+  // Who may pay: whoever owes it. The route authorises this on money:read
+  // and scope decides which invoices that reaches, so the control is drawn
+  // for the state and the balance, not for a list of roles.
+  const canPay = owed(shown) > 0
+    && !['paid', 'cancelled'].includes(shown?.state)
+    && (shown?.state !== 'raised' && shown?.state !== 'filed');
+
+  const payNow = () => act(async () => {
+    const link = await post(`/invoices/${shown.ref}/pay-link`, {});
+    // Opened rather than fetched into the page: the payment happens at
+    // Razorpay, under their name, and a card number must never pass through
+    // a screen of ours.
+    if (link?.url) window.open(link.url, '_blank', 'noopener');
+  }, t('ui.payPageOpen'));
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -594,7 +620,7 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
         <div>
           <h2>{shown?.ref}</h2>
           <p className="sub">
-            {caseRef(shown?.case_id) ?? '—'} · {t(`state.${shown?.state}`)}
+            {t(`state.${shown?.state}`)}
             {shown?.einvoice_number ? ` · ${shown.einvoice_number}` : ''}
           </p>
         </div>
@@ -612,6 +638,13 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
 
       <div className="step mt">
         <h3>{t('ui.whatIsOnIt')}</h3>
+        {mismatch && (
+          <p className="alert">
+            {t('ui.linesDoNotAdd')
+              .replace('{lines}', formatMoney(lines))
+              .replace('{total}', formatMoney(shown?.total_paise ?? 0))}
+          </p>
+        )}
         <Table head={[
           { label: 'Product' }, { label: 'Quantity' }, { label: 'Rate' },
           { label: 'Discount' }, { label: 'Amount' },
@@ -626,6 +659,11 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
             </tr>
           ))}
         </Table>
+        {full?.lines?.length > 0 && (
+          <p className={mismatch ? 'alert' : 'hint'}>
+            {t('ui.linesAddUpTo')} {formatMoney(lines)}
+          </p>
+        )}
         {shown?.price_list_name && (
           <p className="hint">{t('ui.pricedFrom')} {shown.price_list_name}</p>
         )}
@@ -655,7 +693,27 @@ function OneInvoice({ invoice, role, caseRef, onChanged, onClose }) {
 
       <div className="step mt">
         <h3>{t('ui.whatNext')}</h3>
-        {moves.length === 0 && <p className="hint">{t('ui.waitingOnSomebodyElse')}</p>}
+        {/* Read off the invoice's own state, not off whether this role has a
+            button. At `sent` the only thing anybody is waiting for is the
+            payment, and the payer has no state move — so the old inference
+            told the one person who owed the money that it was somebody
+            else's turn. The control that discharges the turn sits under the
+            sentence that asks for it. */}
+        <WhoseTurn
+          entity="invoice"
+          row={shown}
+          me={me}
+          extra={canPay ? (
+            <div className="row">
+              <button type="button" disabled={busy || mismatch} onClick={payNow}>
+                {t('ui.payNow')} — {formatMoney(owed(shown))}
+              </button>
+              {mismatch && <span className="hint">{t('ui.linesDoNotAdd')
+                .replace('{lines}', formatMoney(lines))
+                .replace('{total}', formatMoney(shown?.total_paise ?? 0))}</span>}
+            </div>
+          ) : null}
+        />
         <div className="row">
           {moves.filter((m) => !m.needsEinvoice).map((m) => (
             <button
@@ -760,11 +818,14 @@ export function Statements({ me }) {
 
           <div className="step mt">
             <h3>{t('ui.invoicesInThisPeriod')}</h3>
-            <Table head={[{ label: 'Invoice' }, { label: 'Case' }, { label: 'When' }, { label: 'Amount' }]}>
+            <Table head={[
+              { label: 'Invoice' }, { label: 'Aligners', num: true },
+              { label: 'When' }, { label: 'Amount' },
+            ]}>
               {(statement.invoices ?? []).map((inv) => (
                 <tr key={inv.ref}>
                   <td className="ref">{inv.ref}</td>
-                  <td className="ref">{inv.case_ref ?? '—'}</td>
+                  <td className="num">{inv.aligners || '—'}</td>
                   <td>{inv.at ? formatDate(inv.at) : '—'}</td>
                   <td className="num">{formatMoney(inv.amount_paise)}</td>
                 </tr>
@@ -827,7 +888,15 @@ export function AlignerCredit({ me }) {
   const ref = mine ? ownRef : partnerRef;
 
   const mayBuy = ['accounts', 'admin', 'super_admin'].includes(me?.me?.role);
-  const needsReason = buying.kind === 'credited' || buying.kind === 'written_off';
+  // A correction always needs a reason — it changes what a partner is owed.
+  // So does a rate typed on a purchase, since 06-12-2026: leaving the rate
+  // blank takes the price list's own figure for that quantity, and typing
+  // one is a negotiation, which has to be explicable later. The server
+  // refuses either without a reason, so the form asks for it rather than
+  // letting somebody fill the whole thing in and be told no.
+  const negotiating = buying.kind === 'purchased' && buying.rate_rupees !== '';
+  const needsReason = buying.kind === 'credited' || buying.kind === 'written_off'
+    || negotiating;
 
   const show = async (which = ref) => {
     if (!which) return;
@@ -941,11 +1010,17 @@ export function AlignerCredit({ me }) {
                   <Field label={t('col.ratePerAligner')} htmlFor="ac-rate">
                     <input
                       id="ac-rate" type="number" min="0" value={buying.rate_rupees}
+                      placeholder={t('ui.fromThePriceList')}
                       onChange={(e) => setBuying({ ...buying, rate_rupees: e.target.value })}
                     />
                   </Field>
                 )}
               </div>
+              {buying.kind === 'purchased' && (
+                <p className="hint">
+                  {negotiating ? t('ui.belowTheListOnly') : t('ui.blankTakesTheList')}
+                </p>
+              )}
               {needsReason && (
                 <div className="formrow">
                   <Field label={t('col.reason')} htmlFor="ac-why">

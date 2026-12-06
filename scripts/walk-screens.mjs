@@ -33,7 +33,18 @@ const token = (await api('/session/sign-in', {
 })).access_token;
 
 const users = (await api('/users?limit=200', { headers: { authorization: `Bearer ${token}` } })).rows ?? [];
-const logins = users.filter((u) => u.email?.endsWith('@avmsmiles.com') && u.state !== 'closed');
+// Every login the dev portal has, including the two from outside.
+//
+// This read `@avmsmiles.com` until 06-12-2026, which is the staff domain —
+// so the channel partner and the treating dentist were the only two logins
+// the screens check never opened. They are also the two whose screens are
+// most of the portal's point, and on that day eight faults were found by
+// hand in the partner's seat alone, four of them on screens this walk had
+// been reporting as fine for a week. A check that cannot cover the role in
+// question reports success it has not earned.
+//
+// A closed login still cannot sign in, so it stays out.
+const logins = users.filter((u) => u.email && u.state !== 'closed');
 
 
 /**

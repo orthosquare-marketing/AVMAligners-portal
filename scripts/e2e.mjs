@@ -1036,6 +1036,9 @@ check('a price list can be raised', priceList.status === 201, priceList.data);
 check('and it starts as a draft, pricing nothing',
   priceList.data.state === 'draft', priceList.data.state);
 
+// There is no route that raises an invoice against a case or a plan, and
+// there should not be: we sell aligners, not cases. An invoice comes into
+// being when a block is sold, which is checked further down.
 const noPlanInvoice = await call('POST', '/invoices', {
   token,
   body: {
@@ -1043,8 +1046,8 @@ const noPlanInvoice = await call('POST', '/invoices', {
     lines: [{ product: 'aligner', quantity: 1 }],
   },
 });
-check('an invoice cannot be raised against a plan that does not exist',
-  noPlanInvoice.status === 400 || noPlanInvoice.status === 409, noPlanInvoice.data);
+check('a case cannot be invoiced, because a case is not what we sell',
+  noPlanInvoice.status === 404, noPlanInvoice.data);
 
 const invoicesUnseen = await call('GET', '/invoices?limit=5');
 check('another user cannot see the invoices', invoicesUnseen.status === 401, invoicesUnseen.status);
@@ -1068,6 +1071,25 @@ check('another user cannot see an aligner block',
 
 const anyPartner = await call('GET', '/partners?limit=1', { token });
 const blockRef = anyPartner.data?.rows?.[0]?.ref ?? null;
+const blockPartner = anyPartner.data?.rows?.[0] ?? null;
+
+// Can this portal price aligners for that partner at all?
+//
+// Buying a block needs a **live** price list carrying `aligner` for that
+// partner's type and supply. This script only ever raises a draft one — on
+// purpose, because a live price list is a commercial document and a test
+// run has no business publishing one into a real database.
+//
+// So the purchase checks look for a list that is already live and skip when
+// there is none, saying so. Found by CI on 06-12-2026: they passed here
+// against the dev portal, whose seed has live lists, and failed on a bare
+// database that had only the draft this script makes.
+const liveLists = await call('GET', '/price-lists?state=live&limit=50', { token });
+const pricesAligners = (liveLists.data?.rows ?? []).some((l) => (
+  l.customer_type === (blockPartner?.type ?? null)
+  && l.supply_type === (blockPartner?.supply_type_default ?? 'full')
+  && (l.rates ?? []).some((r) => r.product === 'aligner')
+));
 
 if (!blockRef) {
   skip('the aligner block', 'this portal has no partner to buy aligners for');
@@ -1078,12 +1100,54 @@ if (!blockRef) {
 
   const was = before.data.balance ?? 0;
 
-  const bought = await call('POST', '/aligner-credit', {
-    token,
-    body: { partner_ref: blockRef, kind: 'purchased', aligners: 40, rate_rupees: 675 },
-  });
-  check('aligners are bought at a rate that was negotiated, not looked up',
-    bought.status === 201 && bought.data.balance === was + 40, bought.data);
+  if (!pricesAligners) {
+    // Not a pass dressed as a skip: without a live list these aligners
+    // genuinely have no price, and the portal says so, which is the right
+    // answer. The checks below need one to run against.
+    skip('buying a block',
+      `no live price list carries aligners for a ${blockPartner?.type ?? 'partner'} on `
+      + `${blockPartner?.supply_type_default ?? 'full'} supply`);
+
+    const unpriced = await call('POST', '/aligner-credit', {
+      token,
+      body: { partner_ref: blockRef, kind: 'purchased', aligners: 40 },
+    });
+    check('and aligners with no price are refused rather than guessed at',
+      unpriced.status === 409 && /no live price list/.test(unpriced.data?.error ?? ''),
+      unpriced.data);
+  } else {
+    // Bought at the price list's own rate — and the invoice for them is
+    // raised by the same act, which is the only way an invoice is made.
+    const bought = await call('POST', '/aligner-credit', {
+      token,
+      body: { partner_ref: blockRef, kind: 'purchased', aligners: 40 },
+    });
+    check('aligners are bought at the price list rate, and the block grows',
+      bought.status === 201 && bought.data.balance === was + 40, bought.data);
+    check('and the sale raises its own invoice, for the aligners it sold',
+      bought.data?.invoice?.quantity === 40
+      && bought.data.invoice.gross_paise === bought.data.invoice.rate_paise * 40,
+      bought.data?.invoice);
+
+    // A rate below the list is a negotiation and needs a reason; a rate
+    // above it is not a negotiation at all.
+    const noReason = await call('POST', '/aligner-credit', {
+      token,
+      body: { partner_ref: blockRef, kind: 'purchased', aligners: 10, rate_rupees: 600 },
+    });
+    check('a rate off the price list is refused without a reason',
+      noReason.status === 409, noReason.data);
+
+    const tooHigh = await call('POST', '/aligner-credit', {
+      token,
+      body: {
+        partner_ref: blockRef, kind: 'purchased', aligners: 10,
+        rate_rupees: 100000, reason: 'testing that this is refused',
+      },
+    });
+    check('and a rate above the price list is refused outright',
+      tooHigh.status === 409, tooHigh.data);
+  }
 
   const after = await call('GET', `/aligner-credit/${blockRef}`, { token });
   check('and the balance is the sum of the rows, not a stored figure',

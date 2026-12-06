@@ -339,6 +339,98 @@ function BrandKit({ partner, mayBuild, onChanged }) {
 // M05 · Channel partner accounts
 // ---------------------------------------------------------------------------
 
+/**
+ * A partner's own account, as one page.
+ *
+ * Gaurav, looking at his own portal on 06-12-2026: *"Why is the channel
+ * partner seeing this? It is redundant."* He was right. M05 drew a
+ * directory — a search box, sortable column heads, a pager — over a table
+ * that held exactly one row, his own, and always would: scope hands a
+ * partner its own account and nothing else. The screen was written for us
+ * looking at many accounts and he was reading it as a directory of himself.
+ *
+ * The module stays in the menu. Taking it out was tried on 06-12-2026 and
+ * reverted, because `needsModule` then answers 404 on the route as well and
+ * a partner loses their own account rather than the screen that lists it.
+ * What changes is what the screen draws.
+ *
+ * So: no search over one row, no sort on a column of one, no pager. The
+ * facts of the account, the way down to their chairs, and for an OEM the
+ * box they ship in — which is the one thing on here they are likely to have
+ * a question about.
+ */
+function MyAccount({ account, canSeeDentists, drill }) {
+  if (!account) return <div className="empty">{t('ui.nothingHereYet')}</div>;
+
+  const white = isWhiteLabel(account);
+
+  return (
+    <>
+      <h1>{t('ui.yourAccountTitle')}</h1>
+      <p className="sub">{t('ui.threeNamesOneAccount')}</p>
+
+      <dl className="facts">
+        <div><dt>{t('col.code')}</dt><dd className="ref">{account.ref}</dd></div>
+        <div><dt>{t('col.name')}</dt><dd><b>{account.name}</b></dd></div>
+        <div><dt>{t('col.type')}</dt><dd>{typeName(account.type)}</dd></div>
+        <div><dt>{t('col.state')}</dt><dd>{state(account.state)}</dd></div>
+        <div><dt>{t('col.territory')}</dt><dd>{words(account.territory) || '—'}</dd></div>
+        <div><dt>{t('col.city')}</dt><dd>{account.city ?? '—'}</dd></div>
+        <div><dt>{t('col.gstin')}</dt><dd>{account.gstin ?? '—'}</dd></div>
+        <div>
+          <dt>{t('col.supply')}</dt>
+          <dd>{account.supply_type_default ? t(`ui.${account.supply_type_default}Supply`, account.supply_type_default) : '—'}</dd>
+        </div>
+        {/* Nil for everybody, by a decision of 05-12-2026 — see
+            rules/credit.js. Said as the arrangement rather than as a bare
+            ₹0, because a partner reading a zero against "credit limit"
+            will wonder whether theirs was refused. */}
+        <div>
+          <dt>{t('col.credit_limit')}</dt>
+          <dd>
+            {account.credit_limit_paise
+              ? rupees(account.credit_limit_paise)
+              : <span className="hint">{t('ui.paidBeforeShipping')}</span>}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('ui.paymentTerms')}</dt>
+          <dd>
+            {account.payment_terms_days
+              ? t('ui.nDays').replace('{n}', account.payment_terms_days)
+              : t('ui.noTermsAgreed')}
+          </dd>
+        </div>
+      </dl>
+
+      {/* Only for an OEM, because a distributor ships in our box and the
+          line would be noise on their screen. */}
+      {white && (
+        <div className="step mt">
+          <h3>{t('ui.yourBox')}</h3>
+          <p className="hint">
+            {account.box_level
+              ? t(`ui.box${account.box_level[0].toUpperCase()}${account.box_level.slice(1)}Explained`,
+                t(`ui.box${account.box_level[0].toUpperCase()}${account.box_level.slice(1)}`))
+              : t('ui.whiteLabel')}
+          </p>
+        </div>
+      )}
+
+      {canSeeDentists && (
+        <div className="row mt">
+          <button
+            type="button"
+            onClick={() => drill?.('M04', { partner: { ref: account.ref, name: account.name } })}
+          >
+            {t('ui.seeDentists')}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Partners({ me, opened, drill }) {
   // Opened from a dentist's row, the chip names the one account and the
   // search still works inside it.
@@ -360,6 +452,22 @@ export function Partners({ me, opened, drill }) {
   const canSeeDentists = Boolean(me?.menu?.find((m) => m.key === 'M04'));
   // Arrived from a dentist's row: one account, named in the chip above.
   const shown = only ? (rows ?? []).filter((p) => p.ref === only.ref) : rows;
+
+  // A partner is looking at its own account and there is only ever one of
+  // them. Everything a directory needs — search, sort, a pager — is noise
+  // over a single row, so the page is drawn rather than the table.
+  if (mine) {
+    return (
+      <>
+        <Refusal>{refusal}</Refusal>
+        <MyAccount
+          account={(rows ?? [])[0]}
+          canSeeDentists={canSeeDentists}
+          drill={drill}
+        />
+      </>
+    );
+  }
 
   return (
     <>

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 
 import {
   LIFECYCLES, LOGINS, MODULES, TURNS, ESCALATES_TO,
-  turnOf, heldBy, turnsFor, waitingFor, chaseFor,
+  turnOf, heldBy, turnsFor, waitingFor, chaseFor, holderWords,
 } from '../src/index.js';
 
 /** Every role that exists, by key. LOGINS is a list of records, not names. */
@@ -291,4 +291,28 @@ test('the role a chase escalates to is a real login that can act', () => {
     for (const r of roles) if (!ROLES.has(r)) wrong.push(`${entity} → ${r}`);
   }
   assert.deepEqual(wrong, [], wrong.join(', '));
+});
+
+test('every holder a turn names has a word to say it with', () => {
+  // `holderWords` leaves an unmapped holder out rather than printing
+  // `rel:foo_id` at a person, which means a missing entry is invisible on
+  // screen — the sentence just names one fewer party. So the map is held
+  // against the table here: a new holder kind in TURNS fails this test.
+  for (const [entity, states] of Object.entries(TURNS)) {
+    for (const [st, spec] of Object.entries(states)) {
+      const turn = turnOf(entity, { state: st, created_at: new Date() });
+      const words = holderWords(turn);
+      for (const holder of spec.holders) {
+        assert.ok(
+          words.length >= 1,
+          `${entity}/${st} holder ${holder} has no word`,
+        );
+      }
+      assert.equal(
+        words.length,
+        new Set(spec.holders).size,
+        `${entity}/${st}: ${spec.holders.length} holders, ${words.length} words`,
+      );
+    }
+  }
 });

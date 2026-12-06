@@ -1728,3 +1728,43 @@ button.link:hover { text-decoration: underline; background: var(--indigo-pale); 
   .searchbox { max-width: none; }
   .pager { justify-content: space-between; }
 }
+
+/* A figure that contradicts another figure, or a turn that has run late.
+ *
+ * Not `.warn`, which is already a modifier on a tile and a queue row and
+ * sets the colour on their children; this is the paragraph itself. It is
+ * given a rule and a ground rather than red text alone, because the one
+ * place it is used so far — an invoice whose lines do not add up to its
+ * total — is a thing somebody must not read past. */
+.alert {
+  color: var(--red);
+  background: var(--red-pale);
+  border-left: 3px solid var(--red);
+  padding: 8px 12px;
+  margin: 8px 0;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+/* The references on a queue line: which records, not only how many. */
+/* The references wrap onto a line of their own, under the sentence.
+ *
+ * The row is a flex line that did not wrap, so a span with `flex-basis:
+ * 100%` dropped into it had nowhere to go and squeezed the sentence beside
+ * it to nothing instead — "Order the aligners" stacked one word per line
+ * with the age printed through it. Caught by eye on 06-12-2026, minutes
+ * after it was written, and not by the screens walk: that check opens every
+ * screen and reads the contrast under the pointer, and neither of those
+ * notices two pieces of text sitting on top of each other. */
+.card.waiting li { flex-wrap: wrap; }
+
+.card.waiting .refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-basis: 100%;
+  /* Lined up under the sentence rather than under the count. */
+  margin: 2px 0 0 calc(2.2ch + 12px);
+}
+.card.waiting .refs button.link { font-size: 12px; padding: 2px 4px; }

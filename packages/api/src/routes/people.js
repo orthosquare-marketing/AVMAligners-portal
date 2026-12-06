@@ -72,6 +72,53 @@ const newDentist = z.object({
 
 const editDentist = newDentist.partial().omit({ consent: true }).strict();
 
+/**
+ * Which chairs are actually producing, and which have gone quiet.
+ *
+ * Scoped 06-12-2026, walking the portal as a channel partner. The roster
+ * showed every dentist as `active` with no way to tell the one who raises a
+ * case a week from the one who was approved in October and has never opened
+ * anything. For a partner whose whole business is keeping chairs busy that
+ * is the one thing the screen was for.
+ *
+ * Counted from the cases, which exist, rather than kept on the dentist where
+ * it would drift the moment a case was raised. Through `req.scopedFor` so a
+ * reader counts only the cases they could already read — a partner's roster
+ * counts that partner's cases and nobody else's.
+ *
+ * `cases:read` already guards this route, so there is no role here that may
+ * read a roster and not its cases.
+ */
+async function withActivity(req, rows) {
+  const refs = rows.map((d) => d.ref).filter(Boolean);
+  if (!refs.length) return;
+
+  const ids = rows.map((d) => String(d._id));
+  const { rows: cases } = await req.db.find(
+    'cases',
+    req.scopedFor('cases', { dentist_id: { $in: ids } }),
+    { limit: 4000 },
+  );
+
+  const seen = new Map();
+  for (const c of cases) {
+    const key = String(c.dentist_id);
+    const row = seen.get(key) ?? { cases: 0, last: null };
+    row.cases += 1;
+    const at = c.created_at ? new Date(c.created_at) : null;
+    if (at && (!row.last || at > row.last)) row.last = at;
+    seen.set(key, row);
+  }
+
+  for (const d of rows) {
+    const row = seen.get(String(d._id));
+    d.cases_raised = row?.cases ?? 0;
+    // Null, not a date far in the past: never opened a case is a different
+    // fact from opened one a long time ago, and the roster says which.
+    d.last_case_at = row?.last ?? null;
+  }
+}
+
 export function dentistRoutes() {
   const r = Router();
   r.use(needsModule('M04'), withScope('dentists'));
@@ -83,8 +130,9 @@ export function dentistRoutes() {
     with: ['partner'],
     byRef: { partner: { from: 'partners', key: 'partner_id' } },
     sort: { name: 1 },
+    enrich: withActivity,
   }));
-  r.get('/:ref', authorize('cases', 'read'), get());
+  r.get('/:ref', authorize('cases', 'read'), get({ enrich: withActivity }));
 
   /**
    * The partner proposes a dentist. Admin approves them.

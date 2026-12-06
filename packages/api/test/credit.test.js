@@ -33,7 +33,10 @@ const seeded = (extra = {}) => portal({
 // Accounts sells a block. The ordinary way aligners arrive.
 const buy = (app, body) => call(app, 'POST', '/api/aligner-credit', {
   as: 'accounts',
-  body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 500, rate_rupees: 675, ...body },
+  // No rate typed. The price list decides, which is the point of it: 500
+  // aligners fall in the ₹650 slab. A rate given here is a negotiated one
+  // and has to be below the slab and carry a reason — see pricing.test.js.
+  body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 500, ...body },
 });
 
 // The partner releases sets on its own case. AVM-2026-0869 is seeded at
@@ -57,8 +60,16 @@ test('Accounts sells a block and the balance is the sum of the rows', async () =
   assert.equal(r.body.balance, 500);
   assert.equal(r.body.row.kind, 'purchased');
   assert.equal(r.body.row.aligners, 500);
-  // Rupees in, paise stored.
-  assert.equal(r.body.row.rate_paise, 67500);
+  // Priced off the list, not typed: 500 is the ₹650 slab.
+  assert.equal(r.body.row.rate_paise, 65000);
+  // And the invoice for it is raised by the same act, so the block and the
+  // bill cannot disagree about how many or at what rate.
+  assert.ok(r.body.invoice, 'no invoice was raised for the block');
+  assert.equal(r.body.invoice.quantity, 500);
+  assert.equal(r.body.invoice.gross_paise, 32500000);   // ₹3,25,000
+  assert.equal(r.body.invoice.tax_paise, 5850000);      // 18%
+  assert.equal(r.body.invoice.total_paise, 38350000);   // ₹3,83,500
+  assert.equal(r.body.row.invoice_ref, r.body.invoice.ref);
   assert.match(r.body.row.credit_ref, /^AC-\d{4}-\d{5}$/);
 
   await buy(app, { aligners: 100 });
@@ -136,15 +147,71 @@ test('a block is filed against a partner that exists, and against the right one'
   assert.equal(theirs.status, 404);
 });
 
-test('an invoice named on a block has to be that partner\'s own', async () => {
+test('the invoice a block raises is on that partner, and its lines add up', async () => {
+  // This test used to check that an invoice reference *typed* onto a block
+  // belonged to that partner. There is no typed reference any more: the
+  // purchase raises its own invoice, so the two cannot name different
+  // partners or disagree about the quantity. What is worth holding now is
+  // that the invoice it raised is right.
   const { app, store } = seeded();
-  await store.insert('invoices', {
-    _id: 'aaaaaaaaaaaaaaaaaaaaaa01', ref: 'INV-2026-0001', partner_id: 'p-northline', state: 'sent',
-    total_paise: 100000, paid_paise: 0, created_at: new Date(), created_by: 'u-18',
+
+  const r = await buy(app);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  const { rows: invoices } = await store.find('invoices', { ref: r.body.invoice.ref });
+  assert.equal(invoices.length, 1);
+  assert.equal(String(invoices[0].partner_id), 'p-coastal');
+  assert.equal(invoices[0].state, 'raised');
+  assert.equal(invoices[0].total_paise, 38350000);
+
+  const { rows: lines } = await store.find('invoice_lines', { invoice_ref: r.body.invoice.ref });
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].quantity, 500);
+  assert.equal(lines[0].rate_paise, 65000);
+  assert.equal(lines[0].amount_paise, invoices[0].total_paise);
+  // A block is bought against the account, not against a case, so the line
+  // names none — and must not invent one.
+  assert.equal(lines[0].case_ref, null);
+});
+
+test('a negotiated rate is taken, below the slab and with a reason', async () => {
+  const { app } = seeded();
+
+  const bare = await buy(app, { rate_rupees: 600 });
+  assert.equal(bare.status, 409);
+  assert.match(bare.body.error, /reason/);
+
+  const over = await buy(app, { rate_rupees: 690, reason: 'Agreed with the program head' });
+  assert.equal(over.status, 409, 'a rate above the slab was accepted');
+
+  const ok = await buy(app, { rate_rupees: 600, reason: 'Opening order, agreed with the program head' });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  assert.equal(ok.body.row.rate_paise, 60000);
+  assert.equal(ok.body.invoice.priced_by, 'negotiated');
+  assert.equal(ok.body.invoice.list_rate_paise, 65000, 'the list rate is kept beside the one charged');
+  // GST on what changes hands, not on the list figure.
+  assert.equal(ok.body.invoice.gross_paise, 30000000);
+  assert.equal(ok.body.invoice.tax_paise, 5400000);
+});
+
+test('a correction moves aligners and raises no invoice', async () => {
+  // Billing a partner for our own remake would be the obvious way to get
+  // this wrong.
+  const { app, store } = seeded();
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: {
+      partner_ref: 'CP-0001', kind: 'credited', aligners: 4,
+      reason: 'Four trays remade after a print fault.',
+    },
   });
-  const r = await buy(app, { invoice_ref: 'INV-2026-0001' });
-  assert.equal(r.status, 400);
-  assert.match(r.body.error, /INV-2026-0001/);
+  assert.equal(r.status, 201);
+  assert.equal(r.body.invoice, null);
+  assert.equal(r.body.row.invoice_ref, null);
+  assert.equal(r.body.row.rate_paise, null);
+
+  const { total } = await store.find('invoices', {});
+  assert.equal(total, 0, 'a correction raised an invoice');
 });
 
 // --- the second gate ------------------------------------------------------
@@ -337,7 +404,8 @@ test('a partner reads its own block, rate and all', async () => {
   assert.equal(r.status, 200);
   assert.equal(r.body.balance, 500);
   // Its own terms are its own business; scope stops it seeing anybody else's.
-  assert.equal(r.body.rows[0].rate_paise, 67500);
+  // ₹650, the five-hundred slab, which is what it was actually charged.
+  assert.equal(r.body.rows[0].rate_paise, 65000);
 });
 
 test('with the module out of phase every route says so', async () => {

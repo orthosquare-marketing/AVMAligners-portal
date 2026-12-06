@@ -505,7 +505,12 @@ export const Case = model('Case', 'cases', {
   // checked against anything: a case could say it had records while the
   // drawer was empty.
   planner_id: { type: String, default: null, index: true },
-  cost_paise: paise(),
+  // No `cost_paise` here, and that is the point. It was declared and nothing
+  // in the portal or the seed ever wrote it, so every reader saw a dash —
+  // including Accounts, who may read our money and for whom an unwritten
+  // field masks exactly as neatly as a withheld one. The figure is counted
+  // from the invoice lines in R09, which is where the money is and what a
+  // dispute would be settled by. See `withCost` in routes/cases.js.
   needed_by: { type: Date, default: null },
 }, [
   [{ partner_id: 1, state: 1, created_at: -1 }],   // the partner's case list

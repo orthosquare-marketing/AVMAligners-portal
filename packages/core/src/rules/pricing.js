@@ -1,0 +1,183 @@
+// What an aligner costs.
+//
+// Scoped 06-12-2026, on Gaurav's correction. The unit we sell is **one
+// aligner**, which is one tray for one arch. Two of them make a set, because
+// a set is what the patient wears at one stage and most cases treat both
+// arches. A case is mild, moderate or complicated and needs however many
+// sets it needs — so the number of aligners a case takes varies, and that is
+// the partner's business rather than a thing we price.
+//
+// We do not sell cases. A channel partner buys aligners by the hundred,
+// sometimes one, pays for them up front, and draws the block down case by
+// case. `rules/credit.js` has said exactly this since it was written; the
+// price lists did not. They carried `aligner` at ₹18,500, which is a whole
+// case wearing the name of a unit, so a partner ordering a hundred would
+// have been billed ₹18.5 lakh instead of ₹70,000 — and a case drawing on a
+// block it had already paid for would have been billed for it a second
+// time. This file and the block sale are the two halves of that correction.
+//
+// ₹700 is the list price of one aligner, before GST. It falls by quantity,
+// and a deal can be struck below the table — which is why both a slab and a
+// negotiated rate exist here, and why the negotiated one has to be
+// explained.
+
+import { deny, allow, CODES } from './result.js';
+
+/** The product every price list must carry. One aligner, one arch. */
+export const ALIGNER = 'aligner';
+
+/**
+ * What the list says one aligner costs, before quantity and before GST.
+ *
+ * Here as the number to build a price list from, not as a fallback: a list
+ * with no rate for a product is a refusal, never a guess at ₹700. Quoting a
+ * price nobody approved is worse than saying there is no price.
+ */
+export const LIST_RATE_PAISE = 70000;
+
+/**
+ * Is this rate's slab table sound?
+ *
+ * Three things, and the third is the one worth having. A slab breaks at a
+ * quantity of two or more, because the rate on the rate itself is the price
+ * of one. The breaks ascend, so there is never a quantity two slabs claim.
+ * And the rate must not rise as the quantity does.
+ *
+ * That last is a typo guard with money behind it: a table reading 100 → ₹675
+ * and 500 → ₹695 would silently charge the largest orders the most, and the
+ * partner who noticed would be the one who had been overcharged. There is no
+ * discount structure in which buying more costs more per unit, so it is
+ * refused rather than honoured.
+ */
+export function slabsAreSound(rate) {
+  const slabs = rate?.slabs ?? [];
+  if (!Array.isArray(slabs)) return deny(CODES.GUARD, 'Slabs must be a list.');
+
+  let previousFrom = 1;
+  let previousRate = rate?.rate_paise;
+
+  if (!Number.isInteger(previousRate) || previousRate < 0) {
+    return deny(CODES.GUARD, `${rate?.product ?? 'This product'} has no rate for a single unit.`);
+  }
+
+  for (const slab of slabs) {
+    if (!Number.isInteger(slab?.from) || slab.from < 2) {
+      return deny(CODES.GUARD, 'A slab starts at a quantity of two or more.');
+    }
+    if (slab.from <= previousFrom) {
+      return deny(CODES.GUARD, `Slabs must ascend: ${slab.from} comes after ${previousFrom}.`);
+    }
+    if (!Number.isInteger(slab?.rate_paise) || slab.rate_paise < 0) {
+      return deny(CODES.GUARD, `The slab from ${slab.from} has no rate.`);
+    }
+    if (slab.rate_paise > previousRate) {
+      return deny(
+        CODES.GUARD,
+        `The slab from ${slab.from} costs more per aligner than the one below it. `
+        + 'Buying more cannot cost more.',
+      );
+    }
+    previousFrom = slab.from;
+    previousRate = slab.rate_paise;
+  }
+
+  return allow();
+}
+
+/**
+ * The rate for this quantity, off this list.
+ *
+ * The highest break at or below the quantity wins, which is what a person
+ * means by "100 and above". Ninety-nine aligners are priced at the single
+ * rate and a hundred at the hundred rate; nothing is interpolated, because a
+ * price a partner cannot work out for themselves from the list they were
+ * sent is a price they will dispute.
+ *
+ * Returns the rate and the break it came from, so the invoice line can say
+ * which slab was applied rather than only what was charged.
+ */
+export function rateFor(priceList, product, quantity) {
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    return deny(CODES.GUARD, 'Say how many aligners.');
+  }
+
+  const rate = (priceList?.rates ?? []).find((x) => x?.product === product);
+  if (!rate) {
+    return deny(
+      CODES.GUARD,
+      `${product} is not on price list ${priceList?.name ?? 'this list'}.`,
+    );
+  }
+
+  const sound = slabsAreSound(rate);
+  if (!sound.ok) return sound;
+
+  let chosen = { rate_paise: rate.rate_paise, from: 1 };
+  for (const slab of rate.slabs ?? []) {
+    if (quantity >= slab.from) chosen = { rate_paise: slab.rate_paise, from: slab.from };
+  }
+
+  return { ...allow(), rate_paise: chosen.rate_paise, from: chosen.from };
+}
+
+/**
+ * What a block of aligners costs, and on what authority.
+ *
+ * Both roads, because Gaurav asked for both: the slab is the default and a
+ * negotiated rate overrides it. The override carries two conditions.
+ *
+ * It needs a reason, because a rate off the table is a decision somebody
+ * made and the next person to read the invoice will want to know who and
+ * why. And it cannot go *above* the slab: a rate worse than the list the
+ * partner was sent is not a negotiation, it is an error or something worse,
+ * and either way it should not be possible to raise quietly from a form.
+ *
+ * GST is applied to the discounted figure, never to the list figure — the
+ * tax follows the money that changes hands.
+ */
+export function priceBlock({
+  priceList, product = ALIGNER, quantity, negotiated_paise = null, reason = null, tax_rate = 18,
+} = {}) {
+  const found = rateFor(priceList, product, quantity);
+  if (!found.ok) return found;
+
+  let rate = found.rate_paise;
+  let source = found.from > 1 ? 'slab' : 'list';
+
+  if (negotiated_paise !== null && negotiated_paise !== undefined) {
+    if (!Number.isInteger(negotiated_paise) || negotiated_paise < 0) {
+      return deny(CODES.GUARD, 'A negotiated rate must be a whole number of paise.');
+    }
+    if (negotiated_paise > found.rate_paise) {
+      return deny(
+        CODES.GUARD,
+        `This quantity is priced at ${found.rate_paise / 100} a unit on the list. `
+        + 'A negotiated rate cannot be higher than that.',
+      );
+    }
+    if (!reason || String(reason).trim().length < 5) {
+      return deny(
+        CODES.GUARD,
+        'A rate off the price list needs a reason, so the invoice can be explained later.',
+      );
+    }
+    rate = negotiated_paise;
+    source = 'negotiated';
+  }
+
+  const gross = rate * quantity;
+  const tax = Math.round(gross * (tax_rate / 100));
+
+  return {
+    ...allow(),
+    rate_paise: rate,
+    list_rate_paise: found.rate_paise,
+    slab_from: found.from,
+    source,
+    quantity,
+    gross_paise: gross,
+    tax_paise: tax,
+    total_paise: gross + tax,
+    tax_rate,
+  };
+}

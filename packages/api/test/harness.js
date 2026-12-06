@@ -77,7 +77,7 @@ export const SEED = {
       prescription: 'rx-884',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
       declaration: true,
-      patient_name: 'Sample Patient A', cost_paise: 1850000, machine_id: 'm-t1',
+      patient_name: 'Sample Patient A', machine_id: 'm-t1',
       created_at: new Date('2026-11-20'), created_by: 'u-07',
     },
     // The planted fault: no prescription, so it cannot be marked complete.
@@ -198,7 +198,18 @@ export const SEED = {
   goods_receipts: [],
   hand_overs: [],
   tracking_events: [],
-  invoice_lines: [],
+  // The line that makes AVM-2026-0884 cost ₹18,500. It is here rather than
+  // on the case, because the case no longer carries a cost of its own: the
+  // figure is counted from these rows, which is where the money actually is.
+  // The redaction tests on `cost_paise` now prove the counted figure.
+  invoice_lines: [
+    {
+      _id: 'il-1', invoice_ref: 'INV-2026-0441', partner_id: 'p-coastal',
+      case_ref: 'AVM-2026-0884', product: 'aligner', quantity: 1,
+      rate_paise: 1850000, amount_paise: 1850000, tax_rate: 18, tax_paise: 282203,
+      at: new Date('2026-11-25'), created_by: 'u-09',
+    },
+  ],
   receipts: [],
   document_issues: [],
   // Empty on purpose. A case in the seed sits at `approved` with nothing
@@ -218,7 +229,29 @@ export const SEED = {
   purchase_orders: [],
   nonconformances: [],
   documents: [],
-  price_lists: [],
+  // A live list for a distributor on full supply, at the real price.
+  //
+  // Empty until 06-12-2026, which was survivable only because an invoice was
+  // raised per approved plan and most tests never raised one. Selling a
+  // block prices itself off this list, so without it every purchase is
+  // correctly refused — aligners with no price are not sellable.
+  //
+  // ₹700 for one aligner, ₹675 from a hundred, ₹650 from five hundred, as
+  // Gaurav set out. One aligner is one arch; two make a set.
+  price_lists: [
+    {
+      _id: 'prl-live', name: 'Distributor full 2026-12',
+      customer_type: 'distributor', supply_type: 'full',
+      state: 'live', in_force_from: new Date('2026-12-01'),
+      rates: [{
+        product: 'aligner',
+        rate_paise: 70000,
+        slabs: [{ from: 100, rate_paise: 67500 }, { from: 500, rate_paise: 65000 }],
+      }],
+      approved_by: 'u-02',
+      created_at: new Date('2026-11-25'), created_by: 'u-09',
+    },
+  ],
   leads: [],
   territories: [],
   // The reference counters, set past the sample data.
