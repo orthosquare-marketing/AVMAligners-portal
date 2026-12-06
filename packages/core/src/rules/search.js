@@ -78,6 +78,77 @@ export const SORTABLE = {
 /** Anything with a meaning in a regular expression, made literal. */
 const literal = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * How long a word has to be before a typo in it can be forgiven.
+ *
+ * At three letters, allowing one mistake matches almost anything: "rao"
+ * with one edit finds "ram", "rai", "rad", "ran" and half the table. At
+ * four it is still specific enough to be useful, which is why the line is
+ * here and not lower.
+ */
+export const FUZZY_FROM = 4;
+
+/** And long enough that the pattern stops being worth building. */
+const FUZZY_TO = 20;
+
+/**
+ * The same word, allowing one mistake.
+ *
+ * Gaurav asked for this on 06-12-2026 with the example `adav` for "Jadhav" —
+ * a dropped letter, which plain substring matching will never find.
+ *
+ * Rather than a distance calculation over every row, which means reading
+ * the whole collection into memory and scoring it, the tolerance goes into
+ * the pattern itself: a word of n letters becomes an alternation of the
+ * word and every one-edit version of it. The database still does the work,
+ * both stores understand it, and the cost is bounded — about 3n branches
+ * for an n-letter word, so a dozen for a six-letter name.
+ *
+ * The three edits are the three mistakes people actually make:
+ *
+ *   a letter left out   — `ad.av` finds "adhav"   (a dot inserted)
+ *   a letter too many   — `adav` → `aav`, `adv`…  (a letter dropped)
+ *   the wrong letter    — `ad.v` finds "adav"     (a dot substituted)
+ *
+ * Transposition — "jahdav" for "jadhav" — is two substitutions and is not
+ * covered. It would double the pattern for a mistake that is rarer when
+ * typing a name one is half-remembering, which is the case this is for.
+ */
+function withOneMistake(token) {
+  const w = String(token);
+  const out = new Set([literal(w)]);
+
+  for (let i = 0; i < w.length; i += 1) {
+    // A letter the typist left out of what they typed.
+    out.add(literal(w.slice(0, i)) + '.' + literal(w.slice(i)));
+    // A letter they put in that is not there.
+    out.add(literal(w.slice(0, i) + w.slice(i + 1)));
+    // A letter they got wrong.
+    out.add(literal(w.slice(0, i)) + '.' + literal(w.slice(i + 1)));
+  }
+  // And one left out at the very end.
+  out.add(`${literal(w)}.`);
+
+  return `(?:${[...out].filter(Boolean).join('|')})`;
+}
+
+/**
+ * A word a mistake may be forgiven in.
+ *
+ * Not one with a digit in it. A reference is an identifier, not a name:
+ * `DR-00012` and `DR-00013` are one edit apart and belong to two different
+ * people, so forgiving a digit would answer a mistyped reference with
+ * somebody else's record. A name that is nearly right is a help; a
+ * reference that is nearly right is how the wrong patient gets treated.
+ * Mistype a reference and the portal says it found nothing, which is true.
+ */
+const forgivable = (t) => t.length >= FUZZY_FROM && t.length <= FUZZY_TO && !/\d/.test(t);
+
+/** Is this a search a typo could be forgiven in at all? */
+export function couldBeATypo(q) {
+  return tokensOf(q).some(forgivable);
+}
+
 /** The words of a search, in the order typed, with the empties dropped. */
 export function tokensOf(q) {
   return String(q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 8);
@@ -110,13 +181,15 @@ export function searchableFor(role, collection) {
  *
  * one `$or` per token, all of them required.
  */
-export function searchQuery(q, fields) {
+export function searchQuery(q, fields, { fuzzy = false } = {}) {
   const tokens = tokensOf(q);
   if (!tokens.length || !fields?.length) return null;
 
+  const pattern = (token) => (fuzzy && forgivable(token) ? withOneMistake(token) : literal(token));
+
   return {
     $and: tokens.map((token) => ({
-      $or: fields.map((f) => ({ [f]: { $regex: literal(token), $options: 'i' } })),
+      $or: fields.map((f) => ({ [f]: { $regex: pattern(token), $options: 'i' } })),
     })),
   };
 }

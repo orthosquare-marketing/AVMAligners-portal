@@ -418,6 +418,45 @@ check('nothing is made from a plan that does not exist',
         backwards);
     }
 
+    // Typo tolerance, asked for on 06-12-2026. A rescue, not the normal
+    // behaviour: it runs only when the exact search found nothing, and the
+    // answer says so, because a near miss that looks like a hit is how
+    // somebody acts on the wrong record.
+    // One word, long enough to forgive a mistake in, with no digits — a
+    // reference is never forgiven. Dropping a letter from the middle of it
+    // gives a search that cannot match as a substring, which is the whole
+    // point: without that the check passes on an exact hit and proves
+    // nothing.
+    const longWord = rows
+      .flatMap((d) => String(d.name ?? '').split(/[^A-Za-z]+/))
+      .filter((w) => w.length >= 6)
+      .sort((a, b) => b.length - a.length)[0];
+
+    if (!longWord) {
+      skip('a dropped letter still finds the dentist', 'no name here has a long enough word');
+    } else {
+      const owner = rows.find((d) => String(d.name ?? '').includes(longWord));
+      const dropped = longWord.slice(0, 3) + longWord.slice(4);
+      const typo = await call('GET', `/dentists?q=${encodeURIComponent(dropped)}`, { token });
+      check(`a dropped letter still finds the dentist ("${dropped}" for "${longWord}")`,
+        typo.status === 200 && (typo.data.rows ?? []).some((d) => d._id === owner._id),
+        typo.data?.rows?.map((d) => d.name));
+      check('and the answer admits it was a near miss, not a match',
+        typo.data?.forgave === true, typo.data?.forgave);
+    }
+
+    // Spelt right, the search stays exact — otherwise every search gets
+    // vaguer the more you type, which is worse than finding nothing.
+    const exact = await call('GET', `/dentists?q=${encodeURIComponent(one.name)}`, { token });
+    check('a name spelt correctly is not treated as a near miss',
+      exact.status === 200 && exact.data.forgave === false, exact.data?.forgave);
+
+    // A reference is an identifier. One edit away is a different person.
+    const wrongRef = await call('GET', `/dentists?q=${encodeURIComponent('DR-99991')}`, { token });
+    check('a mistyped reference finds nothing rather than somebody else',
+      wrongRef.status === 200 && (wrongRef.data.rows ?? []).length === 0,
+      wrongRef.data?.rows?.map((d) => d.ref));
+
     const none = await call('GET', '/dentists?q=zzzznotathing', { token });
     check('a search that matches nothing is an empty list, not an error',
       none.status === 200 && (none.data.rows ?? []).length === 0, none.status);

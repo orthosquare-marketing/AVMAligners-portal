@@ -91,9 +91,12 @@ export function useBrowse(base, { filters = {}, sort, dir, limit = 25 } = {}) {
     get(path)
       .then((d) => live && setOut({
         rows: d.rows, total: d.total ?? d.rows.length, refusal: null,
-        sortable: d.sortable ?? [], sorted: d.sorted, loading: false,
+        sortable: d.sortable ?? [], sorted: d.sorted, forgave: d.forgave ?? false,
+        loading: false,
       }))
-      .catch((e) => live && setOut({ rows: [], total: 0, refusal: e.message, sortable: [], loading: false }));
+      .catch((e) => live && setOut({
+        rows: [], total: 0, refusal: e.message, sortable: [], forgave: false, loading: false,
+      }));
     return () => { live = false; };
   }, [path, nonce]);
 
@@ -137,7 +140,7 @@ function fromAddress() {
  * searches is listed under it, in words, so nobody wonders why a mobile
  * number found nothing.
  */
-export function Search({ value, onChange, onClear, searching, placeholder, hint }) {
+export function Search({ value, onChange, onClear, searching, placeholder, hint, forgave }) {
   const box = useRef(null);
 
   // "/" puts the cursor in the search box from anywhere on the page, the way
@@ -169,6 +172,9 @@ export function Search({ value, onChange, onClear, searching, placeholder, hint 
           ? <button type="button" className="plain small" onClick={onClear}>{t('ui.clear')}</button>
           : <kbd aria-hidden="true">/</kbd>}
       </div>
+      {/* Said plainly. A near miss that looks like a hit is how somebody
+          acts on the wrong patient's record. */}
+      {forgave && <p className="hint"><b>{t('ui.closeMatches')}</b></p>}
       {hint && <p className="hint">{hint}</p>}
       {searching && <p className="hint">{t('ui.searching')}</p>}
     </div>

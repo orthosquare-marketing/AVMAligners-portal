@@ -8,7 +8,7 @@
 
 import {
   move, makeRef, REFS, seqKey, startStateOf,
-  searchableFor, searchQuery, sortBy, SORTABLE,
+  searchableFor, searchQuery, sortBy, couldBeATypo, SORTABLE,
 } from '@avm/core';
 import { notYours } from './middleware.js';
 
@@ -125,11 +125,35 @@ export const list = (opts = {}) => async (req, res, next) => {
     const sort = sortBy(req.collection, req.query.sort, req.query.dir,
       opts.sort ?? { created_at: -1 });
 
-    const { rows, total } = await req.db.find(req.collection, req.scoped(query), {
+    let { rows, total } = await req.db.find(req.collection, req.scoped(query), {
       sort,
       skip: (page - 1) * limit,
       limit,
     });
+
+    // Typo tolerance, asked for on 06-12-2026 — but only as a rescue.
+    //
+    // Forgiving a mistake in every search would cost precision in the common
+    // case, where the person spelt it right: `saili` would start returning
+    // "Sailesh" too, and a list that gets vaguer as you type more is worse
+    // than one that finds nothing. So the exact search runs first, and only
+    // when it finds nothing at all does the search run again allowing one
+    // mistake per word. The answer says which of the two the rows came
+    // from, and the screen tells the person — otherwise a near-miss looks
+    // like a hit and somebody acts on the wrong record.
+    let forgave = false;
+    if (search && total === 0 && couldBeATypo(req.query.q)) {
+      const near = searchQuery(req.query.q, fields, { fuzzy: true });
+      const again = await req.db.find(req.collection, req.scoped({ ...filter, ...near }), {
+        sort,
+        skip: (page - 1) * limit,
+        limit,
+      });
+      if (again.total > 0) {
+        ({ rows, total } = again);
+        forgave = true;
+      }
+    }
 
     const shown = rows.map((r) => req.redact(r));
     await attachParents(req, shown, opts.with);
@@ -143,6 +167,9 @@ export const list = (opts = {}) => async (req, res, next) => {
       // a second copy of these lists in the front end where they would drift
       // from the ones the server actually enforces.
       searchable: fields,
+      // True when nothing matched what was typed and these are the near
+      // misses. The screen says so above the table.
+      forgave,
       sortable: SORTABLE[req.collection] ?? [],
       sorted: { key: Object.keys(sort)[0], dir: Object.values(sort)[0] === 1 ? 'asc' : 'desc' },
     });

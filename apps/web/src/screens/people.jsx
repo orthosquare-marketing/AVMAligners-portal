@@ -103,6 +103,7 @@ export function Dentists({ me, opened, drill }) {
         value={browse.q}
         onChange={browse.setQ}
         onClear={browse.clear}
+        forgave={browse.forgave}
         hint={t('ui.searchDentistsOn')}
       />
 
@@ -287,6 +288,7 @@ export function Patients({ me, opened, drill }) {
         value={browse.q}
         onChange={browse.setQ}
         onClear={browse.clear}
+        forgave={browse.forgave}
         hint={t('ui.searchPatientsOn')}
       />
 

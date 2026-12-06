@@ -384,6 +384,7 @@ export function Partners({ me, opened, drill }) {
         value={browse.q}
         onChange={browse.setQ}
         onClear={browse.clear}
+        forgave={browse.forgave}
         hint={t('ui.searchPartnersOn')}
       />
 
@@ -581,6 +582,7 @@ export function Onboarding({ me }) {
         value={browse.q}
         onChange={browse.setQ}
         onClear={browse.clear}
+        forgave={browse.forgave}
         hint={t('ui.searchPartnersOn')}
       />
 

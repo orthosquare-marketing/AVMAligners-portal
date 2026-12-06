@@ -103,6 +103,7 @@ export function Plans({ me, opened, drill }) {
         value={browse.q}
         onChange={browse.setQ}
         onClear={browse.clear}
+        forgave={browse.forgave}
         hint={t('ui.searchPlansOn')}
       />
 

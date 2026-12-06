@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  tokensOf, searchQuery, searchableFor, sortBy, SEARCHABLE, SORTABLE,
+  tokensOf, searchQuery, searchableFor, sortBy, couldBeATypo, SEARCHABLE, SORTABLE,
 } from '../src/index.js';
 
 /** What the stores would do, so a query can be judged without either. */
@@ -175,4 +175,81 @@ test('every searchable table can also be sorted', () => {
     if (['plans', 'brand_kits'].includes(collection)) continue;
     assert.ok(SORTABLE[collection]?.length, `${collection} has no sortable column`);
   }
+});
+
+// --- forgiving a typo ------------------------------------------------------
+//
+// Asked for on 06-12-2026, with the example `adav` for "Jadhav". The
+// tolerance is one mistake per word, and it is deliberately a rescue rather
+// than the normal behaviour: see the two-phase search in the list handler.
+
+const near = (q) => run(dentists, searchQuery(q, ['ref', 'name', 'city'], { fuzzy: true }) ?? {})
+  .map((d) => d.ref);
+
+test('a letter left out is forgiven', () => {
+  // The case Gaurav asked for: "Jadhav" typed as "adav".
+  assert.deepEqual(near('adav'), ['DR-00012']);
+  assert.deepEqual(near('jadav'), ['DR-00012']);
+  assert.deepEqual(near('sngh'), ['DR-00013']);
+});
+
+test('a letter too many is forgiven', () => {
+  assert.deepEqual(near('jadhaav'), ['DR-00012']);
+  assert.deepEqual(near('jaadhav'), ['DR-00012']);
+});
+
+test('the wrong letter is forgiven', () => {
+  assert.deepEqual(near('jadhev'), ['DR-00012']);
+  assert.deepEqual(near('sinch'), ['DR-00013']);
+});
+
+test('two mistakes in one word are not', () => {
+  // One is a typo. Two is a different word, and forgiving it would turn the
+  // search into a suggestion box.
+  assert.deepEqual(near('jedhev'), []);
+});
+
+test('a short word is never forgiven, because it would match everything', () => {
+  // "rao" with one mistake finds ram, rai, rad, ran and half the table.
+  assert.ok(!couldBeATypo('rao'));
+  assert.ok(!couldBeATypo('dr'));
+  assert.ok(couldBeATypo('jadhav'));
+  assert.deepEqual(near('rao'), find('rao'));
+});
+
+test('a search with one long word among short ones can still be forgiven', () => {
+  assert.ok(couldBeATypo('dr jadhav'));
+});
+
+test('forgiving is off unless it is asked for', () => {
+  // The exact search runs first and precision is kept when the spelling is
+  // right: `saili` must not start returning "Sailesh".
+  assert.deepEqual(find('saili'), ['DR-00012']);
+  assert.deepEqual(near('saili'), ['DR-00012', 'DR-00140']);
+});
+
+test('a word that is right still finds itself first', () => {
+  assert.ok(near('jadhav').includes('DR-00012'));
+});
+
+test('a reference is never forgiven, because the near miss is a real record', () => {
+  // DR-00012 and DR-00013 are one edit apart and belong to two different
+  // people. A name that is nearly right is a help; a reference that is
+  // nearly right is how the wrong patient gets treated. Mistype one and the
+  // portal says it found nothing, which is true.
+  assert.deepEqual(near('DR-00012'), ['DR-00012']);
+  assert.ok(!couldBeATypo('DR-00014'));
+  assert.deepEqual(near('DR-00014'), []);
+});
+
+test('forgiveness does not break on punctuation', () => {
+  assert.doesNotThrow(() => near('(((('));
+  assert.doesNotThrow(() => near('[a-z'));
+  assert.doesNotThrow(() => near('....'));
+});
+
+test('a very long word is left alone', () => {
+  // Past twenty characters the pattern stops being worth building, and
+  // nobody is typo-ing a sentence into a search box.
+  assert.ok(!couldBeATypo('a'.repeat(40)));
 });
