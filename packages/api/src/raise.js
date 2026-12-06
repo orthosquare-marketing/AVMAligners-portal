@@ -136,6 +136,56 @@ export async function wouldRevealUs(db, person) {
 }
 
 /**
+ * Where a notice to this person actually goes.
+ *
+ * Gaurav settled §5 of the scope on 06-12-2026: "For branded, you can
+ * directly communicate with patient. But for white labeled, you cannot. You
+ * can only communicate with reseller... If dentist want, dentist can see on a
+ * portal... but no communication with AVM aligners brand."
+ *
+ * So on a white-label chair the dentist keeps the bell — they are inside the
+ * portal, which is where they already are — and loses every channel that
+ * leaves it. An email from our mail server gives us away as surely as a
+ * WhatsApp does; the previous rule held back only the WhatsApp, on the
+ * grounds that the email carried no branding, which was never true of the
+ * address it comes from.
+ *
+ * Nothing is lost by it: the same notice goes to the partner, who is the
+ * person we deal with on those accounts. Returns the channels to use and, so
+ * the trail is honest about it, why they were narrowed.
+ */
+async function reachFor(db, person, notice) {
+  const hidden = await wouldRevealUs(db, person);
+  if (!hidden) return { channels: notice.channels, withheld: null };
+
+  return {
+    // The bell only. Keyed off the notice's own channels so a notice that
+    // never wanted a bell does not acquire one here.
+    channels: { ...notice.channels, whatsapp: false, email: false },
+    withheld: 'white_label_chair',
+  };
+}
+
+/**
+ * The partner's logins for a white-label chair, so what the dentist cannot be
+ * told reaches the person we are allowed to tell.
+ *
+ * Read by the dentist record rather than from the row, because the row is a
+ * case or a box and the chair is what decides which way it is supplied — an
+ * account that trades both ways has some chairs we may name ourselves to and
+ * some we may not.
+ */
+async function partnerBehind(db, person) {
+  if (!person?.dentist_id) return [];
+  const dentist = await db.findOne('dentists', { _id: String(person.dentist_id) });
+  if (!dentist?.partner_id) return [];
+  const { rows } = await db.find('users', {
+    partner_id: String(dentist.partner_id), state: 'active',
+  }, { limit: 50 });
+  return rows ?? [];
+}
+
+/**
  * Raise every notice one state move earns.
  *
  * `moved` is what `move()` in core already hands the route: entity, before,
@@ -208,21 +258,44 @@ export async function raiseNotices({ db, channels, moved, actor, override = null
       }
     }
 
+    // On a white-label chair the dentist gets the bell and nothing that
+    // leaves the portal, and the partner is told instead. Worked out before
+    // the loop so the partner's logins are de-duplicated with anybody
+    // already being told — otherwise a partner addressed by the notice *and*
+    // standing in for a dentist hears about it twice.
+    const reach = new Map();
+    for (const person of [...people]) {
+      const how = await reachFor(db, person, notice);
+      reach.set(String(person._id), how);
+      if (!how.withheld) continue;
+      for (const instead of await partnerBehind(db, person)) {
+        if (seen.has(String(instead._id))) continue;
+        seen.add(String(instead._id));
+        people.push(instead);
+        reach.set(String(instead._id), { channels: notice.channels, withheld: null });
+      }
+    }
+
     for (const person of people) {
       // The mover knows. Telling them is noise, and noise is what makes a
       // bell worth ignoring.
       if (actor?.id && String(person._id) === String(actor.id)) continue;
 
+      const how = reach.get(String(person._id)) ?? { channels: notice.channels, withheld: null };
+
       const out = await channels.send({
         to_user_id: String(person._id),
-        to_email: person.email ?? null,
-        to_whatsapp: person.whatsapp ?? person.phone ?? null,
+        to_email: how.channels.email ? (person.email ?? null) : null,
+        to_whatsapp: how.channels.whatsapp ? (person.whatsapp ?? person.phone ?? null) : null,
         whatsapp_consent: Boolean(person.whatsapp_consent_at),
-        white_label: notice.channels.whatsapp ? await wouldRevealUs(db, person) : false,
+        // Kept for the sender's own benefit: even with WhatsApp off on this
+        // chair, a channel that ever sends must know it may not use our name.
+        white_label: Boolean(how.withheld),
+        withheld: how.withheld,
         say: notice.say,
         vars: notice.vars ?? varsFor(row, extra),
         urgency: notice.urgency,
-        channels: notice.channels,
+        channels: how.channels,
         entity,
         entity_id: row._id,
         ref: notice.ref,

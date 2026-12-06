@@ -47,6 +47,7 @@ export function bellNotices(db) {
         module: notice.module ?? null,
         at: notice.at ?? new Date(),
         read_at: null,
+        withheld: notice.withheld ?? null,
         emailed_at: null,
         whatsapped_at: null,
         created_at: new Date(),

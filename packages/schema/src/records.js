@@ -952,6 +952,15 @@ export const Notice = model('Notice', 'notices', {
   // there was no account configured — the difference is in the audit trail.
   // A failed send is not retried from here: a notice is in the bell whatever
   // happens to the other two, which is why the bell is always on.
+  // Why a channel that would normally have carried this was not used.
+  // `white_label_chair` on 06-12-2026: a dentist supplied in their own box
+  // gets the bell and nothing that leaves the portal, because an email gives
+  // us away by the address it comes from. Null on an ordinary notice.
+  //
+  // Recorded rather than inferred, because "was this dentist told by email"
+  // is a question somebody will ask about one particular message, and the
+  // rule may have changed by the time they ask.
+  withheld: { type: String, default: null },
   emailed_at: { type: Date, default: null },
   whatsapped_at: { type: Date, default: null },
 }, [
