@@ -187,8 +187,8 @@ async function tallies(built = null) {
       ALL_RECORDS.Partner.find(mine, { _id: 1, name: 1 }).lean(),
       ALL_RECORDS.Dentist.find(mine, { _id: 1, name: 1, partner_id: 1 }).lean(),
       ALL_RECORDS.Patient.find(mine, { _id: 1, ref: 1, partner_id: 1, dentist_id: 1 }).lean(),
-      ALL_RECORDS.Case.find(mine, { _id: 1, ref: 1, partner_id: 1, patient_id: 1, dentist_id: 1 }).lean(),
-      ALL_RECORDS.Plan.find(mine, { _id: 1, case_id: 1, partner_id: 1, dentist_id: 1 }).lean(),
+      ALL_RECORDS.Case.find(mine, { _id: 1, ref: 1, partner_id: 1, patient_id: 1, dentist_id: 1, plan_id: 1, state: 1 }).lean(),
+      ALL_RECORDS.Plan.find(mine, { _id: 1, case_id: 1, case_ref: 1, state: 1, partner_id: 1, dentist_id: 1 }).lean(),
     ]);
 
   const P = by(partners); const D = by(dentists); const PT = by(patients); const C = by(cases);
@@ -216,7 +216,8 @@ async function tallies(built = null) {
   }
   for (const pl of plans) {
     const c = C.get(String(pl.case_id));
-    if (!c) { wrong.push(`a plan hangs off a case that does not exist`); continue; }
+    // Its case is checked, by name, in the plan block further down.
+    if (!c) continue;
     if (String(pl.partner_id) !== String(c.partner_id)) {
       wrong.push(`${name(c)}: a plan on it names a different partner`);
     }
@@ -354,6 +355,37 @@ async function tallies(built = null) {
   }
   for (const pt of patients) {
     if (!P.has(String(pt.partner_id))) wrong.push(`a patient's partner does not exist`);
+  }
+
+  // A plan belongs to exactly one case, and a case that has been planned
+  // has a plan of its own.
+  //
+  // Added 06-12-2026, after finding three sample cases all pointing at one
+  // plan — and that plan belonged to a fourth case, which was itself still
+  // waiting for its records. The copy of the plan id on the case is gone
+  // now (the Case model never declared it, so against a real database it
+  // was dropped on save and the release guard read nothing at all); the
+  // plan's own `case_id` is the only link, and this checks it both ways.
+  {
+    const planned = ['approved', 'released', 'in_production', 'dispatched',
+      'delivered', 'in_treatment', 'closed'];
+    const byCase = new Map();
+    for (const pl of plans) {
+      if (!pl.case_id) { wrong.push(`plan ${pl.case_ref ?? pl._id}: it names no case`); continue; }
+      if (!C.has(String(pl.case_id))) {
+        wrong.push(`plan ${pl.case_ref ?? pl._id}: its case does not exist`);
+        continue;
+      }
+      const list = byCase.get(String(pl.case_id)) ?? [];
+      list.push(pl);
+      byCase.set(String(pl.case_id), list);
+    }
+    for (const c of cases) {
+      const mineHere = byCase.get(String(c._id)) ?? [];
+      if (planned.includes(c.state) && !mineHere.some((pl) => pl.state === 'approved')) {
+        wrong.push(`${name(c)}: it reached ${c.state} with no approved plan of its own`);
+      }
+    }
   }
 
   // How the work sits across the business.
