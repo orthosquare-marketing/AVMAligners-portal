@@ -146,6 +146,19 @@ export async function raiseNotices({ db, channels, moved, actor, override = null
   // recipients and words in rather than being looked up from the handover
   // table. Everything after this point is the same for both, which is the
   // point of taking the override here and not writing a second sender.
+  // A case carries no waybill of its own — it lives on the consignment the
+  // box went out on — so the dispatch and delivery notices promised a
+  // tracking number the row could not supply. Resolved here rather than the
+  // promise being withdrawn, because the tracking number is the whole point
+  // of telling a dentist the parcel has left: it is what they book a chair
+  // around.
+  const extra = {};
+  if (row.consignment_id) {
+    const con = await db.findOne('consignments', { _id: String(row.consignment_id) });
+    if (con?.waybill) extra.waybill = con.waybill;
+    if (con?.courier) extra.courier = con.courier;
+  }
+
   const notices = override
     ? [{
       ...override,
@@ -154,7 +167,7 @@ export async function raiseNotices({ db, channels, moved, actor, override = null
       entity_id: row._id,
       ref: override.vars?.ref ?? row.ref ?? row.case_ref ?? null,
     }]
-    : noticesFor(entity, after, row);
+    : noticesFor(entity, after, row, extra);
   if (!notices.length) return { raised: 0 };
 
 
@@ -187,7 +200,7 @@ export async function raiseNotices({ db, channels, moved, actor, override = null
         whatsapp_consent: Boolean(person.whatsapp_consent_at),
         white_label: notice.channels.whatsapp ? await isWhiteLabel(db, person) : false,
         say: notice.say,
-        vars: notice.vars ?? varsFor(row),
+        vars: notice.vars ?? varsFor(row, extra),
         urgency: notice.urgency,
         channels: notice.channels,
         entity,

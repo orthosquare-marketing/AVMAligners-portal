@@ -26,6 +26,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import { sentence } from '@avm/core';
+
 import { get, post } from './api.js';
 import { formatDate } from './i18n/index.js';
 import { t } from './i18n/active.js';
@@ -34,20 +36,15 @@ import { t } from './i18n/active.js';
 const EVERY = 90_000;
 
 /**
- * One notice's words.
+ * One notice's words, in this person's language.
  *
- * The variables go in by name, so a translation can put them wherever that
- * language needs them rather than wherever English does.
+ * The building is `sentence` in core, shared with the morning digest and
+ * with whatever sends the email, so one notice cannot be worded three ways.
+ * It also drops a sentence whose fact is missing rather than leaving a stub:
+ * a dispatch with no waybill yet reads "The aligners have been dispatched.
+ * AVM-2026-0869" and not "… Waybill . AVM-2026-0869".
  */
-function words(say, vars = {}) {
-  let out = t(say);
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replaceAll(`{${k}}`, String(v));
-  }
-  // Anything the sentence asked for and did not get is dropped rather than
-  // left as `{waybill}` on somebody's screen.
-  return out.replace(/\{[a-z_]+\}/g, '').replace(/\s{2,}/g, ' ').trim();
-}
+const words = (say, vars = {}) => sentence(t(say), vars);
 
 export function Bell({ onGo }) {
   const [open, setOpen] = useState(false);

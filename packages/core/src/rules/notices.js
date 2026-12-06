@@ -281,3 +281,49 @@ export const CHASE_SAYS = {
   chase: { say: 'notice.stillWaiting', urgency: 'action' },
   escalate: { say: 'notice.stuck', urgency: 'urgent' },
 };
+
+/**
+ * A notice's words, with its variables in.
+ *
+ * One implementation, because there are three places that render a notice —
+ * the bell, the morning digest, and whatever sends the email — and three
+ * copies of this would word the same notice three ways.
+ *
+ * **A sentence missing its fact is dropped, not left as a stub.** Found
+ * 06-12-2026 by reading the dispatch notice: a case row carries no waybill
+ * of its own, so "The aligners have been dispatched. Waybill {waybill}.
+ * {ref}" rendered as *"The aligners have been dispatched. Waybill .
+ * AVM-2026-0869"* — a dangling clause that reads like a bug to the dentist
+ * and is one. Stripping the braces alone is not enough; the words around
+ * them have to go too.
+ *
+ * So the rule is one fact per sentence, and a sentence still holding an
+ * unfilled variable after substitution is removed whole. It makes an
+ * optional fact safe to promise: the waybill is there when there is one and
+ * silent when there is not.
+ */
+export function sentence(template, vars = {}) {
+  let out = String(template ?? '');
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === null || v === undefined || v === '') continue;
+    out = out.replaceAll(`{${k}}`, String(v));
+  }
+
+  // Split on sentence ends, keeping them, and drop any piece that still
+  // wants something it never got.
+  //
+  // The danda — `।`, and its double `॥` — ends a sentence in Devanagari and
+  // in Bengali, and is the full stop in the Hindi, Marathi, Bengali and
+  // Punjabi rows of this portal's string table. Written with only `.!?`
+  // this returned an **empty string** for every one of those: the whole
+  // notice was one piece, the piece held an unfilled variable, and the piece
+  // was dropped. Nine of the ten languages would have shipped blank notices
+  // while English read perfectly.
+  const ENDS = '.!?\u0964\u0965';
+  const pieces = out.match(new RegExp(`[^${ENDS}]+[${ENDS}]*\\s*`, 'g')) ?? [out];
+  return pieces
+    .filter((piece) => !/\{[a-z_]+\}/.test(piece))
+    .join('')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}

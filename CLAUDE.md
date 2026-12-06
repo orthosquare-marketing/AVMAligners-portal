@@ -37,4 +37,15 @@ Also run `node scripts/demo-data.mjs --check` after any change to a model. It is
 
 `npm run digest --check` prints the morning digest for everybody without sending it, which is how a wording change is read before it goes out to twenty-two people.
 
+**What none of these can see.** Every local check runs on the in-memory
+store — `npm test`, the dev portal, `npm run walk` — so a mongoose model
+added to `packages/schema/src/records.js` and not to `ALL_RECORDS` passes all
+of them and then stops the real server dead with `Cannot read properties of
+undefined (reading 'createIndexes')`. That happened on 06-12-2026 and CI
+caught it, which is the right place but the expensive one.
+`packages/schema/test/registered.test.js` now holds the two lists against the
+file, so add a model and the suite tells you. No mongod can run in the build
+environment — the binary download is not on the egress allowlist — so CI
+booting the real server stays the only true boot check.
+
 `npm run walk` (and `WALK=phone npm run walk`) opens every screen in every role's own menu against the running dev portal and fails on anything thrown. It is the screens check, done by a browser rather than by eye. A run that opens fewer than five screens per login fails: a check that cannot fire is worse than no check, because it reports success.

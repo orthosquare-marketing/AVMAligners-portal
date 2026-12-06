@@ -974,5 +974,5 @@ export const ALL_RECORDS = {
   User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Ticket, NonConformance, ControlledDocument,
-  Territory, RefreshToken, Sequence, FileRecord,
+  Territory, RefreshToken, Sequence, FileRecord, Notice,
 };

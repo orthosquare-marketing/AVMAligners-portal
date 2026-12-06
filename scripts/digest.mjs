@@ -26,7 +26,7 @@
 
 import mongoose from 'mongoose';
 
-import { CHASE_SAYS, channelsFor, varsFor } from '@avm/core';
+import { CHASE_SAYS, channelsFor, sentence, varsFor } from '@avm/core';
 import { ALL_RECORDS } from '@avm/schema';
 import { mongoStore } from '../packages/api/src/store.js';
 import { digestFor, chasesDue } from '../packages/api/src/digest.js';
@@ -76,9 +76,10 @@ const db = mongoStore(MODELS);
 const say = (key, lang, vars = {}) => {
   const row = UI_ROWS[key];
   const at = Math.max(0, LANGUAGES.findIndex((l) => l.code === lang));
-  let out = row ? (row[at] ?? row[0]) : key;
-  for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v));
-  return out.replace(/\{[a-z_]+\}/g, '').replace(/\s{2,}/g, ' ').trim();
+  // `sentence` from core, shared with the bell, so one notice cannot be
+  // worded one way on a screen and another in an email — and so the danda
+  // handling is in one place rather than two.
+  return sentence(row ? (row[at] ?? row[0]) : key, vars);
 };
 
 /** A digest as the person reads it. */
