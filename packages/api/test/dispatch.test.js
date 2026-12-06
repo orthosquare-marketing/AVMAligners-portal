@@ -434,3 +434,38 @@ test('a box still goes out when its charge cannot be raised', async () => {
   const said = (store._data.audit_events ?? []).some((a) => a.action === 'invoice.failed');
   assert.ok(said, 'the failure left no trace');
 });
+
+test('a part dispatch is charged per box, not per case', async () => {
+  // Gaurav, 06-12-2026, asked directly: "if they are making a part dispatch
+  // order also, in that scenario also we'll be charging 100 rupees per
+  // aligner box." So a case sent in three shipments is three charges.
+  //
+  // It already works that way, because the charge hangs off the box's
+  // hand-over rather than off the case — but a requirement somebody stated
+  // out loud deserves a check that would fail if the charge ever moved onto
+  // the case.
+  const { app, store } = withAccounts([{ kind: 'oem', box_level: 'custom' }]);
+
+  for (const [from, to] of [[1, 6], [7, 12], [13, 18]]) {
+    const box = await call(app, 'POST', '/api/boxes', {
+      as: 'dispatch',
+      body: { case_id: 'c-869', set_from: from, set_to: to, packaging_type: 'standard' },
+    });
+    assert.equal(box.status, 201, JSON.stringify(box.body));
+    await packWithPhoto(app, box, { weight_grams: 120 });
+    await call(app, 'POST', `/api/boxes/${box.body.ref}/state`, {
+      as: 'dispatch', body: { to: 'closed' },
+    });
+    const sent = await call(app, 'POST', '/api/consignments', {
+      as: 'dispatch',
+      body: { box_ref: box.body.ref, courier: 'Bluedart', waybill: `BD9000${from}` },
+    });
+    assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  }
+
+  const lines = boxLines(store);
+  assert.equal(lines.length, 3, 'three part shipments, three charges');
+  assert.equal(lines.reduce((sum, l) => sum + l.amount_paise, 0), 30000, '₹300 in all');
+  // All three against the one case, so the bill reads as what it is.
+  assert.ok(lines.every((l) => l.case_ref === 'AVM-2026-0869'));
+});
