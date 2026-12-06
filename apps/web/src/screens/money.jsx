@@ -21,7 +21,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 /** Moves the invoice lifecycle allows, by role. */
 const INVOICE_MOVES = {
@@ -38,8 +38,12 @@ const INVOICE_MOVES = {
  *  against it. Kept in one place so no screen works it out differently. */
 const owed = (invoice) => (invoice?.total_paise ?? 0) - (invoice?.paid_paise ?? 0);
 
-function useCaseRefs() {
-  const { rows, refusal } = useRows('/cases?limit=200');
+function useCaseRefs(me) {
+  // Inventory, the operator, purchase and quality all reach screens that
+  // show a case reference, and none of them may read a case. Asking anyway
+  // answered 403 on four screens apiece and left the column blank with no
+  // explanation; not asking leaves it blank for the same reason, quietly.
+  const { rows, refusal } = useRows(canReach(me, 'M10') && '/cases?limit=200');
   return (id) => {
     if (!id || refusal) return null;
     return rows?.find((c) => String(c._id) === String(id))?.ref ?? null;
@@ -236,7 +240,7 @@ function AddPriceList({ onDone, onCancel }) {
 
 export function Invoices({ me }) {
   const { rows, total, refusal, reload } = useRows('/invoices?limit=100');
-  const caseRef = useCaseRefs();
+  const caseRef = useCaseRefs(me);
   const [raising, setRaising] = useState(false);
   const [paying, setPaying] = useState(false);
   const [open, setOpen] = useState(null);
@@ -269,6 +273,7 @@ export function Invoices({ me }) {
 
       {raising && (
         <RaiseInvoice
+          me={me}
           invoices={rows ?? []}
           onDone={(message) => { setRaising(false); setNote(message); reload(); }}
           onCancel={() => setRaising(false)}
@@ -337,9 +342,9 @@ export function Invoices({ me }) {
  * list for this partner's type and supply type, so what the screen asks for
  * is what is being supplied, not what it costs.
  */
-function RaiseInvoice({ invoices, onDone, onCancel }) {
+function RaiseInvoice({ me, invoices, onDone, onCancel }) {
   const plans = useRows('/plans?state=approved&limit=100');
-  const caseRef = useCaseRefs();
+  const caseRef = useCaseRefs(me);
   const [planId, setPlanId] = useState('');
   const [lines, setLines] = useState([{ product: 'aligner', quantity: '1', discount_rupees: '' }]);
   const [refusal, setRefusal] = useState(null);

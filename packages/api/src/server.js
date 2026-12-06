@@ -43,6 +43,21 @@ const MODELS = {
   price_lists: ALL_RECORDS.PriceList,
   territories: ALL_RECORDS.Territory,
   tickets: ALL_RECORDS.Ticket,
+  notices: ALL_RECORDS.Notice,
+  // The white-label brand kit. Read by three routes — the partner's own
+  // brand screen, the box the factory prints, the label dispatch puts on it
+  // — and absent from this map since it was written, so every one of them
+  // threw `No model for brand_kits` on the real server while passing every
+  // test, because the in-memory store creates a collection on demand.
+  // Surfaced 06-12-2026 when the home screen started reading it.
+  brand_kits: ALL_RECORDS.BrandKit,
+  // The aligner set — one tray. Written when a batch prints, read when
+  // quality judges one and when dispatch packs it. Missing from this map
+  // since the set record was added, with the same consequence as the brand
+  // kit above: every one of those routes threw `No model for sets` on the
+  // real server and passed every test, because the in-memory store makes a
+  // collection the moment anything asks for one.
+  sets: ALL_RECORDS.AlignerSet,
   nonconformances: ALL_RECORDS.NonConformance,
   documents: ALL_RECORDS.ControlledDocument,
   sequences: ALL_RECORDS.Sequence,

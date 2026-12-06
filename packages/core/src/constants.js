@@ -179,6 +179,69 @@ export const NOT_IN_MENU = {
     // on the case itself and has no reason to open the approval queue.
     'M12',
   ],
+
+  // Every screen below was in somebody's menu and answered "not found" when
+  // they opened it. Found on 06-12-2026 by signing in as all twenty-two
+  // roles and asking each module for its own records — which is now a test,
+  // so this cannot come back.
+  //
+  // All of them are the same shape: the role has Read on an *area* for a
+  // good reason, and the grid is coarse, so it is offered every module in
+  // that area including ones scope reaches no record of. The comment on the
+  // grid below already says this is the mistake to avoid; these are the
+  // ones that got through.
+
+  // Dispatch, logistics, the factory, accounts and support all read cases —
+  // dispatch to know where a box goes, accounts to put a reference on an
+  // invoice. None of them may read a dentist or a patient, and none should:
+  // that is the DPDP position taken on 03-12-2026, that patient identity is
+  // held as narrowly as the treatment. The delivery address reaches dispatch
+  // on the consignment, which is where it belongs.
+  factory_head:    ['M04', 'M27'],
+  production_head: ['M04', 'M27'],
+  dispatch:        ['M04', 'M27'],
+  logistics:       ['M04', 'M27'],
+
+  // Accounts also had the consignment list, which is the courier's business
+  // and not the ledger's.
+  accounts:        ['M04', 'M27', 'M21'],
+
+  // Support answers tickets. A treatment plan is clinical, and support has
+  // no scope reaching one.
+  support:         ['M04', 'M27', 'M11'],
+
+  // The planner's scope is the planning queue, which reaches no dentist and
+  // no patient record at all — both screens answered 200 with nothing on
+  // them, which reads as a portal with no dentists in it rather than as a
+  // screen that was never theirs. The treating dentist is named on the case
+  // they are planning, which is where a planner needs it.
+  //
+  // Not the planning lead: she sees both, and does.
+  planner:         ['M04', 'M27'],
+
+  // Two entries were tried here on 06-12-2026 and taken back out, which is
+  // worth writing down so the next person does not spend the same afternoon.
+  //
+  // This list does not mean "leave it off the menu". `needsModule` reads it
+  // and answers **404 on the route as well** — deliberately, so that a screen
+  // which is not yours cannot be confirmed to exist. That makes it the wrong
+  // tool for a screen somebody should not be *offered* but whose records they
+  // may still read.
+  //
+  // `partner: ['M12']` was the thinking that a channel partner has no say on
+  // a treatment plan, so should not be offered the approval queue. But they
+  // hold Read on that area for a real reason — seeing that their dentist has
+  // not yet signed off is how they know why nothing has been ordered — and
+  // taking the module away turned an honest 403 on the seal into a 404 on a
+  // plan they had just read at 200. The portal's own rule already covers the
+  // worry: a control the server would refuse is drawn disabled with the
+  // reason beside it.
+  //
+  // `dentist: ['M04']` was the thinking that a list of dentists holding one
+  // record — themselves — is silly. It is, a little. But the patients route
+  // reads the dentist's own record to attribute a new patient to the right
+  // chair, so removing the module broke a dentist admitting a patient, which
+  // is the thing they are most for.
 };
 
 // One row per login, one letter per area, in AREAS order.

@@ -24,6 +24,28 @@ export const state = (v) => <span className="state">{stateWord(v)}</span>;
  * list has to show the change, and re-fetching is the honest way to know
  * what the server actually did rather than guessing from what was sent.
  */
+/**
+ * Can this person reach that screen at all?
+ *
+ * A screen often needs a second list to make itself readable — the names
+ * behind a dropdown, the owner of a ticket. Asking for one the viewer has
+ * no right to gets a 404, which the browser logs and the screen then draws
+ * as an empty dropdown with no explanation. Nineteen of those across the
+ * portal were found by walking every screen as every role on 06-12-2026.
+ *
+ * The menu is the honest answer to "may I": it is built from the same grid
+ * the API enforces, so a module absent from it is a request that was always
+ * going to be refused.
+ */
+export const canReach = (me, moduleKey) => Boolean(me?.menu?.find((m) => m.key === moduleKey));
+
+/**
+ * The same as `useRows`, but it does not ask when the answer would be no.
+ *
+ * `useRows(canReach(me, 'M04') && '/dentists')` — a falsy path fetches
+ * nothing and returns an empty list, which is what the screen should draw
+ * anyway.
+ */
 export function useRows(path) {
   const [state_, setState] = useState({ rows: null, total: 0, refusal: null });
   const [nonce, setNonce] = useState(0);

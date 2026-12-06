@@ -17,6 +17,8 @@ import { createHash } from 'node:crypto';
 
 import { redact, OUT_OF_PHASE } from '@avm/core';
 import { memoryFiles } from './files.js';
+import { noticesOnAudit } from './raise.js';
+import { noticeChannels } from './notices.js';
 import { userFromClaims } from './middleware.js';
 import { viewAs, viewableRoles } from '@avm/core';
 import { meta, metaForUser } from './meta.js';
@@ -62,6 +64,13 @@ export function createApi({
   razorpay = null,
   // How a paper gets signed. Absent without keys, and the routes say so.
   leegality = null,
+  // How a person is told. The bell needs no account and so is on
+  // everywhere, including in the tests and the dev portal; email and
+  // WhatsApp are off until there are credentials, and a notice still lands
+  // in the bell with the portal saying plainly that it went no further.
+  // Pass `null` to switch the whole thing off, which only a test wanting to
+  // count database writes should ever want.
+  notices = undefined,
   verifyToken,                      // (token) => claims, or null
   webRoot = null,                   // the built front end, if there is one
   // Modules built but held back from this phase. Defaults to the spine's own
@@ -71,7 +80,9 @@ export function createApi({
   outOfPhase = OUT_OF_PHASE.modules,
 } = {}) {
   const app = express();
+  const tell = notices === undefined ? noticeChannels({ db: store }) : notices;
   app.locals.outOfPhase = outOfPhase;
+  app.locals.notices = tell;
   app.locals.razorpay = razorpay;
   app.locals.leegality = leegality;
   app.disable('x-powered-by');
@@ -141,6 +152,26 @@ export function createApi({
         release,
       });
     };
+
+    // Every state move already writes an audit event, so the notices hang
+    // off the audit trail rather than off nineteen hand-edited routes — and
+    // a route added next month is covered without anybody remembering to
+    // cover it. A notice is a consequence of something recorded, so raising
+    // it from the place that records is also the honest order: nothing is
+    // announced that is not in the register.
+    //
+    // Wrapped only when there are channels to send down. Nothing here can
+    // fail the request it is attached to: the move has already happened.
+    if (tell) {
+      req.audit = noticesOnAudit({
+        audit: req.audit,
+        db: store,
+        channels: tell,
+        actor: req.real_user ?? req.user,
+        onError: (e) => console.error('notice:', e.message),
+      });
+    }
+
     next();
   });
 

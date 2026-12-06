@@ -21,7 +21,7 @@ import React, { useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, FilterChip, Pager, Search, useBrowse, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const ARCH = { upper: 'ui.upperArch', lower: 'ui.lowerArch', both: 'ui.bothArches' };
 
@@ -30,12 +30,20 @@ const ARCH = { upper: 'ui.upperArch', lower: 'ui.lowerArch', both: 'ui.bothArche
  * the floor knows AVM-2026-0884 and Trimmer 1; c-884 and m-t1 are the
  * database's own business and belong nowhere a person can see.
  */
-function useRefs(collection, limit = 200) {
-  const { rows, refusal } = useRows(`${collection}?limit=${limit}`);
-  // A refused list means this role is not allowed these records at all — an
-  // operator holds no access to cases. The screen then shows nothing, rather
-  // than falling back to the database id, which is not information to anyone
-  // and is a leak from a book this person may not open.
+/**
+ * References for a list of ids, where this role may read that list.
+ *
+ * It used to ask regardless and lean on the refusal. That was right about
+ * what to draw — nothing, never the database id — and wrong about the
+ * asking: the operator, inventory, purchase and quality each got a 403 on
+ * two screens apiece, logged in the browser every time, for a question
+ * whose answer was known before it was asked.
+ */
+function useRefs(me, moduleKey, collection, limit = 200) {
+  const { rows, refusal } = useRows(canReach(me, moduleKey) && `${collection}?limit=${limit}`);
+  // A role that is not allowed these records shows nothing, rather than
+  // falling back to the database id, which is not information to anyone and
+  // is a leak from a book this person may not open.
   return (id) => {
     if (!id || refusal) return null;
     return rows?.find((r) => String(r._id) === String(id))?.ref ?? null;
@@ -69,13 +77,14 @@ const BATCH_MOVES = {
 // ---------------------------------------------------------------------------
 
 export function PrintOrders({ me }) {
-  const { rows, total, refusal, reload } = useRows('/print-orders?limit=100');
+  const browse = useBrowse('/print-orders', { sort: 'needed_by', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [raising, setRaising] = useState(false);
   const [note, setNote] = useState(null);
   const [acting, setActing] = useState(null);
   const [denied, setDenied] = useState(null);
 
-  const caseRef = useRefs('/cases');
+  const caseRef = useRefs(me, 'M10', '/cases');
 
   const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M13')?.level ?? 0;
@@ -106,6 +115,14 @@ export function PrintOrders({ me }) {
       <Refusal>{refusal ?? denied}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchOrdersOn')}
+      />
+
       {mayRaise && !raising && (
         <div className="row mt">
           <button type="button" onClick={() => { setRaising(true); setNote(null); }}>
@@ -116,16 +133,20 @@ export function PrintOrders({ me }) {
 
       {raising && (
         <RaiseOrder
+          me={me}
           onDone={(message) => { setRaising(false); setNote(message); reload(); }}
           onCancel={() => setRaising(false)}
         />
       )}
 
       <div className="mt">
-        <Table head={[
+        <Table
+          browse={browse}
+          head={[
           { label: 'Case' }, { label: 'Arch' }, { label: 'Sets' }, { label: 'Type' },
-          { label: 'Urgency' }, { label: 'Needed by' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+          { label: 'Urgency' }, { label: 'Needed by', key: 'needed_by' }, { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {rows?.map((o) => {
             const moves = (ORDER_MOVES[o.state] ?? []).filter((m) => m.roles.includes(role));
             return (
@@ -175,9 +196,9 @@ export function PrintOrders({ me }) {
  * that offers a plan it will then refuse is a list that teaches people to
  * ignore what the screen says.
  */
-function RaiseOrder({ onDone, onCancel }) {
+function RaiseOrder({ me, onDone, onCancel }) {
   const plans = useRows('/plans?state=approved&limit=100');
-  const caseRef = useRefs('/cases');
+  const caseRef = useRefs(me, 'M10', '/cases');
   const [form, setForm] = useState({
     plan_id: '', arch: 'both', set_from: 1, set_to: 10, type: 'new',
     urgency: 'normal', needed_by: '',
@@ -287,13 +308,14 @@ function RaiseOrder({ onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Batches({ me }) {
-  const { rows, total, refusal, reload } = useRows('/batches?limit=100');
+  const browse = useBrowse('/batches', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [opening, setOpening] = useState(false);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
 
-  const machineRef = useRefs('/machines');
-  const caseRef = useRefs('/cases');
+  const machineRef = useRefs(me, 'M15', '/machines');
+  const caseRef = useRefs(me, 'M10', '/cases');
 
   const role = me?.me?.role;
   const held = me?.menu?.find((m) => m.key === 'M14')?.level ?? 0;
@@ -316,6 +338,14 @@ export function Batches({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchByReference')}
+      />
+
       {mayOpen && !opening && (
         <div className="row mt">
           <button type="button" onClick={() => { setOpening(true); setNote(null); }}>
@@ -326,6 +356,7 @@ export function Batches({ me }) {
 
       {opening && (
         <OpenBatch
+          me={me}
           stations={stations}
           onDone={(message) => { setOpening(false); setNote(message); reload(); }}
           onCancel={() => setOpening(false)}
@@ -333,11 +364,14 @@ export function Batches({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Batch' }, { label: 'Station' }, { label: 'Machine' },
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Batch', key: 'ref' }, { label: 'Station' }, { label: 'Machine' },
           { label: 'Models', num: true }, { label: 'Rejects', num: true },
-          { label: 'State' }, { label: 'Action' },
-        ]}>
+          { label: 'State', key: 'state' }, { label: 'Action' },
+        ]}
+        >
           {mine?.map((b) => (
             <tr key={b._id}>
               <td className="ref">{b.ref}</td>
@@ -378,9 +412,9 @@ export function Batches({ me }) {
   );
 }
 
-function OpenBatch({ stations, onDone, onCancel }) {
+function OpenBatch({ me, stations, onDone, onCancel }) {
   const orders = useRows('/print-orders?state=scheduled&limit=100');
-  const machines = useRows('/machines?limit=100');
+  const machines = useRows(canReach(me, 'M15') && '/machines?limit=100');
   const [form, setForm] = useState({
     print_order_id: '', machine_id: '', station: stations[0] ?? '', models_count: '',
   });
@@ -715,7 +749,8 @@ function IssueMaterial({ lots, lotRefs, busy, onIssue }) {
 // ---------------------------------------------------------------------------
 
 export function Machines({ me }) {
-  const { rows, total, refusal, reload } = useRows('/machines?limit=100');
+  const browse = useBrowse('/machines', { sort: 'ref', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [calibrating, setCalibrating] = useState(null);
   const [note, setNote] = useState(null);
@@ -758,6 +793,14 @@ export function Machines({ me }) {
       <Refusal>{refusal || problem}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchMachinesOn')}
+      />
+
       {mayManage && !adding && (
         <div className="row mt">
           <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
@@ -776,11 +819,14 @@ export function Machines({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Machine' }, { label: 'Type' }, { label: 'Station' },
-          { label: 'Software' }, { label: 'Calibration due' }, { label: 'State' },
+        <Table
+          browse={browse}
+          head={[
+          { label: 'Machine', key: 'ref' }, { label: 'Type', key: 'type' }, { label: 'Station' },
+          { label: 'Software' }, { label: 'Calibration due' }, { label: 'State', key: 'state' },
           { label: 'Action' },
-        ]}>
+        ]}
+        >
           {rows?.map((m) => (
             <tr key={m._id}>
               <td className="ref">{m.ref}</td>

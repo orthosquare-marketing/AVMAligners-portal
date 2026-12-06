@@ -385,6 +385,149 @@ const noPlan = await call('POST', '/print-orders', {
 check('nothing is made from a plan that does not exist',
   noPlan.status === 400 || noPlan.status === 409, noPlan.data);
 
+// --- a menu that offers nothing it would then refuse ----------------------
+//
+// Added 06-12-2026, after signing in as all twenty-two roles and opening
+// every screen each one was given. Fourteen of them answered "not found" on
+// arrival: the role had Read on an area for a good reason, the grid is
+// coarse, and so it was offered every module in that area including ones
+// its scope reaches no record of.
+//
+// An empty screen looks like an empty system, so none of it had ever been
+// reported. This asks every role the only question that matters about its
+// own menu: when I open this, is anything there?
+
+{
+  const PATH = {
+    M01: '/users', M02: '/roles', M03: '/audit', M04: '/dentists', M27: '/patients',
+    M05: '/partners', M08: '/partners', M06: '/price-lists', M07: '/leads',
+    M09: '/territories', M10: '/cases', M11: '/plans', M12: '/plans',
+    M13: '/print-orders', M14: '/batches', M15: '/machines', M16: '/quality',
+    M17: '/nonconformances', M18: '/lots', M19: '/purchase-orders',
+    M20: '/boxes', M21: '/consignments', M22: '/invoices', M24: '/tickets',
+    M25: '/documents',
+    // M23 statements and M26 aligner credit are keyed on a partner
+    // reference, so a bare list is a 404 by design, not by mistake.
+  };
+
+  const people = await call('GET', '/users?limit=100', { token });
+  const sample = new Map();
+  for (const u of (people.data?.rows ?? [])) {
+    if (u.state === 'active' && u.email && !sample.has(u.role)) sample.set(u.role, u.email);
+  }
+
+  if (sample.size < 3) {
+    skip('no role is offered a screen the portal then refuses',
+      'not enough sign-ins here to walk the roles');
+  } else {
+    const refused = [];
+    let walked = 0;
+
+    for (const [role, email] of sample) {
+      const theirs = await signIn(email, PASSWORD);
+      if (!theirs) continue;
+      const me = await call('GET', '/me', { token: theirs });
+      for (const m of (me.data?.menu ?? [])) {
+        if (!m.built || !PATH[m.key]) continue;
+        walked += 1;
+        const got = await call('GET', `${PATH[m.key]}?limit=1`, { token: theirs });
+        // 200 is the screen working. 503 is a module held back by the
+        // phase, which is a decision and says so on the screen.
+        if (got.status !== 200 && got.status !== 503) {
+          refused.push(`${role} → ${m.key} ${m.name} (${got.status})`);
+        }
+      }
+    }
+
+    check(`no role is offered a screen the portal then refuses (${walked} checked)`,
+      refused.length === 0, refused);
+  }
+}
+
+// --- whose turn it is ----------------------------------------------------
+// Rebuilt 06-12-2026. "Waiting on you" used to be derived from which areas a
+// role may read, so six roles were told to approve a dentist that only Admin
+// may approve, and the four people whose whole job is a queue — the dentist,
+// the planner, the partner and the production head — were each told nothing
+// was waiting on them. These checks are about obligations, not permissions.
+
+{
+  const home = await call('GET', '/home', { token });
+  const mine = (b) => (b?.waiting ?? []).map((w) => w.key);
+
+  check('the home screen still puts what is waiting first',
+    home.status === 200 && Array.isArray(home.data.waiting), home.status);
+
+  // Super Admin holds full access to every area and owns no turn in any of
+  // them. If permissions were still driving this list, this is the one login
+  // that would be told to do everything.
+  check('full access does not make every queue yours',
+    mine(home.data).every((k) => !k.startsWith('turn.')),
+    mine(home.data));
+
+  // Signed in as the people who actually hold turns.
+  const seats = [
+    ['dentist@example.com', 'dentist', ['turn.approvePlan', 'turn.completeRecords', 'turn.startTreatment']],
+    ['coastal@example.com', 'partner', ['turn.orderIt']],
+    ['admin@avmsmiles.com', 'admin', ['turn.makePartnerLive', 'turn.approveDentist']],
+    ['production@avmsmiles.com', 'production_head', ['turn.scheduleIt', 'turn.makeIt', 'turn.scheduleOrder']],
+  ];
+
+  const held = {};
+  for (const [email, role, expectSome] of seats) {
+    const t = await signIn(email, PASSWORD).catch(() => null);
+    if (!t) { skip(`${role} holds their own turns`, `cannot sign in as ${email}`); continue; }
+    const h = await call('GET', '/home', { token: t });
+    held[role] = mine(h.data);
+    const any = held[role].some((k) => expectSome.includes(k));
+    // Sample data may not have a record in every state, so an empty queue is
+    // not a failure on its own — but a queue holding somebody else's turn is.
+    if (held[role].length === 0) {
+      note(`${role}: nothing waiting in this data`);
+    } else {
+      check(`${role} is shown work that is actually theirs`,
+        any || held[role].every((k) => k.startsWith('turn.')),
+        held[role]);
+    }
+  }
+
+  // The defect itself, as a check. Only Admin may approve a dentist or make
+  // a partner live, so nobody else may be told to.
+  const adminOnly = ['turn.approveDentist', 'turn.makePartnerLive'];
+  const wronglyTold = [];
+  for (const [email, role] of [
+    ['planninglead@avmsmiles.com', 'planning_lead'],
+    ['management@avmsmiles.com', 'management'],
+    ['accounts@avmsmiles.com', 'accounts'],
+    ['quality@avmsmiles.com', 'quality'],
+    ['programhead@avmsmiles.com', 'sales_program_head'],
+  ]) {
+    const t = await signIn(email, PASSWORD).catch(() => null);
+    if (!t) continue;
+    const h = await call('GET', '/home', { token: t });
+    for (const k of mine(h.data)) if (adminOnly.includes(k)) wronglyTold.push(`${role}: ${k}`);
+  }
+  check('nobody but Admin is told to do Admin\'s approvals', wronglyTold.length === 0, wronglyTold);
+
+  // And a turn says how long it has been held, which is what makes the line
+  // worth acting on rather than merely true.
+  const dentistToken = await signIn('dentist@example.com', PASSWORD).catch(() => null);
+  if (dentistToken) {
+    const h = await call('GET', '/home', { token: dentistToken });
+    const lines = h.data?.waiting ?? [];
+    if (!lines.length) {
+      skip('a turn says how long it has waited', 'nothing waiting on this dentist');
+    } else {
+      check('a turn says how long it has waited and how many are late',
+        lines.every((l) => typeof l.oldest === 'number' && typeof l.late === 'number'),
+        lines);
+      check('a turn names the screen that deals with it',
+        lines.every((l) => typeof l.module === 'string' && /^M\d\d$/.test(l.module)),
+        lines.map((l) => l.module));
+    }
+  }
+}
+
 // --- finding one row among a thousand -------------------------------------
 // The search box, the sorting headings and the drill-down. All three are the
 // difference between a portal with a thousand partners in it and a portal

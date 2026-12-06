@@ -17,12 +17,19 @@
     "e2e": "node scripts/e2e.mjs",
     "verify": "node scripts/verify-atlas.mjs",
     "seed": "node scripts/seed.mjs",
-    "demo": "node scripts/demo-data.mjs"
+    "demo": "node scripts/demo-data.mjs",
+    "lint": "eslint .",
+    "walk": "node scripts/walk-screens.mjs",
+    "digest": "node scripts/digest.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "dotenv": "^18.0.10"
+  },
+  "devDependencies": {
+    "eslint": "^9.17.0",
+    "globals": "^15.14.0"
   }
 }
