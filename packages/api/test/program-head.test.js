@@ -106,3 +106,82 @@ test('she reads the factory without being able to press anything in it', async (
     assert.equal(mine.me.access[area], 'read', `the programme head can write in ${area}`);
   }
 });
+
+// --- correcting a live account ---------------------------------------------
+//
+// Found on 06-12-2026 by walking her seat: PROGRAM_HEAD_FIELDS has always
+// named engagements, territory, brand_profile and the default supply type as
+// hers, and the route has always allowed the change whatever state the
+// account is in. No screen offered it. The only form that edits an account
+// sat on the onboarding screen, which lists accounts in onboarding states
+// only — so the moment an account went live, the person who owns those fields
+// had no way to reach them.
+//
+// That matters most for the engagements model settled the same day: an
+// account that trades both ways gets its second way of trading from "the
+// program head, on the screen, with a reason". These hold the route's half of
+// that, so the screen has something to be right about.
+
+const LIVE = {
+  _id: 'p-live', ref: 'CP-0100', name: 'Coastal Dental Supplies',
+  engagements: [{ kind: 'distributor', box_level: null, since: new Date('2026-10-01') }],
+  supply_type_default: 'full', territory: 'south', city: 'Chennai',
+  state: 'live', gstin: '33AAAAA0000A1Z5',
+  created_at: new Date('2026-10-02'), created_by: 'u-06', owner_id: 'u-06',
+};
+
+const withLive = () => portal({ outOfPhase: [], seed: { partners: [LIVE] } });
+
+test('the program head adds a second way of trading to a live account', async () => {
+  const { app } = withLive();
+  const r = await call(app, 'POST', '/api/partners/CP-0100', {
+    as: 'programHead',
+    body: {
+      engagements: [
+        { kind: 'distributor', box_level: null },
+        { kind: 'oem', box_level: 'printed' },
+      ],
+      reason: 'they are opening three of their own chairs under their own brand',
+    },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.engagements.length, 2);
+  assert.equal(r.body.engagements[1].kind, 'oem');
+  assert.equal(r.body.engagements[1].box_level, 'printed');
+});
+
+test('a live account will not be changed without a reason', async () => {
+  // Other people are already working from it. "Why is this account in the
+  // west now" is a question somebody asks in March.
+  const { app } = withLive();
+  const r = await call(app, 'POST', '/api/partners/CP-0100', {
+    as: 'programHead', body: { territory: 'west' },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /Say why it is changing/);
+});
+
+test('and nobody else changes how an account trades', async () => {
+  const { app } = withLive();
+  for (const who of ['salesHead', 'salesMember', 'bizdevHead', 'accounts']) {
+    const r = await call(app, 'POST', '/api/partners/CP-0100', {
+      as: who,
+      body: {
+        engagements: [{ kind: 'oem', box_level: 'custom' }],
+        reason: 'trying it on from the wrong seat',
+      },
+    });
+    assert.ok(r.status === 403 || r.status === 404, `${who} got ${r.status}`);
+  }
+});
+
+test('the money fields stay behind their own door', async () => {
+  // A credit limit is the money area's, and no reason makes it hers.
+  const { app } = withLive();
+  const r = await call(app, 'POST', '/api/partners/CP-0100', {
+    as: 'programHead',
+    body: { credit_limit_paise: 50000000, reason: 'they asked for more room' },
+  });
+  assert.equal(r.status, 403);
+  assert.match(r.body.error, /change through Accounts/);
+});

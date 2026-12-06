@@ -189,7 +189,19 @@ export function turnOf(entity, row, { now = new Date() } = {}) {
   return {
     entity,
     id: row._id ?? null,
-    ref: row.ref ?? row.number ?? null,
+    // What a person would say aloud to name this record.
+    //
+    // `ref` for everything that has one — a case, an invoice, a box. Not
+    // everything does: a **lead** is called by the firm's name and a
+    // **payment** by the bank's reference, and until 06-12-2026 both came
+    // back null. The queue line then said "Decide the road: a visit, or
+    // close it — 1, oldest 11 days" and named nothing, and the button landed
+    // on a list of four leads with nothing to say which. Walking the
+    // programme head's seat and the accountant's both found the same line
+    // from opposite ends.
+    //
+    // The order matters: `ref` first, so nothing that has one changes.
+    ref: row.ref ?? row.number ?? row.name ?? row.reference ?? row.bank_reference ?? null,
     state: row.state,
     does: spec.does,
     module: spec.module,
