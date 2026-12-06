@@ -277,11 +277,28 @@ test('a machine records its software version', () => {
   assert.ok(Machine.schema.path('calibration_due').options.index);
 });
 
-test('a partner is one account whatever it is called', () => {
+test('there are two kinds of channel partner, and white label is not a third field', () => {
+  // Corrected with Gaurav on 06-12-2026. This test used to assert the
+  // opposite — three types with white label as a boolean beside them — on
+  // the belief that distributor, channel partner and OEM were one thing
+  // under three names. They are not: a distributor sells under our brand,
+  // an OEM sells under theirs, and "channel partner" is the umbrella both
+  // sit under, so offering it as a choice meant picking it said nothing.
+  assert.deepEqual(Partner.schema.path('type').enumValues, ['distributor', 'oem']);
+
+  // And white label is read off the type rather than stored again beside
+  // it. Two fields for one fact can disagree, and the one that was reading
+  // the copy is the rule deciding whether a white-label partner's dentist
+  // may be sent a message from our own WhatsApp sender.
+  assert.equal(Partner.schema.path('white_label'), undefined);
+
+  // The three ways an OEM's box can be branded.
   assert.deepEqual(
-    Partner.schema.path('type').enumValues,
-    ['distributor', 'channel_partner', 'oem'],
+    Partner.schema.path('box_level').enumValues,
+    ['plain', 'printed', 'custom'],
   );
-  // White label is a setting on the account, not a different kind of account.
-  assert.ok(Partner.schema.path('white_label'));
+  assert.equal(
+    Partner.schema.path('box_level').defaultValue, null,
+    'a distributor has no level: our brand goes on their box',
+  );
 });

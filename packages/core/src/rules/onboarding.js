@@ -54,7 +54,7 @@ export function brandFor(partner, kit, settings) {
     white_label: false,
     kit_version: null,
   };
-  if (!partner?.white_label) return ours;
+  if (!isWhiteLabel(partner)) return ours;
   // White label with no approved kit yet: nothing goes out at all rather
   // than going out in our name, which is the leak this exists to stop.
   if (!kit || kit.state !== 'approved') {
@@ -143,7 +143,7 @@ export function outstanding(partner) {
 export const DESK_FIELDS = ['name', 'city', 'gstin'];
 
 export const PROGRAM_HEAD_FIELDS = [
-  'type', 'territory', 'white_label', 'brand_profile', 'supply_type_default',
+  'type', 'territory', 'box_level', 'brand_profile', 'supply_type_default',
 ];
 
 /** Fields nothing may ever change, whatever the role. */
@@ -210,4 +210,124 @@ export function mayEdit(user, fields, partner, reason) {
   }
 
   return { ok: true };
+}
+
+// --- what goes on the box -------------------------------------------------
+//
+// Settled with Gaurav on 06-12-2026, and it corrected three things the
+// portal had wrong.
+//
+// There are **two** kinds of channel partner, not three: a distributor sells
+// under our brand, an OEM sells under theirs. "Channel partner" was in the
+// type enum alongside both, which is the umbrella offered as a choice.
+//
+// White label was **stored twice** — `type: 'oem'` and a separate
+// `white_label` boolean, set independently on the create form with nothing
+// holding them together, so the portal would believe
+// `type: 'distributor', white_label: true`. One fact in two places, and the
+// WhatsApp sender rule was reading the copy. It is now read off the type.
+//
+// And an OEM's box has **three levels**, which the portal had no idea about:
+// plain, printed, custom. The amount of process behind each is wildly
+// different, so treating them alike meant a partner who only ever wanted a
+// plain white box could never be produced for — the gate waits on an
+// approved brand kit they were never going to have.
+
+import { BOX_LEVELS, BRANDABLE_PACKAGING } from '../constants.js';
+
+/**
+ * Is this an account we stay out of the picture on?
+ *
+ * One question, one answer, read off the type. Everything that used to ask
+ * `partner.white_label` asks this instead.
+ */
+export const isWhiteLabel = (partner) => partner?.type === 'oem';
+
+/**
+ * How much of the partner's brand goes on this particular box.
+ *
+ * Takes the packaging type as well as the partner, because branding is a
+ * property of the standard box alone: a pouch and a starter kit go out plain
+ * for everybody. Returns one of:
+ *
+ * - `ours`    — our brand on it. Every distributor box, always.
+ * - `plain`   — nothing printed. An OEM on `plain`, and every OEM pouch and
+ *               kit whatever their level.
+ * - `printed` — the partner's details printed on our white box.
+ * - `custom`  — the partner's own artwork.
+ */
+export function boxBranding(partner, packagingType = 'standard') {
+  if (!isWhiteLabel(partner)) return 'ours';
+  if (!BRANDABLE_PACKAGING.includes(packagingType)) return 'plain';
+
+  const level = partner?.box_level;
+  return BOX_LEVELS.includes(level) ? level : 'plain';
+}
+
+/**
+ * Does this box need an approved brand kit before it can be made?
+ *
+ * The gate production holds. It used to be "white label needs a kit", which
+ * under the three levels would block a plain-box partner for ever and hold
+ * up every pouch an OEM ever ordered.
+ *
+ * `plain` needs nothing. `printed` and `custom` both need an approved kit —
+ * the kit is just much smaller for `printed`, which `kitNeeds` below says.
+ */
+export const needsBrandKit = (partner, packagingType = 'standard') =>
+  ['printed', 'custom'].includes(boxBranding(partner, packagingType));
+
+/**
+ * What an approved kit has to contain at this level, and what it may skip.
+ *
+ * The packaging trade's chain — dieline, artwork, prepress, digital proof,
+ * physical sample, written sign-off — exists because artwork is what gets
+ * expensively wrong. A printed box has no artwork: it is our dieline, our
+ * white board, and the partner's words set in our type. Putting it through
+ * four approval gates would be theatre, and theatre is what makes people
+ * route around a process.
+ */
+export function kitNeeds(level) {
+  if (level === 'custom') {
+    return {
+      fields: ['brand_name', 'support_contact'],
+      files: ['logo_file_id', 'dieline_file_id', 'artwork_file_id'],
+      stages: ['prepress', 'proof', 'sample'],
+    };
+  }
+  if (level === 'printed') {
+    return {
+      // What actually gets printed: who they are, how a dentist reaches
+      // them, and the lines on the box.
+      fields: ['brand_name', 'support_contact', 'text_lines'],
+      files: [],
+      // Straight to approval. There is no artwork to proof and no sample
+      // worth posting.
+      stages: [],
+    };
+  }
+  return { fields: [], files: [], stages: [] };
+}
+
+/**
+ * Is this kit complete enough to be approved at the partner's level?
+ *
+ * Returns the list of what is missing, empty when it is ready. A list rather
+ * than a boolean because the screen has to say which thing, and "incomplete"
+ * is the kind of refusal that costs a phone call.
+ */
+export function kitIncomplete(partner, kit) {
+  const level = boxBranding(partner, 'standard');
+  if (!needsBrandKit(partner)) return [];
+
+  const needs = kitNeeds(level);
+  const missing = [];
+
+  for (const f of needs.fields) {
+    const v = kit?.[f];
+    if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) missing.push(f);
+  }
+  for (const f of needs.files) if (!kit?.[f]) missing.push(f);
+
+  return missing;
 }

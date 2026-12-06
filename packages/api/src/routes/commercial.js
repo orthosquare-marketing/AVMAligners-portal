@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import {
   move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
-  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS,
+  LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PARTNER_TYPES,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
@@ -35,7 +35,9 @@ const rupeesToPaise = (rupees) => Math.round(Number(rupees) * 100);
 
 const newPriceList = z.object({
   name: z.string().min(2),
-  customer_type: z.enum(['distributor', 'channel_partner', 'oem']),
+  // The same two kinds as the partner they are priced for: a price list
+  // for a customer type no account can be is a list nothing ever matches.
+  customer_type: z.enum(PARTNER_TYPES),
   supply_type: z.enum(['full', 'phased']),
   in_force_from: z.coerce.date(),
   rates: z.array(z.object({

@@ -139,7 +139,7 @@ export function PriceLists({ me }) {
 /** A new price list, in rupees. One live list per customer and supply type. */
 function AddPriceList({ onDone, onCancel }) {
   const [form, setForm] = useState({
-    name: '', customer_type: 'channel_partner', supply_type: 'full', in_force_from: '',
+    name: '', customer_type: 'distributor', supply_type: 'full', in_force_from: '',
   });
   const [rates, setRates] = useState([{ product: 'aligner', rupees: '' }]);
   const [refusal, setRefusal] = useState(null);

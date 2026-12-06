@@ -13,7 +13,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS } from '@avm/core';
+import {
+  creditOf, mayEdit, stageOf, outstanding, FROZEN_FIELDS, move, FILE_KINDS,
+  isWhiteLabel, PARTNER_TYPES, BOX_LEVELS,
+} from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
 import { MOST_WE_SEND } from '../leegality.js';
@@ -36,10 +39,14 @@ const validate = (schema) => (req, res, next) => {
 /** The terms, which have their own door at /terms. */
 const MONEY_FIELDS = ['credit_limit_paise', 'payment_terms_days', 'price_list_id'];
 
-const newPartner = z.object({
+const partnerFields = z.object({
   name: z.string().min(2),
-  type: z.enum(['distributor', 'channel_partner', 'oem']),
-  white_label: z.boolean().default(false),
+  type: z.enum(PARTNER_TYPES),
+  // How much of their own brand goes on the box. Only an OEM has one, and
+  // the refinement below holds the two together — the whole reason white
+  // label stopped being a boolean of its own is that nothing was stopping
+  // an account claiming to be a distributor and white label at once.
+  box_level: z.enum(BOX_LEVELS).nullish(),
   territory: z.string().min(1),
   city: z.string().optional(),
   gstin: z.string().nullish(),
@@ -55,6 +62,27 @@ const newPartner = z.object({
   from_lead: z.string().nullish(),
 });
 
+/**
+ * The type and the box level are one fact, so they are refused together.
+ *
+ * Before 06-12-2026 white label was a boolean beside the type and nothing
+ * held the two in step, so an account could be a distributor and white label
+ * at once — and the rule deciding whether a dentist may be sent a message
+ * from our own WhatsApp sender was reading one of the two.
+ */
+const onlyAnOemHasALevel = (p) => p.type !== 'distributor' || !p.box_level;
+const LEVEL_IS_OEM_ONLY = {
+  message: 'Only an OEM has a box level. A distributor gets our brand on the box.',
+  path: ['box_level'],
+};
+
+const newPartner = partnerFields
+  .refine(onlyAnOemHasALevel, LEVEL_IS_OEM_ONLY)
+  .refine((p) => p.type !== 'oem' || Boolean(p.box_level), {
+    message: 'An OEM needs a box level: plain, printed or custom.',
+    path: ['box_level'],
+  });
+
 // What may be changed, and by whom, is decided in rules/onboarding.js. What
 // may never be changed here is the state: that is the /state route alone.
 //
@@ -63,9 +91,15 @@ const newPartner = z.object({
 // types narrowing to channel partner and OEM partner, that was about to bite.
 // It is a Sales Program Head's field now, with a reason, like the others that
 // change what an account is rather than correcting its details.
-const editPartner = newPartner.partial().extend({
+// `.partial()` cannot be called on a refined schema, so the edit shape is
+// built from the same fields and carries the same refinements — written out
+// rather than shared, because a partial edit has to allow `type` to be
+// absent while still refusing a distributor with a box level.
+// An edit may leave `type` out, so it cannot demand a level the way a
+// create does — but a distributor with one is still a contradiction.
+const editPartner = partnerFields.partial().extend({
   reason: z.string().min(5).optional(),
-});
+}).refine(onlyAnOemHasALevel, LEVEL_IS_OEM_ONLY);
 
 /**
  * A signed paper, collected and filed.
@@ -300,6 +334,31 @@ export function partnerRoutes() {
         if (!may.ok) {
           return res.status(may.code === 'NEEDS_REASON' ? 400 : 403)
             .json({ error: may.reason, code: may.code });
+        }
+
+        // The type and the box level are one fact, and an edit can carry
+        // either one alone — so the pair is checked against the account as
+        // it will be after the change, not against the payload. The schema
+        // cannot do this: it never sees the stored record, so a change to
+        // `box_level` with no `type` would read as a level on an account of
+        // unknown kind and pass.
+        //
+        // After the authority check and not before it: somebody who may not
+        // touch this account at all should be told that, rather than being
+        // told their payload is wrong, which answers a question they were
+        // not entitled to ask.
+        const after = { ...found, ...patch };
+        if (after.type === 'distributor' && after.box_level) {
+          return res.status(400).json({
+            error: 'Only an OEM has a box level. A distributor gets our brand on the box.',
+            code: 'LEVEL_IS_OEM_ONLY',
+          });
+        }
+        if (after.type === 'oem' && !after.box_level) {
+          return res.status(400).json({
+            error: 'An OEM needs a box level: plain, printed or custom.',
+            code: 'OEM_NEEDS_LEVEL',
+          });
         }
 
         const updated = await req.db.update('partners', { _id: found._id }, {
@@ -625,7 +684,10 @@ export function partnerRoutes() {
           req.scopedFor('brand_kits', { partner_id: String(partner._id) }),
           { sort: { version: -1 }, limit: 50 });
         res.json({
-          white_label: Boolean(partner.white_label),
+          white_label: isWhiteLabel(partner),
+          // Which of the three ways, so the screen knows how much of a kit
+          // to ask for: a printed box needs the words and no artwork.
+          box_level: partner.box_level ?? null,
           current: rows.find((k) => k.state !== 'superseded') ?? null,
           history: rows,
         });
@@ -651,7 +713,7 @@ export function partnerRoutes() {
       try {
         const partner = await req.db.findOne('partners', req.scoped({ ref: req.params.ref }));
         if (!partner) return notYours(res);
-        if (!partner.white_label) {
+        if (!isWhiteLabel(partner)) {
           return res.status(409).json({
             error: 'This is not a white-label account. Its boxes carry our brand.',
             code: 'WRONG_STATE',

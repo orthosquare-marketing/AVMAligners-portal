@@ -853,13 +853,13 @@ const territories = await add(ALL_RECORDS.Territory, [
 
 const priceLists = await add(ALL_RECORDS.PriceList, [
   {
-    name: 'Channel partner — full supply 2026', customer_type: 'channel_partner',
+    name: 'Channel partner — full supply 2026', customer_type: 'distributor',
     supply_type: 'full', in_force_from: day(120),
     rates: [{ product: 'aligner', rate_paise: rupees(18500) }],
     ...lived('live', day(120)), ...stamp(day(120)),
   },
   {
-    name: 'Channel partner — phased supply 2026', customer_type: 'channel_partner',
+    name: 'Channel partner — phased supply 2026', customer_type: 'distributor',
     supply_type: 'phased', in_force_from: day(120),
     rates: [{ product: 'aligner', rate_paise: rupees(17400) }],
     ...lived('live', day(120)), ...stamp(day(120)),
@@ -868,17 +868,20 @@ const priceLists = await add(ALL_RECORDS.PriceList, [
 
 // --- partners, dentists, patients -----------------------------------------
 
+// Two kinds of partner and, for an OEM, one of the three ways its box is
+// branded — so the sample data exercises all three rather than only the
+// full-custom road the brand kit was built for.
 const partnerSeed = [
-  ['Coastal Dental Supplies', 'Mumbai', 'West', 'distributor', 'full'],
-  ['Northline Dental', 'Delhi', 'North', 'channel_partner', 'phased'],
-  ['Dentique Clinics', 'Bengaluru', 'South', 'channel_partner', 'full'],
-  ['SmileNest Dental', 'Chennai', 'South', 'oem', 'phased'],
+  ['Coastal Dental Supplies', 'Mumbai', 'West', 'distributor', null, 'full'],
+  ['Northline Dental', 'Delhi', 'North', 'oem', 'plain', 'phased'],
+  ['Dentique Clinics', 'Bengaluru', 'South', 'oem', 'printed', 'full'],
+  ['SmileNest Dental', 'Chennai', 'South', 'oem', 'custom', 'phased'],
 ];
 
-const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, type, supply], i) => ({
+const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, type, boxLevel, supply], i) => ({
   ref: makeRef('partner', seq(i + 1)),
   name, city, territory, type,
-  white_label: type === 'oem',
+  box_level: boxLevel,
   supply_type_default: supply,
   credit_limit_paise: rupees(500000),
   gstin: `27DEMO${1000 + i}A1Z5`,

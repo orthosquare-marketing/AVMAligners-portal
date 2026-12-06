@@ -240,6 +240,11 @@ export function Table({ head, children, browse, empty }) {
         <thead>
           <tr>
             {head.map((h) => {
+              // A sortable heading is a transparent button with indigo text.
+              // The `sort` class on it is not decoration: the blanket button
+              // hover in styles.css excludes it by name, because that rule
+              // puts an indigo background behind text that is already indigo
+              // and the heading went unreadable under the pointer.
               const can = h.key && sortable.includes(h.key);
               const on = can && order.key === h.key;
               return (
@@ -250,7 +255,7 @@ export function Table({ head, children, browse, empty }) {
                   aria-sort={on ? (order.dir === 'asc' ? 'ascending' : 'descending') : undefined}
                 >
                   {can ? (
-                    <button type="button" onClick={() => browse.sortOn(h.key)}>
+                    <button type="button" className="sort" onClick={() => browse.sortOn(h.key)}>
                       {col(h.label)}
                       {/* Both arrows greyed until the column is the one in
                           force, so every sortable column says so without

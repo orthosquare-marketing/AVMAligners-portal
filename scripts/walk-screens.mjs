@@ -35,6 +35,61 @@ const token = (await api('/session/sign-in', {
 const users = (await api('/users?limit=200', { headers: { authorization: `Bearer ${token}` } })).rows ?? [];
 const logins = users.filter((u) => u.email?.endsWith('@avmsmiles.com') && u.state !== 'closed');
 
+
+/**
+ * Is the text on this control readable against what is behind it?
+ *
+ * Added 06-12-2026, after Gaurav reported that text went unreadable under
+ * the pointer and the measurement showed a sort heading hovered in light
+ * mode was `rgb(54,41,151)` on `rgb(42,31,120)` — indigo on indigo, a
+ * contrast ratio of 1.1. It was the second bug of exactly that shape: a
+ * blanket `button:hover` rule that sets a background and assumes the text
+ * on top of it is the solid button's white.
+ *
+ * So it is measured rather than looked at. WCAG's own arithmetic, and its
+ * own threshold of 4.5 for ordinary text — the point is not the standard,
+ * it is that "looks fine to me" is not a check and this is.
+ */
+const CONTRAST_JS = `(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+
+  const lum = (c) => {
+    const [r, g, b] = c.map((v) => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const parse = (s) => (s.match(/[\\d.]+/g) ?? []).map(Number);
+
+  // What is actually behind it: the first ancestor that paints something.
+  const behind = (node) => {
+    for (let n = node; n; n = n.parentElement) {
+      const c = parse(getComputedStyle(n).backgroundColor);
+      if (c.length >= 3 && (c[3] === undefined || c[3] > 0.95)) return c;
+    }
+    return [255, 255, 255];
+  };
+
+  const fg = parse(getComputedStyle(el).color);
+  const own = parse(getComputedStyle(el).backgroundColor);
+  const bg = (own.length >= 3 && (own[3] === undefined || own[3] > 0.95)) ? own : behind(el);
+
+  const a = lum(fg.slice(0, 3));
+  const b = lum(bg.slice(0, 3));
+  const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  return { ratio: Math.round(ratio * 100) / 100, fg: fg.slice(0, 3), bg: bg.slice(0, 3) };
+}`;
+
+/** The controls worth measuring, one representative of each on a screen. */
+const CONTROLS = [
+  'button.plain', 'button.sort', 'button.link', 'th.sortable button',
+  '.item', '.bellbutton', '.accountbutton', 'button:not(.plain):not(.item)',
+];
+
+const MIN_CONTRAST = 4.5;
+
 const browser = await pw.chromium.launch();
 const problems = [];
 let opened = 0;
@@ -77,6 +132,22 @@ for (const [scheme, w, h] of PLAN) {
           await items.nth(i).click({ timeout: 4000 }).catch(() => {});
           await page.waitForTimeout(120);
           opened += 1;
+
+          // Hover each kind of control and measure what the text sits on.
+          for (const sel of CONTROLS) {
+            const el = page.locator(sel).first();
+            if (!(await el.count())) continue;
+            await el.hover({ timeout: 1500 }).catch(() => {});
+            const m = await page.evaluate(
+              ([js, s2]) => eval(js)(s2), [CONTRAST_JS, sel],
+            ).catch(() => null);
+            if (m && m.ratio < MIN_CONTRAST) {
+              problems.push(
+                `${scheme} ${w}px  ${u.role}  "${label}"  CONTRAST ${sel} `
+                + `${m.ratio}:1  rgb(${m.fg}) on rgb(${m.bg})`,
+              );
+            }
+          }
           for (const e of seen.slice(before)) {
             problems.push(`${scheme} ${w}px  ${u.role}  "${label}"  ${e}`);
           }
@@ -95,6 +166,12 @@ await browser.close();
 console.log(`${logins.length} logins, ${opened} screen opens`);
 // A React key warning is noise; a thrown error is not. Both are printed,
 // errors first, because one of them is the reason this script exists.
+const dim = [...new Set(problems.filter((p) => p.includes('CONTRAST ')))];
+console.log(dim.length
+  ? `\n${dim.length} unreadable on hover:\n${dim.slice(0, 20).join('\n')}`
+  : '\nevery control readable under the pointer');
+if (dim.length) process.exitCode = 1;
+
 const hard = problems.filter((p) => p.includes('PAGE '));
 console.log(hard.length ? `\n${hard.length} THROWN:\n${hard.join('\n')}` : '\nnothing thrown');
 
@@ -107,5 +184,5 @@ if (opened < logins.length * 5) {
   process.exitCode = 1;
 }
 if (hard.length) process.exitCode = 1;
-const soft = problems.filter((p) => !p.includes('PAGE '));
+const soft = problems.filter((p) => !p.includes('PAGE ') && !p.includes('CONTRAST '));
 if (soft.length) console.log(`\n${soft.length} console errors:\n${[...new Set(soft)].slice(0, 25).join('\n')}`);

@@ -269,10 +269,27 @@ button {
    button that did not take. */
 button:not(:disabled):active { transform: translateY(1px); }
 
-/* :not(.item) matters. The sidebar items are buttons too, and without it
-   this rule outranks .item.on — a selected item under the pointer turns
-   dark indigo with dark indigo text on top of it. */
-button:not(.item):hover:not(:disabled) { background: var(--indigo-dark); }
+/* This rule is for the solid button, and only for it.
+ *
+ * The exclusions are not cosmetic. It sets a dark indigo *background* and
+ * never touches the colour, so it assumes the text on top is already
+ * `--on-indigo`. Three kinds of button are not solid — `.plain` sits on the
+ * surface, `.link` and a sort heading are transparent with indigo text — and
+ * for all three this rule put indigo text on an indigo background.
+ *
+ * Measured on 06-12-2026, after Gaurav reported that text goes unreadable
+ * under the pointer: a sort heading hovered in light mode was
+ * `rgb(54,41,151)` on `rgb(42,31,120)`, and in dark mode `rgb(166,160,255)`
+ * on `rgb(185,181,255)`. Each of those variants has its own hover rule
+ * further down the file which *looks* like it covers this, and does not:
+ * `button:not(.item):hover:not(:disabled)` is three classes' worth of
+ * specificity and beats `th.sortable button:hover`, which is two.
+ *
+ * `.item` was already excluded for the same reason, one bug earlier. The
+ * lesson did not generalise at the time, so it is written out here. */
+button:not(.item):not(.plain):not(.link):not(.sort):hover:not(:disabled) {
+  background: var(--indigo-dark);
+}
 button:disabled { opacity: 0.55; cursor: default; }
 
 button.plain {
@@ -1396,6 +1413,34 @@ button.small { padding: 5px 10px; font-size: 13px; }
  */
 .opened {
   scroll-margin-top: calc(var(--topbar) + 12px);
+
+  /* Room beneath it, so it can always be scrolled to the top.
+   *
+   * `scrollIntoView` can only scroll as far as the page allows. When the
+   * opened panel is the last thing on a short page the browser stops at the
+   * bottom, and the panel comes to rest wherever that leaves it — measured
+   * at 341px down on the cases screen, against 80px on a longer one. That
+   * is Gaurav's "it opens at the bottom and the user has no clue what is
+   * happening": the thing did open, it simply never came to where he was
+   * looking. */
+  margin-bottom: min(55vh, 460px);
+
+  /* And something to see. A panel that appears silently below the fold is
+   * indistinguishable from a button that did nothing, so the arrival is
+   * marked for a moment. */
+  animation: arrived 1.1s ease-out 1;
+}
+
+@keyframes arrived {
+  0%   { box-shadow: 0 0 0 3px var(--indigo); }
+  60%  { box-shadow: 0 0 0 3px var(--indigo); }
+  100% { box-shadow: 0 0 0 3px transparent; }
+}
+
+/* Somebody who asked their system for less motion gets the panel marked
+   without the fade — the point is to be noticed, not to move. */
+@media (prefers-reduced-motion: reduce) {
+  .opened { animation: none; box-shadow: 0 0 0 2px var(--indigo); }
 }
 
 .shell.viewing .opened {
@@ -1630,7 +1675,8 @@ th.num.sortable button { justify-content: flex-end; }
 /* The heading already sits on --surface-lift, so hovering has to be a tint
    of the accent rather than that same token — which was invisible, and in
    the dark scheme read as a solid block with the text still dark on it. */
-th.sortable button:hover { color: var(--indigo); background: var(--indigo-pale); }
+th.sortable button:hover,
+button.sort:hover { color: var(--indigo); background: var(--indigo-pale); }
 th.sortable button:focus-visible {
   outline: 2px solid var(--indigo);
   outline-offset: -2px;
@@ -1654,7 +1700,9 @@ button.link {
   cursor: pointer;
 }
 
-button.link:hover { text-decoration: underline; }
+/* Underlined, and on the palest indigo rather than the darkest: a link
+   keeps its own colour, so the ground under it has to stay light. */
+button.link:hover { text-decoration: underline; background: var(--indigo-pale); }
 
 .pager {
   display: flex;

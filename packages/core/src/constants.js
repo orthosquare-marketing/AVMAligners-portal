@@ -1025,6 +1025,54 @@ export const PACKAGING = {
 
 export const PACKAGING_TYPES = Object.keys(PACKAGING);
 
+/**
+ * The two kinds of channel partner, and nothing in between.
+ *
+ * Settled with Gaurav on 06-12-2026. The enum used to read
+ * `distributor | channel_partner | oem`, which offered three choices for two
+ * things: "channel partner" is the umbrella both of the others sit under, so
+ * anybody picking it had said nothing at all.
+ *
+ * A **distributor** sells our aligners under our brand. An **OEM** sells
+ * them under theirs — which is what white label means here, and why it is
+ * read off this field rather than stored a second time beside it.
+ */
+export const PARTNER_TYPES = ['distributor', 'oem'];
+
+/**
+ * How much of an OEM's own brand goes on the box.
+ *
+ * Gaurav's three ways, 06-12-2026, and the amount of process behind each is
+ * very different — which is the whole reason this is a field and not a
+ * boolean:
+ *
+ * - **plain** — a plain white box. No brand kit at all, nothing to approve,
+ *   nothing to print. The partner puts their own sticker on it if they want
+ *   one.
+ * - **printed** — the same white box with the partner's details printed on
+ *   it. Needs the brand name, the text lines and a support contact; needs no
+ *   logo, no dieline, no artwork and no printed sample, because there is no
+ *   artwork to get wrong.
+ * - **custom** — their own box: logo, colours, their template. The full
+ *   chain from the packaging trade — dieline, artwork, prepress check,
+ *   digital proof, physical sample, written sign-off — because this is the
+ *   one where a mistake is a reprint.
+ *
+ * A distributor has no level: our brand goes on their box.
+ */
+export const BOX_LEVELS = ['plain', 'printed', 'custom'];
+
+/**
+ * Branding is a property of the standard box alone.
+ *
+ * Gaurav's decision of 06-12-2026. A pouch goes out for a phased supply and
+ * a starter kit is its own thing; neither is printed for anybody, whatever
+ * the partner's level says. So an OEM on `custom` ordering a pouch gets a
+ * plain pouch, and production must not sit waiting for artwork that was
+ * never going to exist.
+ */
+export const BRANDABLE_PACKAGING = ['standard'];
+
 /** The box types nobody has measured yet. Empty when Manthan has been round. */
 export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
 
