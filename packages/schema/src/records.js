@@ -1146,6 +1146,47 @@ export const FileRecord = model('FileRecord', 'files', {
  * is made, exactly like a temporary password — and for the same reason,
  * which is that a secret a system can read back is a secret that leaks.
  */
+/**
+ * A discount deeper than the Sales Programme Head may give on her own word.
+ *
+ * From Gaurav's case on 07-12-2026: a channel partner orders three or four
+ * hundred aligners in one go and asks for a special rate. She may give up to
+ * `SETTINGS.discount_limit_sales_head` herself; past that she asks
+ * Management, and until they answer, Accounts cannot bill it.
+ *
+ * It holds what was asked for, not what was charged. The sale writes its own
+ * line in the register with the rate that was actually used, and this record
+ * is the authority that line points back to — which is why the approval is
+ * marked `spent` when it is used, rather than being left to be used twice.
+ */
+export const DiscountRequest = model('DiscountRequest', 'discount_requests', {
+  ...softState('discount_request'),
+  ref: { type: String, required: true, unique: true },
+  // A string, like every other partner_id in this file: ids in this portal
+  // are the store's own, and an ObjectId here would refuse every row the
+  // rest of the system writes.
+  partner_id: { type: String, required: true, index: true },
+  // Both rates, in paise. `list_rate_paise` is what that quantity would be
+  // charged without this concession — the slab, or a running offer where one
+  // beats it — so the depth of the discount can be read off the record a
+  // year later without going to find which price list was live.
+  quantity: { type: Number, required: true, min: 1 },
+  rate_paise: paise({ required: true, min: 0 }),
+  list_rate_paise: paise({ required: true, min: 0 }),
+  // Why the partner is asking, in her words. Required: a concession with no
+  // argument behind it is one Management cannot answer.
+  reason: { type: String, required: true },
+  asked_by: { type: String, required: true },
+  decided_by: { type: String, default: null },
+  decided_at: { type: Date, default: null },
+  // The invoice that used it, once it has been used.
+  spent_on_ref: { type: String, default: null },
+  ...TRACE,
+}, [
+  [{ partner_id: 1, state: 1 }],
+  [{ state: 1, created_at: -1 }],
+]);
+
 export const LeadSource = model('LeadSource', 'lead_sources', {
   ...softState('lead_source'),
   ref: { type: String, required: true, unique: true },
@@ -1177,5 +1218,5 @@ export const ALL_RECORDS = {
   User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
-  Territory, RefreshToken, Sequence, FileRecord, Notice, LeadSource,
+  Territory, RefreshToken, Sequence, FileRecord, Notice, LeadSource, DiscountRequest,
 };

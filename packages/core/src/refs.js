@@ -36,6 +36,7 @@ export function makeRef(kind, seq, at = {}) {
 
     case 'NC-YYYY-NNN':
     case 'OF-YYYY-NNN':
+    case 'DSC-YYYY-NNN':
       return `${spec.prefix}-${year}-${pad(seq, spec.width)}`;
 
     // A lot is named for the day it was received plus a letter, because that

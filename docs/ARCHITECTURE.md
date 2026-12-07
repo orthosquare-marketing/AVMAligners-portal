@@ -40,11 +40,11 @@ cases, approval, production, quality, stock, dispatch, money, support.
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
-**Modules** (30) — what appears in the menu. Each belongs to one area and
+**Modules** (31) — what appears in the menu. Each belongs to one area and
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
-**Lifecycles** (21) — the states a record may be in, the moves between them,
+**Lifecycles** (22) — the states a record may be in, the moves between them,
 the roles that may make each move, and the guards each move must pass.
 
 Two further pieces sit beside them: `scope.js`, which says which records a
@@ -354,6 +354,7 @@ a price change next month must not alter what an invoice already says.
 | M28 | Offers | sales |
 | M29 | Lead sources | sales |
 | M30 | Factory floor | production |
+| M31 | Discount approvals | sales |
 
 All of them are built. M03 is a list with nothing to press, because the
 audit trail is append-only and that is the point of it.
@@ -695,7 +696,7 @@ charge at empanelment. That last one is a setting rather than a line in the
 signing flow because who bears a cost is a commercial decision, and the day
 it changes should be a settings change and not a rewrite.
 
-`UNDECIDED` names 8 numbers nobody has set: the default credit limit, the
+`UNDECIDED` names 7 numbers nobody has set: the default credit limit, the
 sales head's discount limit, payment terms, the quality sample rate, the
 overdue grace period, the courier claim window, the lot expiry warning and
 what Leegality actually charges per document.

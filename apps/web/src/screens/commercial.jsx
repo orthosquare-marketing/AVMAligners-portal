@@ -15,14 +15,17 @@
 
 import React, { useState } from 'react';
 
-import { nextStates, LEAD_SOURCES, LIFECYCLES, runGuards } from '@avm/core';
+import { nextStates, LEAD_SOURCES, LIFECYCLES, runGuards, SETTINGS } from '@avm/core';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
 
 /** Whole numbers, grouped the Indian way. */
 const grouped = (n) => new Intl.NumberFormat('en-IN').format(n ?? 0);
-import { AskLine, FilterChip, Pager, Search, useBrowse, canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+
+/** Paise as whole rupees, or the mask where the reader may not see money. */
+const rupeesOf = (paise) => (paise === MASK ? MASK : formatMoney(paise));
+import { AskLine, FilterChip, MASK, Pager, Search, useBrowse, canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const OUTCOMES = [
   { key: 'no_answer', word: 'ui.outcome_no_answer' },
@@ -1885,5 +1888,220 @@ function ConnectSource({ busy, onSave, onCancel }) {
         <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
       </div>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M31 · Discount approvals
+// ---------------------------------------------------------------------------
+
+/**
+ * A discount deeper than the programme head may give on her own word.
+ *
+ * Gaurav's case, 07-12-2026: a channel partner gives a bigger order — three
+ * or four hundred aligners in one shot — and expects a special rate she is
+ * not eligible to give. She asks Management; Management says go ahead.
+ *
+ * Two seats on one screen, which is why it reads as a conversation rather
+ * than a form: she asks and sees the answer, Management answers and sees
+ * what is waiting. Accounts never opens it — the sale finds the approval
+ * itself, because an approval somebody has to remember to apply is one that
+ * gets forgotten.
+ */
+export function DiscountApprovals({ me }) {
+  const browse = useBrowse('/discount-requests', { sort: 'created_at', dir: 'desc' });
+  const [asking, setAsking] = useState(null);
+  const [deciding, setDeciding] = useState(null);
+  const [note, setNote] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const role = me?.me?.role;
+  const mayAsk = (me?.menu?.find((m) => m.key === 'M31')?.level ?? 0) >= 2;
+  // Management answers it. The server says so too; this only decides whether
+  // the controls are drawn at all.
+  const mayAnswer = ['management', 'super_admin'].includes(role);
+  const pct = Math.round(SETTINGS.discount_limit_sales_head * 100);
+
+  const act = async (fn, said) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await fn();
+      setNote(said);
+      browse.reload();
+      return true;
+    } catch (err) {
+      setRefusal(err.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1>{t('module.M31')}</h1>
+      <p className="sub">{t('ui.discountsExplained').replace('{pct}', pct)}</p>
+
+      <Refusal>{refusal}</Refusal>
+      <Done>{note}</Done>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchDiscountsOn')}
+      />
+
+      {mayAsk && !asking && (
+        <div className="row mt">
+          <button
+            type="button"
+            onClick={() => setAsking({
+              partner_ref: '', quantity: '', rate_rupees: '', list_rate_rupees: '', reason: '',
+            })}
+          >
+            {t('ui.askForADiscount')}
+          </button>
+        </div>
+      )}
+
+      {asking && (
+        <form
+          className="panel mt"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => post('/discount-requests', {
+              partner_ref: asking.partner_ref.trim(),
+              quantity: Number(asking.quantity),
+              rate_rupees: Number(asking.rate_rupees),
+              list_rate_rupees: Number(asking.list_rate_rupees),
+              reason: asking.reason.trim(),
+            }), t('ui.discountAsked')).then((ok) => { if (ok) setAsking(null); });
+          }}
+        >
+          <h2>{t('ui.askForADiscount')}</h2>
+          <p className="sub">{t('ui.askOnlyPastYourLimit').replace('{pct}', pct)}</p>
+          <div className="formrow">
+            <Field label={t('col.channel_partner')} htmlFor="dc-partner" hint={t('ui.partnerRefHint')}>
+              <input
+                id="dc-partner" required value={asking.partner_ref}
+                onChange={(e) => setAsking({ ...asking, partner_ref: e.target.value })}
+              />
+            </Field>
+            <Field label={t('col.quantity')} htmlFor="dc-qty">
+              <input
+                id="dc-qty" type="number" min="1" required value={asking.quantity}
+                onChange={(e) => setAsking({ ...asking, quantity: e.target.value })}
+              />
+            </Field>
+          </div>
+          <div className="formrow">
+            <Field label={t('ui.rateAskedFor')} htmlFor="dc-rate" hint={t('ui.inRupeesPerAligner')}>
+              <input
+                id="dc-rate" type="number" min="0" step="1" required value={asking.rate_rupees}
+                onChange={(e) => setAsking({ ...asking, rate_rupees: e.target.value })}
+              />
+            </Field>
+            <Field label={t('ui.rateOnTheList')} htmlFor="dc-list" hint={t('ui.inRupeesPerAligner')}>
+              <input
+                id="dc-list" type="number" min="0" step="1" required value={asking.list_rate_rupees}
+                onChange={(e) => setAsking({ ...asking, list_rate_rupees: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label={t('ui.whyTheyAreAsking')} htmlFor="dc-why" hint={t('ui.managementReadsThis')}>
+            <input
+              id="dc-why" required minLength={10} value={asking.reason}
+              onChange={(e) => setAsking({ ...asking, reason: e.target.value })}
+            />
+          </Field>
+          <div className="row mt">
+            <button type="submit" disabled={busy}>{busy ? t('ui.saving') : t('ui.sendToManagement')}</button>
+            <button type="button" className="plain" onClick={() => setAsking(null)}>{t('ui.cancel')}</button>
+          </div>
+        </form>
+      )}
+
+      <div className="mt">
+        <Table
+          browse={browse}
+          head={[
+            { label: 'Reference', key: 'ref' }, { label: 'Partner' }, { label: 'Aligners', num: true },
+            { label: 'Asked for', num: true }, { label: 'On the list', num: true },
+            { label: 'Off', num: true }, { label: 'Why' },
+            { label: 'State', key: 'state' }, { label: 'Action' },
+          ]}
+        >
+          {browse.rows?.map((d) => {
+            // Counted, not carried: how deep the concession is, from the two
+            // rates on the record.
+            const off = (d.list_rate_paise && d.rate_paise !== MASK && d.list_rate_paise !== MASK)
+              ? Math.round(((d.list_rate_paise - d.rate_paise) / d.list_rate_paise) * 1000) / 10
+              : null;
+            return (
+              <tr key={d._id}>
+                <td className="ref">{d.ref}</td>
+                <td>{d.partner?.name ?? d.partner?.ref ?? '—'}</td>
+                <td className="num">{grouped(d.quantity)}</td>
+                <td className="num">{rupeesOf(d.rate_paise)}</td>
+                <td className="num">{rupeesOf(d.list_rate_paise)}</td>
+                <td className="num">{off === null ? '—' : `${off}%`}</td>
+                <td>{d.reason}</td>
+                <td>
+                  {state(d.state)}
+                  {d.state === 'declined' && d.state_reason && (
+                    <div className="hint">{d.state_reason}</div>
+                  )}
+                  {d.spent_on_ref && (
+                    <div className="hint">{t('ui.usedOn')} {d.spent_on_ref}</div>
+                  )}
+                </td>
+                <td>
+                  {mayAnswer && d.state === 'asked' && deciding !== d.ref && (
+                    <div className="row">
+                      <button
+                        type="button" disabled={busy}
+                        onClick={() => act(
+                          () => post(`/discount-requests/${d.ref}/state`, { to: 'approved' }),
+                          t('ui.discountApproved'),
+                        )}
+                      >
+                        {t('ui.goAhead')}
+                      </button>
+                      <button type="button" className="plain" onClick={() => setDeciding(d.ref)}>
+                        {t('ui.sayNo')}
+                      </button>
+                    </div>
+                  )}
+                  {mayAnswer && deciding === d.ref && (
+                    <AskLine
+                      label={t('ui.whyNot')}
+                      hint={t('ui.sheReadsThis')}
+                      cta={t('ui.sayNo')}
+                      busy={busy}
+                      onCancel={() => setDeciding(null)}
+                      onDone={(reason) => {
+                        if (reason.trim().length < 5) return;
+                        setDeciding(null);
+                        act(
+                          () => post(`/discount-requests/${d.ref}/state`, { to: 'declined', reason }),
+                          t('ui.discountDeclined'),
+                        );
+                      }}
+                    />
+                  )}
+                  {!mayAnswer && <span className="sub">—</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </Table>
+      </div>
+
+      {browse.rows && browse.rows.length === 0 && <div className="empty">{t('ui.noDiscountsAsked')}</div>}
+    </>
   );
 }

@@ -56,6 +56,24 @@ export const SEARCHABLE = {
   // and said so politely. The screen had it right all along, printing
   // `m.ref` under a column it called Machine.
   machines: ['ref', 'type', 'station'],
+  // Added 07-12-2026. Gaurav, having walked the screens: "the search boxes on
+  // each and every screen — that feature is now removed." Four screen files
+  // had never asked for one, and these four collections had no fields to
+  // search even if they had. A box over a collection with nothing in this
+  // table is a box that politely finds nothing, which is worse than no box.
+  material_lots: ['ref', 'item', 'lot_number', 'supplier', 'location'],
+  price_lists: ['name', 'customer_type', 'supply_type', 'box_level'],
+  offers: ['ref', 'name', 'kind'],
+  lead_sources: ['ref', 'name', 'source', 'territory'],
+  // A statement is the lines on it: the invoice they belong to, the case
+  // they name, and what was sold.
+  invoice_lines: ['invoice_ref', 'case_ref', 'product', 'description'],
+  stock_items: ['code', 'name', 'location'],
+  // `vendor_name` is masked from anybody outside `our_money`, and
+  // `searchableFor` drops a field the reader may not read — so a dispatcher
+  // searching here cannot find a supplier by name, which is right.
+  purchase_orders: ['ref', 'vendor_name', 'requisition_ref'],
+  discount_requests: ['ref'],
   nonconformances: ['ref', 'what_happened', 'owner_name', 'cause', 'action'],
   documents: ['number', 'title', 'station', 'version'],
   territories: ['name', 'period'],
@@ -93,6 +111,16 @@ export const SORTABLE = {
   territories: ['name', 'created_at'],
   quality_results: ['at', 'set_ref', 'result'],
   sets: ['ref', 'state'],
+  material_lots: ['ref', 'item', 'expiry', 'state', 'created_at'],
+  price_lists: ['name', 'in_force_from', 'state', 'created_at'],
+  offers: ['ref', 'name', 'state', 'created_at'],
+  lead_sources: ['ref', 'name', 'source', 'state', 'created_at'],
+  invoice_lines: ['invoice_ref', 'at', 'product'],
+  // Not `on_hand`: that is counted from the movements, not kept on the
+  // item, so there is no column to sort by. The test below says so.
+  stock_items: ['code', 'name'],
+  purchase_orders: ['ref', 'state', 'delivery_date', 'created_at'],
+  discount_requests: ['ref', 'state', 'created_at'],
 };
 
 /** Anything with a meaning in a regular expression, made literal. */

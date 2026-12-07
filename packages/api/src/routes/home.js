@@ -51,6 +51,7 @@ const TURN_COLLECTION = {
   box: 'boxes',
   nonconformance: 'nonconformances',
   lead: 'leads',
+  discount_request: 'discount_requests',
   invoice: 'invoices',
   payment: 'payments',
   ticket: 'tickets',

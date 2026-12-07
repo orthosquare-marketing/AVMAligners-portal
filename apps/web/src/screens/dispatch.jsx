@@ -17,7 +17,7 @@ import { get, post, uploadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import { PACKAGING, PACKAGING_TYPES } from '@avm/core';
-import { canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Search, Table, state, useBrowse, useRows } from '../common.jsx';
 
 /** Moves the box lifecycle allows, by role, with what each one needs. */
 const BOX_MOVES = {
@@ -56,7 +56,10 @@ function useCaseRefs(me) {
 // ---------------------------------------------------------------------------
 
 export function Boxes({ me }) {
-  const { rows, total, refusal, reload } = useRows('/boxes?limit=100');
+  // Searchable and sortable: the server has had `boxes: ['ref', 'waybill']`
+  // in SEARCHABLE all along and this screen never offered the box.
+  const browse = useBrowse('/boxes', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   // Accounts reads boxes to answer a billing question and may not read a
   // consignment. The column it fills simply stays empty.
   const consignments = useRows(canReach(me, 'M21') && '/consignments?limit=200');
@@ -92,6 +95,14 @@ export function Boxes({ me }) {
         </div>
       )}
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchBoxesOn')}
+      />
+
       {building && (
         <StartBox
           me={me}
@@ -101,10 +112,14 @@ export function Boxes({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Box' }, { label: 'Case' }, { label: 'Sets' },
-          { label: 'Packaging' }, { label: 'Photo' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+            { label: 'Box', key: 'ref' }, { label: 'Case' }, { label: 'Sets' },
+            { label: 'Packaging' }, { label: 'Photo' },
+            { label: 'State', key: 'state' }, { label: 'Action' },
+          ]}
+        >
           {rows?.map((b) => (
             <tr key={b._id}>
               <td className="ref">{b.ref}</td>
@@ -518,7 +533,8 @@ function HandOver({ box, onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Consignments({ me }) {
-  const { rows, total, refusal, reload } = useRows('/consignments?limit=100');
+  const browse = useBrowse('/consignments', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const caseRef = useCaseRefs(me);
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState(null);
@@ -536,11 +552,24 @@ export function Consignments({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchConsignmentsOn')}
+      />
+
       <div className="mt">
-        <Table head={[
-          { label: 'Consignment' }, { label: 'Case' }, { label: 'Courier' },
-          { label: 'Waybill' }, { label: 'Picked up' }, { label: 'Delivered' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+            { label: 'Consignment', key: 'ref' }, { label: 'Case' },
+            { label: 'Courier', key: 'courier' },
+            { label: 'Waybill' }, { label: 'Picked up' }, { label: 'Delivered' },
+            { label: 'Action' },
+          ]}
+        >
           {rows?.map((c) => (
             <tr key={c._id}>
               <td className="ref">{c.ref}</td>

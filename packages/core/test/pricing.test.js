@@ -148,14 +148,17 @@ test('a negotiated rate above the list is refused', () => {
 
 test('GST follows the money that changes hands', () => {
   // On the discounted figure, never the list one.
+  // ₹640 against the ₹675 this quantity is priced at: a concession the
+  // programme head can make on her own word. Anything past 7% is
+  // Management's, and has its own tests below.
   const out = priceBlock({
     priceList: LIST,
     quantity: 100,
-    negotiated_paise: 60000,
+    negotiated_paise: 64000,
     reason: 'Opening order, approved by the program head',
   });
-  assert.equal(out.gross_paise, 6000000);
-  assert.equal(out.tax_paise, 1080000);       // 18% of ₹60,000, not of ₹67,500
+  assert.equal(out.gross_paise, 6400000);
+  assert.equal(out.tax_paise, 1152000);       // 18% of ₹64,000, not of ₹67,500
 });
 
 test('a product not on the list is a refusal, not a guess at ₹700', () => {

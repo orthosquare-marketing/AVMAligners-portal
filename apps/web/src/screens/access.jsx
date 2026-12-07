@@ -12,7 +12,7 @@ import React, { useEffect, useState } from 'react';
 
 import { get, post } from '../api.js';
 import { t, roleName, moduleName, areaName } from '../i18n/active.js';
-import { AskLine, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { AskLine, Done, Field, Opened, Refusal, Search, Table, state, useBrowse, useRows } from '../common.jsx';
 
 const LEVEL_WORD = { 0: 'ui.levelNone', 1: 'ui.levelView', 2: 'ui.levelEdit', 3: 'ui.levelFull' };
 const levelWord = (n) => t(LEVEL_WORD[n] ?? 'ui.levelNone');
@@ -22,7 +22,12 @@ const levelWord = (n) => t(LEVEL_WORD[n] ?? 'ui.levelNone');
 // ---------------------------------------------------------------------------
 
 export function Users({ me }) {
-  const { rows, total, refusal, reload } = useRows('/users?limit=100');
+  // Searchable and sortable. `users: ['name', 'email', 'role']` has been in
+  // SEARCHABLE all along; this screen simply never asked for it, which on a
+  // list of twenty-odd logins is the difference between finding somebody and
+  // reading every row.
+  const browse = useBrowse('/users', { sort: 'name', dir: 'asc' });
+  const { rows, total, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [managing, setManaging] = useState(null);
   const [note, setNote] = useState(null);
@@ -40,6 +45,14 @@ export function Users({ me }) {
       </p>
 
       <Refusal>{refusal}</Refusal>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchUsersOn')}
+      />
       <Done>{note}</Done>
 
       {mayManage && !adding && (
@@ -59,8 +72,10 @@ export function Users({ me }) {
 
       <div className="mt">
         <Table
+          browse={browse}
           head={[
-            { label: 'Name' }, { label: 'Email' }, { label: 'Role' },
+            { label: 'Name', key: 'name' }, { label: 'Email', key: 'email' },
+            { label: 'Role', key: 'role' },
             { label: 'Access' }, { label: 'State' }, { label: 'Action' },
           ]}
         >

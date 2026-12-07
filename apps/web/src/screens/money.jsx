@@ -21,7 +21,7 @@ import React, { useState } from 'react';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { canReach, Done, Field, Opened, Refusal, Table, state, useRows, WhoseTurn } from '../common.jsx';
+import { canReach, Done, Field, Opened, Refusal, Search, Table, state, useBrowse, useRows, WhoseTurn } from '../common.jsx';
 import { PRODUCTS, PRODUCT_KEYS, UNPRICED_PAISE, SETTINGS } from '@avm/core';
 
 /** Moves the invoice lifecycle allows, by role. */
@@ -475,7 +475,14 @@ function AddPriceList({ startFrom = null, onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Invoices({ me }) {
-  const { rows, total, refusal, reload } = useRows('/invoices?limit=100');
+  // Searchable and sortable, as every list in this portal is meant to be.
+  // Four screen files — this one, dispatch, stock and access — were still on
+  // `useRows`, which fetches a page and nothing else: no search box, no sort
+  // arrows, no typo tolerance. Gaurav noticed on 07-12-2026. The server has
+  // had `invoices: ['ref']` in SEARCHABLE and a sortable list all along.
+  const browse = useBrowse('/invoices', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal } = browse;
+  const reload = browse.reload;
   const [raising, setRaising] = useState(false);
   const [paying, setPaying] = useState(false);
   const [open, setOpen] = useState(null);
@@ -508,6 +515,14 @@ export function Invoices({ me }) {
         </div>
       )}
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchInvoicesOn')}
+      />
+
       {raising && (
         <SellAligners
           onDone={(message) => { setRaising(false); setNote(message); reload(); }}
@@ -530,12 +545,17 @@ export function Invoices({ me }) {
           * who owed it without opening it, which is the first thing they
           * need and the last thing the row said. A partner's own list
           * leaves the column out: it is all theirs. */}
-        <Table head={[
-          { label: 'Invoice' },
-          ...(mine ? [] : [{ label: 'Channel partner' }]),
-          { label: 'Aligners', num: true }, { label: 'Raised' }, { label: 'Due' },
-          { label: 'Total' }, { label: 'Outstanding' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+            { label: 'Invoice', key: 'ref' },
+            ...(mine ? [] : [{ label: 'Channel partner' }]),
+            { label: 'Aligners', num: true }, { label: 'Raised', key: 'created_at' },
+            { label: 'Due' },
+            { label: 'Total' }, { label: 'Outstanding' }, { label: 'State', key: 'state' },
+            { label: 'Action' },
+          ]}
+        >
           {rows?.map((i) => (
             <tr key={i._id}>
               <td className="ref">{i.ref}</td>
@@ -666,6 +686,11 @@ function SellAligners({ onDone, onCancel }) {
     >
       <h2>{t('ui.sellAligners')}</h2>
       <p className="sub">{t('ui.sellAlignersExplained')}</p>
+      {/* This form sells at the price list's own rate and has no rate box, on
+          purpose — it is the ordinary sale. An accountant who has just been
+          told Management approved a rate would otherwise look for somewhere
+          to type it and find nothing, so the screen says where it goes. */}
+      <p className="hint">{t('ui.negotiatedRateGoesOnTheBlock')}</p>
 
       <Refusal>{refusal ?? partners.refusal}</Refusal>
 

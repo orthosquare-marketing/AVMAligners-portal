@@ -19,7 +19,7 @@ import React, { useState } from 'react';
 import { post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { Done, Field, Opened, Refusal, Search, Table, state, useBrowse, useRows } from '../common.jsx';
 
 /** Moves the material-lot lifecycle allows, by role. */
 const LOT_MOVES = {
@@ -49,7 +49,7 @@ const LOT_MOVES = {
 // ---------------------------------------------------------------------------
 
 export function Stock({ me }) {
-  const lots = useRows('/lots?limit=100');
+  const lots = useBrowse('/lots', { sort: 'created_at', dir: 'desc' });
   const items = useRows('/stock?limit=100');
   const [note, setNote] = useState(null);
   const [denied, setDenied] = useState(null);
@@ -90,6 +90,14 @@ export function Stock({ me }) {
       </p>
 
       <Refusal>{lots.refusal ?? items.refusal ?? denied}</Refusal>
+
+      <Search
+        value={lots.q}
+        onChange={lots.setQ}
+        onClear={lots.clear}
+        forgave={lots.forgave}
+        hint={t('ui.searchLotsOn')}
+      />
       <Done>{note}</Done>
 
       {low.length > 0 && (
@@ -123,11 +131,15 @@ export function Stock({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Lot' }, { label: 'Item' }, { label: 'Supplier' },
-          { label: 'Received' }, { label: 'Left' }, { label: 'Certificate' },
-          { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={lots}
+          head={[
+            { label: 'Lot', key: 'ref' }, { label: 'Item', key: 'item' },
+            { label: 'Supplier' },
+            { label: 'Received' }, { label: 'Left' }, { label: 'Certificate' },
+            { label: 'State', key: 'state' }, { label: 'Action' },
+          ]}
+        >
           {lots.rows?.map((l) => {
             const moves = (LOT_MOVES[l.state] ?? []).filter((m) => m.roles.includes(role));
             return (
@@ -279,7 +291,8 @@ function AddStockItem({ onDone, onCancel }) {
 // ---------------------------------------------------------------------------
 
 export function Purchase({ me }) {
-  const { rows, total, refusal, reload } = useRows('/purchase-orders?limit=100');
+  const browse = useBrowse('/purchase-orders', { sort: 'created_at', dir: 'desc' });
+  const { rows, total, refusal, reload } = browse;
   const [raising, setRaising] = useState(false);
   const [receiving, setReceiving] = useState(null);
   const [note, setNote] = useState(null);
@@ -316,6 +329,14 @@ export function Purchase({ me }) {
       </p>
 
       <Refusal>{refusal ?? denied}</Refusal>
+
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchPurchaseOn')}
+      />
       <Done>{note}</Done>
 
       {mayRaise && !raising && (
@@ -334,10 +355,14 @@ export function Purchase({ me }) {
       )}
 
       <div className="mt">
-        <Table head={[
-          { label: 'Order' }, { label: 'Vendor' }, { label: 'Lines' },
-          { label: 'Total' }, { label: 'Wanted by' }, { label: 'State' }, { label: 'Action' },
-        ]}>
+        <Table
+          browse={browse}
+          head={[
+            { label: 'Order', key: 'ref' }, { label: 'Vendor' }, { label: 'Lines' },
+            { label: 'Total' }, { label: 'Wanted by', key: 'delivery_date' },
+            { label: 'State', key: 'state' }, { label: 'Action' },
+          ]}
+        >
           {rows?.map((p) => (
             <tr key={p._id}>
               <td className="ref">{p.ref}</td>
