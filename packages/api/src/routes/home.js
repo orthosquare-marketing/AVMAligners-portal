@@ -501,13 +501,32 @@ export function homeRoutes() {
       if (receipts && mayRead('money') && hasScreen('M22')) {
         const inRangeReceipts = receipts.filter(
           (p) => p.created_at >= range.from && p.created_at <= range.to);
+        // The same number, named from where the reader sits.
+        //
+        // Gaurav, 07-12-2026, looking at Coastal Dental Supplies' own home:
+        // "there is a channel partner, and on his screen I can see collected
+        // four lakh ninety five thousand six hundred. So what is this
+        // collected? Since he is a channel partner, that is the spent
+        // amount. For Namrata it is collected, not for the channel partner."
+        //
+        // Exactly right, and it is the kind of mistake that only shows up
+        // when somebody sits in the other chair. "Collected" is our word for
+        // our side of the table: the money came in. The partner's scope
+        // already means the figure is their own receipts and nobody else's,
+        // so the number was never wrong — the label was written by the
+        // people who receive the money and shown to the people who send it.
+        //
+        // A partner reading "Collected ₹4,95,600" on their own screen has to
+        // work out whose collection it is before they can read their own
+        // payments, and some of them will read it as money owed to them.
+        const theirOwnMoney = isFor('partner');
         period.push({
-          key: 'moneyCollected',
+          key: theirOwnMoney ? 'moneyPaid' : 'moneyCollected',
           value: inRangeReceipts.reduce((sum, p) => sum + (p.amount_paise ?? 0), 0),
           unit: 'paise',
         });
         charts.push({
-          key: 'collectedOverTime',
+          key: theirOwnMoney ? 'paidOverTime' : 'collectedOverTime',
           kind: 'line',
           ...overTime(inRangeReceipts, 'created_at', range),
         });
@@ -525,8 +544,40 @@ export function homeRoutes() {
       // Also new on 07-12-2026, and the reason a dispatcher's home said
       // nothing at all: there was no block for the area their whole day is
       // in. Four screens' worth of menu and an empty dashboard above it.
+      // What a channel partner sees of dispatch, which is not what dispatch
+      // sees.
+      //
+      // Gaurav, 07-12-2026, on Coastal Dental Supplies' own home: "remove
+      // the handed to the courier, because channel partner has nothing to do
+      // with the courier... instead make it dispatched. So he should see a
+      // count of the cases dispatched and the cases delivered."
+      //
+      // A box and a consignment are our packing and our courier contract. A
+      // partner has a case, and the two questions they have about it are
+      // whether it has left us and whether it has arrived. Counting boxes on
+      // their screen asks them to learn our units before they can read their
+      // own position — and "handed to the courier" is a sentence about an
+      // act they are not party to.
+      //
+      // So the same two facts, counted off their own cases, which is the
+      // thing they already think in.
+      const partnerReads = isFor('partner');
+      const theirCases = partnerReads ? (await rowsOf('cases') ?? []) : [];
+      if (partnerReads && hasScreen('M10')) {
+        period.push({
+          key: 'casesDispatched',
+          value: theirCases.filter((c) => c.state === 'dispatched'
+            && c.state_changed_at >= range.from && c.state_changed_at <= range.to).length,
+        });
+        period.push({
+          key: 'casesDelivered',
+          value: theirCases.filter((c) => c.state === 'delivered'
+            && c.state_changed_at >= range.from && c.state_changed_at <= range.to).length,
+        });
+      }
+
       const boxes = await rowsOf('boxes');
-      if (boxes && mayRead('dispatch') && hasScreen('M20')) {
+      if (!partnerReads && boxes && mayRead('dispatch') && hasScreen('M20')) {
         now.push({ key: 'boxesBuilding', value: boxes.filter((b) => b.state === 'building').length });
         now.push({ key: 'boxesClosed', value: boxes.filter((b) => b.state === 'closed').length });
         period.push({
@@ -546,7 +597,7 @@ export function homeRoutes() {
       }
 
       const consignments = await rowsOf('consignments');
-      if (consignments && mayRead('dispatch') && hasScreen('M21')) {
+      if (!partnerReads && consignments && mayRead('dispatch') && hasScreen('M21')) {
         const out = consignments.filter((c) => !['delivered', 'returned', 'lost'].includes(c.state));
         now.push({ key: 'consignmentsOut', value: out.length });
         period.push({
