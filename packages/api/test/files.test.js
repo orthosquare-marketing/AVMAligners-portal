@@ -348,3 +348,91 @@ test('an upload waits for the bytes to land before it answers', async () => {
   const back = await download(app, `/api/files/${up.body._id}/content`, { as: 'dentist' });
   assert.ok(back.bytes.equals(bytes));
 });
+
+// A file is authorised in the area of the thing it hangs off.
+//
+// CLAUDE.md has said so all along and the file scope did not do it: every
+// collection a role reaches gets that role's one scope query, and a planner's
+// query asks a case-shaped question — "assigned to me, or in a planning
+// state" — that no file has ever answered. So the planner, whose whole job is
+// to look at what the dentist uploaded, got an empty drawer, while the
+// timeline beside it counted "1 records" correctly off the same rows.
+//
+// Found on 07-12-2026 by walking the dentist and the planner as a pair: she
+// uploaded a photograph, he opened the case, and there was nothing there.
+test('the planner reads the records on a case in their queue', async () => {
+  const { app, store } = portal();
+
+  store._data.files.push({
+    _id: 'f-rec-1', kind: 'record', state: 'present',
+    filename: 'sample-intraoral.png', content_type: 'image/png', size_bytes: 7832,
+    case_id: 'c-884', partner_id: 'p-coastal', dentist_id: 'd-1',
+    created_at: new Date(), created_by: 'u-22',
+  });
+  // c-884 is `created`; the planner's queue is records_complete or
+  // in_planning, so move it the way the dentist would.
+  const c = store._data.cases.find((x) => x._id === 'c-884');
+  c.state = 'records_complete';
+
+  const theirs = await call(app, 'GET', '/api/files?case_id=c-884&limit=20', { as: 'planner' });
+  assert.equal(theirs.status, 200, JSON.stringify(theirs.body));
+  const names = theirs.body.rows.map((f) => f.filename);
+  assert.ok(names.includes('sample-intraoral.png'),
+    `the planner cannot see the records the dentist uploaded — got ${JSON.stringify(names)}`);
+  // And only that case's drawer: reading through the parent must not become
+  // a way to read everybody's.
+  for (const f of theirs.body.rows) {
+    assert.equal(String(f.case_id), 'c-884', `${f.filename} belongs to another case`);
+  }
+});
+
+test('and cannot read the records on a case that is not theirs to plan', async () => {
+  const { app, store } = portal();
+  store._data.files.push({
+    _id: 'f-rec-2', kind: 'record', state: 'present',
+    filename: 'another-patient.png', content_type: 'image/png', size_bytes: 7832,
+    case_id: 'c-869', partner_id: 'p-coastal', dentist_id: 'd-1',
+    created_at: new Date(), created_by: 'u-22',
+  });
+  // c-869 is `approved` — past planning and not in their queue.
+  const r = await call(app, 'GET', '/api/files?case_id=c-869&limit=20', { as: 'planner' });
+  assert.equal(r.status, 404, JSON.stringify(r.body));
+
+  // Out of scope reads as absent, never as refused: a 403 would confirm the
+  // case exists.
+  assert.match(r.body.error, /not found/i);
+});
+
+test('and the bytes behind a row the planner can see are not refused', async () => {
+  // Two doors into the same drawer have to agree. The list reads through the
+  // parent; if the content route kept the strict file scope the planner would
+  // be shown a row and then refused what is behind it.
+  const { app, store } = portal();
+  const c = store._data.cases.find((x) => x._id === 'c-884');
+  c.state = 'records_complete';
+  store._data.files.push({
+    _id: 'f-rec-3', kind: 'record', state: 'present',
+    filename: 'sample-intraoral.png', content_type: 'image/png', size_bytes: 7832,
+    case_id: 'c-884', partner_id: 'p-coastal', dentist_id: 'd-1',
+    created_at: new Date(), created_by: 'u-22',
+  });
+
+  const listed = await call(app, 'GET', '/api/files?case_id=c-884&limit=20', { as: 'planner' });
+  assert.ok(listed.body.rows.some((f) => f._id === 'f-rec-3'));
+
+  const bytes = await call(app, 'GET', '/api/files/f-rec-3/content', { as: 'planner', raw: true });
+  assert.notEqual(bytes.status, 404,
+    'the planner was shown the record and then refused the file itself');
+
+  // And a file on a case outside their queue is still not theirs.
+  store._data.files.push({
+    _id: 'f-rec-4', kind: 'record', state: 'present',
+    filename: 'another.png', content_type: 'image/png', size_bytes: 10,
+    case_id: 'c-877', partner_id: 'p-northline', dentist_id: 'd-9',
+    created_at: new Date(), created_by: 'u-22',
+  });
+  const other = store._data.cases.find((x) => x._id === 'c-877');
+  other.state = 'approved';
+  const no = await call(app, 'GET', '/api/files/f-rec-4/content', { as: 'planner', raw: true });
+  assert.equal(no.status, 404, 'a planner reached a file on a case that is not theirs');
+});

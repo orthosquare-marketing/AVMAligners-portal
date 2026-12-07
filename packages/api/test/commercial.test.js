@@ -490,13 +490,30 @@ test('a lead a caller never rang cannot be won', async () => {
   assert.equal(won.status, 409);
 });
 
-test('Business Development stops seeing a lead once it is with sales', async () => {
-  const { app } = seed();
+test('a caller still sees the lead they sourced after it crosses to sales', async () => {
+  // The other half of Gaurav's 07-12-2026 decision, through a real request.
+  // l-3 is with sales; whether the caller sees it now turns on whether they
+  // brought it in or were given it, not on which desk is working it.
+  const { app, store } = seed();
+  const withSales = store._data.leads.find((l) => l._id === 'l-3');
+  assert.equal(withSales.desk, 'sales', 'l-3 is no longer the lead this test needs');
+  withSales.sourced_by = 'u-04';          // the call centre brought it in
+
   const { body } = await call(app, 'GET', '/api/leads', { as: 'bizdev' });
   const ids = body.rows.map((l) => l._id);
   assert.ok(ids.includes('l-1'));
   assert.ok(ids.includes('l-2'));
-  assert.ok(!ids.includes('l-3'), 'a lead with sales was still on the call centre list');
+  assert.ok(ids.includes('l-3'),
+    'the caller lost sight of a lead they sourced the moment it crossed');
+
+  // And a lead on the other desk that this caller had nothing to do with is
+  // still none of their business — the rule is about credit, not about
+  // opening the field's whole book.
+  const theirs = store._data.leads.find((l) => l._id === 'l-5');
+  if (theirs) {
+    assert.ok(!ids.includes('l-5'),
+      'the call centre can see a sales lead it never touched');
+  }
 });
 
 test('a lost lead carries its reason', async () => {

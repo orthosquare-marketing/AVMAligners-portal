@@ -95,8 +95,8 @@ export function scopeFor(user, collection) {
 
     // Business Development sees the leads on its own desk while they are
     // being worked, which keeps the call centre's board clear of the field's
-    // outbound list — plus, whatever state it is in, any lead that is
-    // actually theirs.
+    // outbound list — plus, whatever state it is in and whichever desk it is
+    // on, any lead that is theirs or that they brought in.
     //
     // That second half arrived with the 03-12-2026 road: where a distributor
     // needs no visit, the caller closes the lead themselves and opens the
@@ -108,9 +108,28 @@ export function scopeFor(user, collection) {
       if (!user.id) return MATCH_NOTHING;
       if (!BIZDEV_VISIBLE.includes(collection)) return MATCH_NOTHING;
       if (collection === 'partners') return { owner_id: user.id };
+      // Three ways a lead is on this person's screen, and the desk pins only
+      // the first of them.
+      //
+      // The whole clause used to sit under `desk: 'bizdev'`, so a lead left
+      // the caller's screen the moment the programme head sent it across for
+      // a visit — including one they had sourced themselves. Walking the
+      // desks on 07-12-2026 found it, and the repo disagreed with itself:
+      // CLAUDE.md says "whoever sourced it keeps seeing it wherever it
+      // goes", the scope test said the caller's board stays clear and only
+      // the desk head keeps sight. Put to Gaurav the same day, who decided
+      // the caller keeps seeing it. The two tests that held the old answer
+      // now hold this one.
       return {
-        desk: 'bizdev',
-        $or: [{ state: { $in: ['new', 'contacted', 'qualified'] } }, { owner_id: user.id }],
+        $or: [
+          // the desk's open board, which keeps the call centre's screen
+          // clear of the field's outbound list
+          { desk: 'bizdev', state: { $in: ['new', 'contacted', 'qualified'] } },
+          // mine to work, in whatever state and on whichever desk
+          { owner_id: user.id },
+          // and what I brought in, for as long as it exists
+          { sourced_by: user.id },
+        ],
       };
 
     // The head of the Business Development desk sees the desk's whole board,

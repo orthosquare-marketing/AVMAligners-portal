@@ -272,3 +272,42 @@ test('a line over time keeps its quiet days', async () => {
   const long = await call(app, 'GET', '/api/home?range=365d', { as: 'super' });
   assert.equal(chart(long.body, 'casesOverTime').bucket, 'week');
 });
+
+// A turn held by a person, not a role.
+//
+// This test is in the API tests and not in core's on purpose: the bug it
+// guards was a disagreement between the two. `heldBy` matched a relationship
+// against `me._id`, and the session has never put `_id` on the request —
+// `userFromClaims` builds `{ id, role, partner_id, dentist_id, … }`. So every
+// turn held by a *person* resolved to nobody: a lead's owner was never told
+// to follow it up, a non-conformance's owner was never told to contain it.
+// The dentist and the partner were fine, which is why nobody noticed — those
+// match on `dentist_id` and `partner_id`.
+//
+// Core's own tests passed throughout, because every one of them built a `me`
+// with `_id`: a shape the application does not make. So the check has to be
+// made here, through a real request, with a real session on it.
+test('a lead reaches the person holding it, through a real session', async () => {
+  const { app, store } = portal();
+
+  store._data.leads.push({
+    _id: 'l-own', name: 'Sample Dental Depot', city: 'Nashik', state: 'contacted',
+    desk: 'bizdev', owner_id: 'u-04', sourced_by: 'u-04', sourced_desk: 'bizdev',
+    source: 'meta_paid', contact_consent: true, consent_method: 'web_form',
+    call_outcomes: [{ outcome: 'interested', at: new Date('2026-12-01') }],
+    next_follow_up: new Date('2026-12-02'),
+    created_at: new Date('2026-11-30'), created_by: 'u-04',
+    state_changed_at: new Date('2026-12-01'),
+  });
+
+  const mine = await call(app, 'GET', '/api/home', { as: 'bizdev' });
+  assert.equal(mine.status, 200);
+  const keys = (mine.body.waiting ?? []).map((w) => w.key);
+  assert.ok(keys.includes('turn.followUp'),
+    'the person who owns this lead is not told to follow it up');
+
+  // And it is theirs alone: the other desk's member is not holding it.
+  const others = await call(app, 'GET', '/api/home', { as: 'salesMember' });
+  assert.ok(!((others.body.waiting ?? []).map((w) => w.key).includes('turn.followUp')),
+    'somebody else was told to follow up a lead that is not theirs');
+});

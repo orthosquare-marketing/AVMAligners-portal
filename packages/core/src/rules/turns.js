@@ -52,6 +52,27 @@ const role = (r) => `role:${r}`;
 const self = (field) => `self:${field}`;
 
 /**
+ * `deskhead:<field>` — the head of the desk this row is on, and only while
+ * nobody in `<field>` owns it.
+ *
+ * The lead table below already said this in a comment — "an unassigned lead
+ * is the head's turn to hand out; once it has an owner it is theirs to ring"
+ * — and the code did not do it. `heldBy` answers true for a `role:` holder
+ * whatever the relationship said, so both desk heads were told about every
+ * new lead including the ones already handed out, and a lead that reached
+ * `contacted` without an owner was told to nobody at all. Walking the four
+ * desks on 07-12-2026 found the second half: a lead whose follow-up date had
+ * passed, sitting on a desk, on nobody's list.
+ *
+ * It is one holder rather than two because the desk decides which head: a
+ * lead on the call centre's desk is not the sales head's to hand out.
+ */
+const deskHead = (field) => `deskhead:${field}`;
+
+/** Which head answers for each desk. */
+const DESK_HEAD = { bizdev: 'bizdev_head', sales: 'sales_head' };
+
+/**
  * Every state that is somebody's move, and whose.
  *
  * `does` is an i18n key: the sentence the holder reads, in their language,
@@ -124,8 +145,10 @@ export const TURNS = {
   lead: {
     // An unassigned lead is the head's turn to hand out; once it has an
     // owner it is theirs to ring. Both are read off the same row.
-    new: { holders: [rel('owner_id'), role('bizdev_head'), role('sales_head')], does: 'turn.callThem', days: 1, module: 'M07' },
-    contacted: { holders: [rel('owner_id')], does: 'turn.followUp', days: 3, module: 'M07' },
+    new: { holders: [rel('owner_id'), deskHead('owner_id')], does: 'turn.callThem', days: 1, module: 'M07' },
+    // The same shape as `new`, for the same reason: a lead that has been
+    // rung once and belongs to nobody still has to be somebody's to chase.
+    contacted: { holders: [rel('owner_id'), deskHead('owner_id')], does: 'turn.followUp', days: 3, module: 'M07' },
     qualified: { holders: [role('sales_program_head')], does: 'turn.decideTheRoad', days: 2, module: 'M07' },
     with_sales: { holders: [rel('owner_id')], does: 'turn.visitThem', days: 7, module: 'M07' },
   },
@@ -239,9 +262,25 @@ export function heldBy(turn, me, row) {
       // A relationship points at a user id, or at the dentist or partner
       // record an outside login belongs to. All three are the same question:
       // is this row pointing at me?
-      const mine = [me._id, me.user_id, me.dentist_id, me.partner_id]
+      //
+      // `me.id` first, and it was missing until 07-12-2026. The session puts
+      // the signed-in user on the request as `{ id, role, partner_id,
+      // dentist_id, … }` — `userFromClaims` has never produced `_id` — so
+      // every turn held by a *person* resolved to nobody: a lead's owner was
+      // never told to follow it up, a non-conformance's owner was never told
+      // to contain it. The dentist's and the partner's queues worked, which
+      // is why this went unseen: those match on `dentist_id` and
+      // `partner_id`. The tests all built a `me` with `_id`, a shape the
+      // application never makes, so they agreed with the bug.
+      const mine = [me.id, me._id, me.user_id, me.dentist_id, me.partner_id]
         .filter(Boolean).map(String);
       if (mine.includes(String(who))) return true;
+    }
+
+    if (kind === 'deskhead') {
+      // Only while the record is unowned, and only for the head of the desk
+      // it is sitting on.
+      if (!row?.[name] && me.role === DESK_HEAD[row?.desk ?? 'bizdev']) return true;
     }
 
     if (kind === 'self') {
@@ -411,6 +450,9 @@ const HOLDER_WORDS = {
   'rel:planner_id': 'role.planner',
   'rel:partner_id': 'role.partner',
   'rel:owner_id': 'ui.whoeverHasIt',
+  // The head of whichever desk the lead is on. One word for both, because
+  // the person reading is on one of those desks and already knows which.
+  'deskhead:owner_id': 'ui.theDeskHead',
   'self:_id': 'role.partner',
 };
 
