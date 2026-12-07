@@ -535,3 +535,82 @@ test('no screen splits a block on guards that both reject null', async () => {
   }
   assert.deepEqual(wrong, [], `blocks that render in neither branch:\n  ${wrong.join('\n  ')}`);
 });
+
+// A table whose headings do not line up with its cells.
+//
+// Found on 07-12-2026 in the approval log, which is the medicolegal record:
+// the head declared five columns and each row rendered six, because the
+// Patient column was added without its heading. Every column after the first
+// sat under the wrong title — the patient under Version, the version under
+// Trays, the date under Record — and the seal had no heading at all. Which is
+// exactly how somebody reads that log and reports that it "just says Sealed"
+// and will not tell them what was approved.
+//
+// Nothing throws, so no screens walk can see it, and it reads as plausible
+// data under plausible headings. The only way to catch it is to count.
+//
+// Deliberately conservative: it reads only the tables it can count with
+// certainty — a literal `head={[ ... ]}` followed by a `<tr>` whose cells are
+// all literal `<td>`s. A table built from a variable, or with a cell rendered
+// conditionally, is skipped rather than guessed at, because a structural test
+// that cries wolf gets deleted.
+test('every table renders as many cells as it declares headings', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const dir = new URL('../../../apps/web/src/screens/', import.meta.url);
+
+  const wrong = [];
+  let counted = 0;
+
+  for (const file of await readdir(dir)) {
+    if (!file.endsWith('.jsx')) continue;
+    const src = await readFile(new URL(file, dir), 'utf8');
+
+    // Each `head={[ ... ]}` and the text that follows it, up to the next one.
+    const heads = [...src.matchAll(/head=\{\[/g)];
+    for (let i = 0; i < heads.length; i += 1) {
+      const from = heads[i].index;
+      const to = i + 1 < heads.length ? heads[i + 1].index : src.length;
+      const chunk = src.slice(from, to);
+
+      // The heading list, to its closing `]}`.
+      const close = chunk.indexOf(']}');
+      if (close === -1) continue;
+      const headSrc = chunk.slice(0, close);
+      const columns = [...headSrc.matchAll(/\{\s*label:/g)].length;
+      if (!columns) continue;
+
+      // The first row after it.
+      const row = chunk.slice(close).match(/<tr[^>]*>([\s\S]*?)<\/tr>/);
+      if (!row) continue;
+      const body = row[1];
+
+      const cells = [...body.matchAll(/<td[\s>]/g)].length;
+      if (!cells) continue;
+
+      // Whether a cell is conditional is decided on what sits *between* the
+      // cells, not inside them. A `??` fallback within a cell is ordinary and
+      // changes no count; a `&&` or a ternary between cells adds or removes
+      // one, and then the source cannot say how many there will be.
+      const between = body.replace(/<td[\s>][\s\S]*?<\/td>/g, '');
+      if (/&&|\?|\.\.\./.test(between)) continue;
+
+      // A cell may span columns, and that is legitimate.
+      const spanned = [...body.matchAll(/colSpan=\{?(\d+)/g)]
+        .reduce((n, m) => n + (Number(m[1]) - 1), 0);
+
+      counted += 1;
+      if (cells + spanned !== columns) {
+        wrong.push(
+          `${file}: a table declares ${columns} headings and renders `
+          + `${cells + spanned} cells`,
+        );
+      }
+    }
+  }
+
+  // A check that silently stops checking is worse than no check, because it
+  // reports success. If the shape of the screens changes so that none of them
+  // can be counted any more, that is itself the failure.
+  assert.ok(counted >= 10, `only ${counted} tables could be counted; the check has stopped working`);
+  assert.deepEqual(wrong, [], `tables whose headings do not match their cells:\n  ${wrong.join('\n  ')}`);
+});

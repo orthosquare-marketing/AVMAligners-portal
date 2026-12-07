@@ -621,6 +621,29 @@ export const Case = model('Case', 'cases', {
   // checked against anything: a case could say it had records while the
   // drawer was empty.
   planner_id: { type: String, default: null, index: true },
+  // Which tray the patient is actually on, and when the dentist last said so.
+  //
+  // Asked for after the fit-and-remake SOP of 07-12-2026, where it is the
+  // fact the whole fault rule rests on. Align's warranty covers a mid-course
+  // correction unless there has been a change in treatment plan, patient
+  // compliance or dental anatomy — and without knowing which tray the
+  // patient is on, compliance cannot be told from a plan that is wrong. Every
+  // disputed remake then becomes one person's word against another's.
+  //
+  // Three fields and not one. The number is useless without the date it was
+  // said on, because the question is always "where should they have been by
+  // now", and the arch is separate because an upper and a lower do not
+  // advance together once one of them has been held back a step.
+  //
+  // Not computed from the approval date and a two-week cycle. That would give
+  // a figure that is always available and sometimes wrong, which is worse
+  // than one that is sometimes missing and always true — and the gap between
+  // planned and actual is exactly the thing being measured, so a portal that
+  // guessed the actual would be marking its own homework.
+  upper_tray: { type: Number, default: null, min: 0, max: 120 },
+  lower_tray: { type: Number, default: null, min: 0, max: 120 },
+  tray_said_at: { type: Date, default: null },
+  tray_said_by: { type: String, default: null },
   // No `cost_paise` here, and that is the point. It was declared and nothing
   // in the portal or the seed ever wrote it, so every reader saw a dash —
   // including Accounts, who may read our money and for whom an unwritten

@@ -1197,13 +1197,38 @@ export const LIFECYCLES = {
 
   box: {
     start: 'building',
-    states: ['building', 'closed', 'handed_over', 'in_transit', 'delivered', 'returned'],
+    states: ['building', 'closed', 'handed_over', 'in_transit', 'delivered', 'returned', 'lost'],
     moves: [
       { from: ['building'], to: 'closed', by: ['dispatch', 'factory_head'], needs: ['quality_passed', 'pack_photo_present'] },
       { from: ['closed'], to: 'handed_over', by: ['dispatch', 'factory_head'], needs: ['waybill_present'] },
       { from: ['handed_over'], to: 'in_transit', by: ['logistics'] },
       { from: ['in_transit'], to: 'delivered', by: ['logistics'], needs: ['proof_present'] },
       { from: ['in_transit', 'delivered'], to: 'returned', by: ['logistics'], needs: ['reason_given'] },
+      // A parcel the courier cannot account for.
+      //
+      // Until 07-12-2026 the only endings were delivered and returned, so a
+      // box that simply stopped scanning had nowhere to go: it sat in
+      // transit for ever, the dentist was told it was on its way, and the
+      // cost of the courier's losses could not be put in front of the
+      // courier at renewal because nothing counted them.
+      //
+      // `dispatch` as well as `logistics`, because dispatch is who chases
+      // the waybill and who raises the claim. A reason is required and it is
+      // the waybill's own story: the last scan and its date.
+      //
+      // Transit is ours to carry under the fit-and-remake SOP, so a remake
+      // follows from this state and is attributable to the loss rather than
+      // to the factory — which is what keeps the factory's own failure rate
+      // honest.
+      {
+        from: ['handed_over', 'in_transit'],
+        to: 'lost',
+        // `factory_head` beside `dispatch` because every move the floor can
+        // make, the head can make too — a rule a test holds, and which
+        // caught this list the first time it ran with dispatch alone.
+        by: ['dispatch', 'factory_head', 'logistics', 'admin', 'super_admin'],
+        needs: ['reason_given'],
+      },
     ],
   },
 

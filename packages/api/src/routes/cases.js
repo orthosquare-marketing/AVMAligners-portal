@@ -337,6 +337,86 @@ export function caseRoutes() {
    * keying a figure into their own account; they are doing a thing on a case
    * that has a consequence in the ledger, and the route is what knows that.
    */
+  /**
+   * Which tray the patient is actually on.
+   *
+   * Asked for after the fit-and-remake SOP of 07-12-2026, where it is the
+   * fact the whole fault rule rests on. Align's own warranty covers a
+   * mid-course correction unless there has been a change in treatment plan,
+   * patient compliance or dental anatomy — and compliance cannot be told
+   * from a plan that is wrong unless somebody knows where the patient
+   * actually is. Without it every disputed remake is one person's word
+   * against another's.
+   *
+   * The treating dentist says it, because they are the only one who sees the
+   * patient. `authorize('cases', 'update')` rather than a move, because this
+   * is not a state change: a case in treatment stays in treatment whether
+   * the patient is on tray 3 or tray 30.
+   *
+   * Either arch alone. An upper and a lower do not advance together once one
+   * of them has been held back a step, which is the commonest thing to
+   * happen when a tray does not seat.
+   *
+   * Never computed from the approval date and a two-week cycle. A figure
+   * that is always available and sometimes wrong is worse than one that is
+   * sometimes missing and always true — and the gap between planned and
+   * actual is the very thing being measured, so a portal that guessed the
+   * actual would be marking its own homework.
+   */
+  r.post('/:ref/tray',
+    authorize('cases', 'update'),
+    validate(z.object({
+      upper_tray: z.number().int().min(0).max(120).nullish(),
+      lower_tray: z.number().int().min(0).max(120).nullish(),
+    }).refine((v) => v.upper_tray != null || v.lower_tray != null, {
+      message: 'Say which tray the patient is on, for at least one arch.',
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('cases', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        // Only once there is something to be on. Before the sets are
+        // released there is no tray in the patient's mouth, and a number
+        // recorded then would be somebody testing the field.
+        const WEARING = ['released', 'in_production', 'dispatched', 'delivered', 'in_treatment'];
+        if (!WEARING.includes(found.state)) {
+          return res.status(409).json({
+            code: 'WRONG_STATE',
+            error: 'Record the tray once the aligners have been released to the patient.',
+          });
+        }
+
+        // Not more trays than the approved plan has. A patient cannot be on
+        // upper 30 of a 22-tray plan, and the plan is the thing that knows.
+        const plan = await req.db.findOne('plans', req.scopedFor('plans', {
+          case_id: String(found._id), state: 'approved',
+        }));
+        for (const [arch, cap] of [['upper', plan?.upper_count], ['lower', plan?.lower_count]]) {
+          const said = req.body[`${arch}_tray`];
+          if (said != null && cap != null && said > cap) {
+            return res.status(409).json({
+              code: 'GUARD',
+              error: `The approved plan has ${cap} ${arch} trays, so the patient cannot be on ${arch} ${said}.`,
+            });
+          }
+        }
+
+        const patch = { tray_said_at: new Date(), tray_said_by: req.user.id };
+        if (req.body.upper_tray != null) patch.upper_tray = req.body.upper_tray;
+        if (req.body.lower_tray != null) patch.lower_tray = req.body.lower_tray;
+
+        const updated = await req.db.update('cases', { _id: found._id }, {
+          ...patch, updated_at: new Date(), updated_by: req.user.id,
+        });
+        await req.audit('case.tray', 'case', found.ref, {
+          before: { upper_tray: found.upper_tray ?? null, lower_tray: found.lower_tray ?? null },
+          after: { upper_tray: updated.upper_tray ?? null, lower_tray: updated.lower_tray ?? null },
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
   r.post('/:ref/release',
     authorize('cases', 'update'),
     validate(release),

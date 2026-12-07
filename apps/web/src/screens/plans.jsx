@@ -1303,9 +1303,20 @@ export function Approval({ me }) {
           matches what was sealed. A plan that no longer matches is the one
           thing this screen exists to make visible. */}
       <h2 className="mt">{t('ui.approvalLog')}</h2>
+      {/* Six cells per row, so six headings. The Patient column was added on
+          07-12-2026 — "there is only case number, and we have no clue which
+          patient that case is supposed to be" — and the waiting queue above
+          got its heading while this table did not. Every column after Case
+          has been sitting under the wrong heading ever since: the patient
+          under Version, the version under Trays, the trays under Approved,
+          the date under Record, and the seal under nothing at all.
+
+          Which is exactly how a medicolegal log comes to read as though it
+          says only "Sealed" and nothing about what was approved. Nothing
+          threw, so no walk could see it. */}
       <Table head={[
-        { label: 'Case' }, { label: 'Version', num: true }, { label: 'Trays' },
-        { label: 'Approved' }, { label: 'Record' },
+        { label: 'Case' }, { label: 'Patient' }, { label: 'Version', num: true },
+        { label: 'Trays', num: true }, { label: 'Approved' }, { label: 'Record' },
       ]}>
         {approved.rows?.map((p) => (
           <tr key={p._id}>
