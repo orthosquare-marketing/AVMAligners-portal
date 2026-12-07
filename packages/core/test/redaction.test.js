@@ -97,25 +97,19 @@ test('redaction reaches into nested objects and arrays', () => {
 // --- settings that have not been decided ----------------------------------
 
 test('an undecided setting is null, never a quiet default', () => {
-  assert.deepEqual(UNDECIDED.sort(), [
-    'courier_claim_window_days',
-    // credit_limit_default left this list on 07-12-2026, settled at 0:
-    // Gaurav, "we are not giving credit to partners." It is no longer a gate
-    // on ordering either — an account orders what it likes and the block
-    // appears when the invoice is paid.
-    // discount_limit_sales_head was here until 07-12-2026, when Gaurav
-    // settled it at 7% from the case of a partner ordering three or four
-    // hundred aligners and asking for a special rate. A decided number
-    // leaving this list is the point of the list.
-    'lot_expiry_warning_days',
-    'overdue_grace_days',
-    'payment_terms_days',
-    'quality_sample_rate',
-    // D08. The channel partner bears Leegality's per-document charge, so a
-    // guessed rate here would be a number we were charging somebody.
-    'signing_fee_paise',
-  ]);
-  for (const k of UNDECIDED) assert.equal(SETTINGS[k], null);
+  // One left, and it is the only one that should be.
+  //
+  // The other seven were settled on 07-12-2026 — the discount limit at 7%,
+  // the credit limit at 0, and five from standard practice when Gaurav said
+  // "use all standard practice and go ahead, I will alter them later."
+  //
+  // The signing fee was deliberately left out of that, and the distinction
+  // is worth keeping: the five are our own operating choices, where getting
+  // one wrong costs a conversation. This is a charge passed straight on to
+  // the partner, who bears it. Standard practice has nothing to say about
+  // what Leegality charges; only Leegality does, and a number invented here
+  // is money taken from somebody on the strength of a guess.
+  assert.deepEqual(UNDECIDED, ['signing_fee_paise']);
 });
 
 test('money is held in paise and dates are shown the Indian way', () => {

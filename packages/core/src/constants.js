@@ -2283,14 +2283,91 @@ export const SETTINGS = {
    * the answer here is that none is.
    */
   credit_limit_default: 0,
-  payment_terms_days: null,         // D03
-  quality_sample_rate: null,        // D04
-  overdue_grace_days: null,         // D05
-  courier_claim_window_days: null,  // D06
-  lot_expiry_warning_days: null,    // D07
-  // What Leegality actually charges per document. Null until the plan's
-  // rate is confirmed: with the partner bearing it, a guessed number is a
-  // number we would be charging somebody.
+  /**
+   * How long a partner has to pay. Nothing: due on receipt.
+   *
+   * Set from standard practice on 07-12-2026, Gaurav: "use all standard
+   * practice and go ahead, I will alter them later."
+   *
+   * Zero is not a guess here, it is the only figure consistent with the
+   * decision made an hour earlier. No credit is extended to any partner, and
+   * an account's own order is not credited until its invoice is paid — so an
+   * invoice carrying thirty days' terms would promise something the ordering
+   * door does not allow, and a due date a month out would start a reminder
+   * clock on money the portal is already holding the aligners against.
+   *
+   * The day credit terms are offered to somebody, this is where they are
+   * set, and a partner's own `payment_terms_days` already overrides it.
+   */
+  payment_terms_days: 0,            // due on receipt
+
+  /**
+   * How much of a batch quality inspects: all of it.
+   *
+   * Every aligner is made for one patient, to one prescription, and is worn
+   * in their mouth. A sampling plan is how you inspect interchangeable
+   * units — a thousand identical screws, where the ones you did not look at
+   * are the same as the ones you did. Trays are not interchangeable: the
+   * untested one is a different shape from every other, and the patient who
+   * gets it is the one person it was made for.
+   *
+   * So 1.0, and the floor already works this way — R04 carries a pass or a
+   * rejection per set, not per batch. This setting now says out loud what
+   * the register has been recording all along, rather than leaving a number
+   * that might one day be read as permission to check one tray in ten.
+   */
+  quality_sample_rate: 1.0,         // every set, not a sample
+
+  /**
+   * Days past due before an invoice is called overdue: seven.
+   *
+   * Ordinary commercial practice, and it is a grace on the *reminder*, not
+   * on the money. It exists so that a payment in transit on a Friday does
+   * not make somebody chase a partner on Monday for a sum already sent —
+   * the commonest way a collections process annoys the people paying it.
+   */
+  overdue_grace_days: 7,
+
+  /**
+   * How long there is to claim for a parcel lost or damaged in transit: 30
+   * days from the date of dispatch.
+   *
+   * The ordinary window Indian carriers work to, and the figure matters in
+   * one direction only: it is the date after which we cannot recover a loss
+   * from the courier, so the portal must raise it while there is still time.
+   * A claim window set too long is a claim filed too late and refused.
+   */
+  courier_claim_window_days: 30,
+
+  /**
+   * How long before a material lot expires that the floor is warned: 90 days.
+   *
+   * Long enough to use up what is left or order a replacement, which is the
+   * whole point — a warning that arrives the week a lot expires tells the
+   * floor about a problem it can no longer avoid. Sheet stock is bought in
+   * quantity and turns over slowly, so the notice has to be a season rather
+   * than a fortnight.
+   */
+  lot_expiry_warning_days: 90,
+  /**
+   * What Leegality actually charges per document. Still null, deliberately.
+   *
+   * The five settings above were set from standard practice on 07-12-2026 at
+   * Gaurav's word — "use all standard practice and go ahead, I will alter
+   * them later" — and this one was left out of that, because it is not the
+   * same kind of number.
+   *
+   * The others are our own operating choices: how long we wait before
+   * chasing, how early we warn the floor, how much of a batch we inspect.
+   * Getting one wrong costs us a conversation. This one is a charge passed
+   * straight on to the partner, who bears the signing fee, and a figure
+   * invented here is money taken from somebody on the strength of my guess
+   * at a vendor's price list. Standard practice has nothing to say about
+   * what Leegality charges; only Leegality does.
+   *
+   * So it stays null, the portal says the fee has not been set rather than
+   * billing one, and it needs the rate off the plan.
+   */
   signing_fee_paise: null,          // D08
 };
 

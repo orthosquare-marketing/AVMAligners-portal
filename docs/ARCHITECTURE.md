@@ -701,14 +701,22 @@ charge at empanelment. That last one is a setting rather than a line in the
 signing flow because who bears a cost is a commercial decision, and the day
 it changes should be a settings change and not a rewrite.
 
-`UNDECIDED` names 6 numbers nobody has set: payment terms, the quality
-sample rate, the overdue grace period, the courier claim window, the lot
-expiry warning and what Leegality actually charges per document. The sales
-head's discount limit left the list on 07-12-2026 at 7%, and the default
-credit limit the same day at 0 — Gaurav: "we are not giving credit to
-partners." A decided number leaving this list is the point of the list.
-Where one of these is needed the portal says it has not been decided rather
-than inventing a value — see the courier claim route for the pattern.
+`UNDECIDED` names 1 number nobody has set: what Leegality actually charges
+per document. Seven left the list on 07-12-2026 — the discount limit at 7%,
+the credit limit at 0, and payment terms, the quality sample rate, the
+overdue grace period, the courier claim window and the lot expiry warning
+from standard practice, on Gaurav's word: "use all standard practice and go
+ahead, I will alter them later." A decided number leaving this list is the
+point of the list.
+
+The signing fee was deliberately left out of that, and the line is worth
+keeping. The five set from practice are our own operating choices — how long
+we wait before chasing, how early we warn the floor — and getting one wrong
+costs a conversation. The signing fee is a charge passed straight on to the
+partner, who bears it; standard practice has nothing to say about a vendor's
+price list, and a number invented here is money taken from somebody on a
+guess. Where an undecided setting is needed the portal says so rather than
+inventing a value — see the courier claim route for the pattern.
 
 ## The front end
 

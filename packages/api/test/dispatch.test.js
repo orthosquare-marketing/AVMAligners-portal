@@ -199,18 +199,38 @@ test('a status word is not proof — the proof of delivery is', async () => {
   assert.equal(row.proof_of_delivery, 'sig-9912');
 });
 
-test('a claim is recorded and says the window is undecided', async () => {
-  const { app } = seed();
+test('a claim inside the window is recorded, and one past it is refused', async () => {
+  // Rewritten 07-12-2026, when the claim window was set to 30 days from
+  // standard practice. Until then it was null and this test asserted the
+  // honest shrug the portal gave instead: recorded, with a note saying the
+  // window had not been decided.
+  //
+  // The figure matters in one direction only — it is the date after which a
+  // loss cannot be recovered from the courier — so the useful half of this
+  // test is the second one.
+  const { app, store } = seed();
   const ref = await closedBox(app);
   const cn = await call(app, 'POST', '/api/consignments', {
     as: 'dispatch', body: { box_ref: ref, courier: 'Bluedart', waybill: 'BD00006' },
   });
+
   const r = await call(app, 'POST', `/api/consignments/${cn.body.ref}/claim`, {
     as: 'logistics', body: { claim_ref: 'CLM-771', reason: 'box arrived crushed, two trays unusable' },
   });
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.claim_ref, 'CLM-771');
-  assert.match(r.body.note, /courier_claim_window_days.*has not been decided/);
+  assert.ok(!r.body.note, 'the window is decided now, so there is nothing to apologise for');
+
+  // Handed over two months ago: too late, and the refusal says by how much
+  // rather than only saying no.
+  const row = store._data.consignments.find((c) => c.ref === cn.body.ref);
+  row.picked_up_at = new Date(Date.now() - 60 * 86400000);
+  const late = await call(app, 'POST', `/api/consignments/${cn.body.ref}/claim`, {
+    as: 'logistics', body: { claim_ref: 'CLM-772', reason: 'only noticed now' },
+  });
+  assert.equal(late.status, 409, JSON.stringify(late.body));
+  assert.match(late.body.error, /30 days/);
+  assert.match(late.body.error, /60 days ago/);
 });
 
 // --- tickets --------------------------------------------------------------

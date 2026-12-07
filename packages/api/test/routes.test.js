@@ -22,8 +22,10 @@ test('GET /api/meta describes the whole system without a session', async () => {
   assert.equal(body.product, 'AVMAligners');
   assert.equal(body.brand, 'AVMSmiles');
   assert.deepEqual(body.lifecycles.case.states.slice(0, 3), ['created', 'records_complete', 'in_planning']);
-  // The undecided settings are named in the product, not buried in a document.
-  assert.ok(body.undecided.includes('payment_terms_days'));
+  // The undecided settings are named in the product, not buried in a
+  // document. One is left since 07-12-2026 — the signing fee, which is a
+  // charge passed on to the partner and so not ours to guess at.
+  assert.ok(body.undecided.includes('signing_fee_paise'));
 });
 
 test('the menu is built from the spine, so no screen is offered that would be refused', async () => {

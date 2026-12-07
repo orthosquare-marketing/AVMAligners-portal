@@ -27,7 +27,11 @@ test('the architecture document counts what the spine actually holds', () => {
   says(`**Modules** (${MODULES.length})`, 'modules');
   says(`**Lifecycles** (${Object.keys(LIFECYCLES).length})`, 'lifecycles');
   says(`${REGISTERS.length} append-only registers`, 'registers');
-  says(`names ${UNDECIDED.length} numbers nobody has set`, 'undecided settings');
+  // Singular when there is one left, which there now is. A document that
+  // reads "names 1 numbers" is a document nobody trusts the rest of.
+  says(UNDECIDED.length === 1
+    ? 'names 1 number nobody has set'
+    : `names ${UNDECIDED.length} numbers nobody has set`, 'undecided settings');
 
   assert.deepEqual(wrong, []);
 });

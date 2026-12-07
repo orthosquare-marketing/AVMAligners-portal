@@ -441,13 +441,21 @@ test('a partner\'s own terms beat the house default, not the other way round', a
   // working silently.
   const theirs = 45;
   const house = SETTINGS.payment_terms_days;
-  assert.equal(house, null, 'this test is about what happens when both exist');
+  // The house default is now 0 — due on receipt, since no credit is extended
+  // to any partner. That is exactly the case this test was written for: a
+  // falsy default is the one most likely to be swallowed by a `||`, and a
+  // partner who negotiated 45 days would silently be billed on receipt.
+  assert.equal(house, 0, 'this test is about what happens when both exist');
+  assert.equal({ payment_terms_days: theirs }.payment_terms_days ?? house, 45,
+    'a nullish check is required here — `||` would give the house default');
 
   // Read the way the invoice route reads it.
   const pick = (partner, settings) => partner.payment_terms_days ?? settings.payment_terms_days;
   assert.equal(pick({ payment_terms_days: theirs }, { payment_terms_days: 30 }), 45);
   assert.equal(pick({ payment_terms_days: null }, { payment_terms_days: 30 }), 30);
-  assert.equal(pick({}, { payment_terms_days: null }), null);
+  assert.equal(pick({}, { payment_terms_days: 0 }), 0);
+  assert.equal(pick({ payment_terms_days: 0 }, { payment_terms_days: 30 }), 0,
+    'a partner put on due-on-receipt terms must not inherit the house 30');
 });
 
 test('terms are set, in rupees, with a reason, and both sides go in the trail', async () => {
