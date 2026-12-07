@@ -937,3 +937,21 @@ test('ending an offer early needs a reason', async () => {
   assert.equal(full.body.state, 'ended');
   assert.match(full.body.ended_reason, /stock it was clearing/);
 });
+
+// The caller hears the distributor ask for a visit; the decision is the
+// programme head's, out of `qualified`. The signal only works if it reaches
+// her list without her opening every lead, so the field has to survive the
+// list route, not only the record.
+test('a visit asked for on the call reaches the programme head on her list', async () => {
+  const { app } = seed();
+  const said = await call(app, 'POST', '/api/leads/l-2', {
+    as: 'bizdev', body: { visit_needed: true },
+  });
+  assert.equal(said.status, 200, JSON.stringify(said.body));
+
+  const hers = await call(app, 'GET', '/api/leads', { as: 'programHead' });
+  assert.equal(hers.status, 200);
+  const seen = hers.body.rows.find((l) => l._id === 'l-2');
+  assert.ok(seen, 'the programme head cannot see the lead at all');
+  assert.equal(seen.visit_needed, true, 'the visit signal is dropped on the way to her list');
+});

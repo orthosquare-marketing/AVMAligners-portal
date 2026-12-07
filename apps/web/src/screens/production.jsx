@@ -969,3 +969,106 @@ function Calibrate({ machine, busy, onSave, onCancel }) {
     </form>
   );
 }
+
+// ---------------------------------------------------------------------------
+// M30 · The factory floor
+// ---------------------------------------------------------------------------
+//
+// Manthan's board. One row per case the factory is holding, one column per
+// department, and the seven-day clock beside it. Nothing on it can be
+// pressed: every department moves its own records on its own screen, where
+// the guards live. This only answers "where is everything, and what is late",
+// which was the one question six screens could not answer between them.
+//
+// Late work first, because a board sorted by reference is a board nobody
+// reads twice.
+
+const DEPARTMENTS = ['printing', 'production', 'quality', 'packing', 'dispatch'];
+
+export function FactoryFloor({ me, drill }) {
+  // Not '/api/factory-floor': the client already carries the prefix, and
+  // '/api/api/...' answers 404 with nothing thrown — a board that draws
+  // itself empty and reports success.
+  const { rows, refusal } = useRows('/factory-floor');
+
+  // Counted, not carried: the board says how many are late by looking at the
+  // rows it just drew.
+  const late = (rows ?? []).filter((r) => r.late);
+  const sorted = [...(rows ?? [])].sort((a, b) => {
+    if (a.late !== b.late) return a.late ? -1 : 1;
+    return (b.days_in_factory ?? -1) - (a.days_in_factory ?? -1);
+  });
+
+  return (
+    <section>
+      <h1>{t('module.M30')}</h1>
+      <p className="sub">{t('ui.floorIsAReadingScreen')}</p>
+
+      <Refusal>{refusal}</Refusal>
+
+      {rows && (
+        <div className="tiles mt">
+          <div className="tile">
+            <div className="tilelabel">{t('ui.inTheFactory')}</div>
+            <div className="tilevalue">{rows.length}</div>
+          </div>
+          <div className={`tile${late.length ? ' warn' : ''}`}>
+            <div className="tilelabel">{t('ui.pastSevenDays')}</div>
+            <div className="tilevalue">{late.length}</div>
+            <div className="tilenote">{t('ui.sevenDayPromise')}</div>
+          </div>
+        </div>
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: t('col.case') }, { label: t('col.state') }, { label: t('ui.withWhom') },
+          { label: t('ui.daysIn') }, { label: t('col.needed_by') },
+          ...DEPARTMENTS.map((d) => ({ label: t(`dept.${d}`) })),
+        ]}
+        >
+          {sorted.map((r) => (
+            <tr key={r.ref} style={r.late ? { background: 'var(--red-pale)' } : undefined}>
+              <td>
+                {/* The case is its reference, never an id. Those who may read
+                    the case itself can hop to it; those who may not see the
+                    reference and nothing more. */}
+                {canReach(me, 'M10')
+                  ? (
+                    <button
+                      type="button" className="plain small"
+                      onClick={() => drill?.('M10', { case: { ref: r.ref, name: r.ref } })}
+                    >
+                      {r.ref}
+                    </button>
+                  )
+                  : <b>{r.ref}</b>}
+              </td>
+              <td>{state(r.state)}</td>
+              <td>{r.holder ? t(`dept.${r.holder}`) : <span className="sub">—</span>}</td>
+              <td className="num">
+                {r.days_in_factory === null ? '—' : r.days_in_factory}
+                {r.late && <> · <b style={{ color: 'var(--red)' }}>{t('ui.late')}</b></>}
+              </td>
+              <td>{r.needed_by ? formatDate(r.needed_by) : '—'}</td>
+              {DEPARTMENTS.map((d) => (
+                <td key={d}>
+                  {r.departments?.[d]?.state
+                    ? (
+                      <>
+                        {state(r.departments[d].state)}
+                        {r.departments[d].count > 1 && <span className="sub"> ×{r.departments[d].count}</span>}
+                      </>
+                    )
+                    : <span className="sub">{t('ui.notYet')}</span>}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.factoryIsEmpty')}</div>}
+    </section>
+  );
+}

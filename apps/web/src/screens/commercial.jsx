@@ -218,6 +218,7 @@ export function Leads({ me }) {
           browse={browse}
           head={[
           { label: 'Name', key: 'name' }, { label: 'City', key: 'city' }, { label: 'Source' }, { label: 'Desk' },
+          { label: 'Visit' },
           { label: 'Calls' }, { label: 'Follow up' }, { label: 'State', key: 'state' }, { label: 'Action' },
         ]}
         >
@@ -235,6 +236,11 @@ export function Leads({ me }) {
                 {deskName(l.desk)}
                 {!onMyDesk(role, l) && <> · <span className="sub">{t('ui.viewOnly')}</span></>}
               </td>
+              {/* The caller hears the distributor ask for a visit and ticks it
+                  on the call. The decision is the program head's, out of
+                  `qualified`, so she should see which ones asked without
+                  opening every lead in the list. */}
+              <td>{l.visit_needed ? <b>{t('ui.wantsAVisit')}</b> : <span className="sub">—</span>}</td>
               <td className="num">{l.call_outcomes?.length ?? 0}</td>
               <td>{l.next_follow_up ? formatDate(l.next_follow_up) : '—'}</td>
               <td>{state(l.state)}</td>
@@ -698,6 +704,10 @@ function OneLead({ lead, role, lists, onChanged, onClose }) {
         <div>
           <dt>{t('col.desk')}</dt>
           <dd>{deskName(l?.desk)}</dd>
+        </div>
+        <div>
+          <dt>{t('col.visit')}</dt>
+          <dd>{l?.visit_needed ? <b>{t('ui.wantsAVisit')}</b> : t('ui.noVisitAsked')}</dd>
         </div>
         {/* Credit, named by desk rather than by person: who worked a lead is
             a user id, and a user id is never put in front of anybody. The
