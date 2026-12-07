@@ -917,6 +917,27 @@ export const Offer = model('Offer', 'offers', {
   // paise in the same column is a fault waiting for a quiet afternoon.
   percent: { type: Number, default: null },
   off_paise: paise(),
+  // A bundle: a fixed price for a fixed number of aligners, rather than a
+  // rate per unit off the list. Gaurav's Christmas offer, 07-12-2026 — "buy
+  // 300 aligners for ₹1,75,000 plus get a 3D scanner free". The quantity is
+  // exact, not a floor: one bundle is one order and one gift, which is also
+  // the only reading under which "a scanner free" has an obvious meaning.
+  bundle_quantity: { type: Number, default: null },
+  // Zero when this is not a bundle, the same way `off_paise` is zero when
+  // the offer is a percentage: money in this portal is a whole number of
+  // paise and null is not one.
+  bundle_paise: paise(),
+  // What comes free with it, and how many we hold. The gift is a real thing
+  // in a store: aligners we print, a scanner we do not. When the last one is
+  // promised the offer closes itself — decided by Gaurav the same day, asked
+  // outright: "offer should close when this scanner runs out."
+  //
+  // How many have gone is never stored. It is counted from the invoice lines
+  // that name this offer, which is the rule this portal holds everywhere: a
+  // second copy of a count is a count that can drift from the rows it
+  // describes.
+  gift_item: { type: String, default: null },
+  gift_held: { type: Number, default: null },
   runs_from: { type: Date, required: true, index: true },
   // Required, deliberately. An offer with no end runs for ever, and the one
   // thing everybody forgets is to turn a discount off.

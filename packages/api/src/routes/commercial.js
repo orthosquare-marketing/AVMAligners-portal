@@ -85,6 +85,14 @@ const newOffer = z.object({
   // the real sentence buried in `details`.
   runs_to: z.coerce.date().nullish(),
   min_quantity: z.number().int().positive().nullish(),
+  // A bundle: a block at a price, rather than a rate off the list. Rupees at
+  // the edge like every other figure a person types here.
+  bundle_quantity: z.number().int().positive().nullish(),
+  bundle_rupees: z.number().positive().nullish(),
+  // What comes free with it, and how many are held. Both or neither —
+  // `offerIsSound` says so in a sentence.
+  gift_item: z.string().max(80).nullish(),
+  gift_held: z.number().int().positive().nullish(),
   partner_ids: z.array(z.string()).optional(),
   customer_types: z.array(z.enum(ENGAGEMENT_KINDS)).optional(),
   box_levels: z.array(z.enum(BOX_LEVELS)).optional(),
@@ -120,6 +128,12 @@ export function offerRoutes() {
         off_paise: req.body.kind === 'per_unit'
           ? Math.round((req.body.off_rupees ?? 0) * 100)
           : 0,
+        bundle_quantity: req.body.kind === 'bundle' ? (req.body.bundle_quantity ?? null) : null,
+        bundle_paise: req.body.kind === 'bundle' && req.body.bundle_rupees
+          ? Math.round(req.body.bundle_rupees * 100)
+          : 0,
+        gift_item: req.body.gift_item?.trim() || null,
+        gift_held: req.body.gift_held ?? null,
         runs_from: req.body.runs_from,
         runs_to: req.body.runs_to ?? null,
         min_quantity: req.body.min_quantity ?? null,

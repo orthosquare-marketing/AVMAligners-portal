@@ -49,8 +49,12 @@ const LIST = {
   rates: [{ product: 'aligner', rate_paise: 70000, slabs: [] }],
 };
 
-test('an offer takes money off one of two ways', () => {
-  assert.deepEqual(OFFER_KINDS, ['percent', 'per_unit']);
+test('an offer takes money off one of three ways', () => {
+  // `bundle` joined the two on 07-12-2026 with the Christmas offer: a price
+  // for a block, which is not a rate off the list and cannot honestly be
+  // written as one — ₹1,75,000 for 300 is ₹583.33 a unit, a figure that does
+  // not multiply back to the price on the poster.
+  assert.deepEqual(OFFER_KINDS, ['percent', 'per_unit', 'bundle']);
 });
 
 // --- what may be published -------------------------------------------------
@@ -182,16 +186,25 @@ test('with no offer running, nothing changes', () => {
   assert.equal(out.offer, null);
 });
 
-test('a negotiated rate below the offer is taken, and the offer is not mentioned', () => {
+test('a negotiated rate below the offer stands on the offer, and the line says both', () => {
+  // Changed 07-12-2026. Until then the better of the two won and the line
+  // stopped naming the offer at all. Gaurav, asked directly whether the two
+  // ever meet: "sometimes we negotiate the offer with discount, that is a
+  // common practice which we have."
+  //
+  // So the offer is the base and the negotiated rate comes off that base.
+  // That is also what makes the programme head's 7% mean what it says: it is
+  // measured against the rate the offer had already made, not against the
+  // headline list.
   const out = priceBlock({
     priceList: LIST, quantity: 100, offers: [live()],
     partnerId: 'p-coastal', customerType: 'distributor', on: new Date('2026-12-10'),
     negotiated_paise: 60000, reason: 'agreed with the program head for the quarter',
   });
-  assert.equal(out.source, 'negotiated');
+  assert.equal(out.source, 'offer_negotiated');
   assert.equal(out.rate_paise, 60000);
-  // Saying "offer X, not used" on an invoice only invites an argument.
-  assert.equal(out.offer, null);
+  assert.ok(out.offer, 'the offer the rate was negotiated off is not named on the line');
+  assert.equal(out.offer.name, live().name);
 });
 
 test('a negotiated rate worse than the offer does not cost the partner the offer', () => {
@@ -216,4 +229,100 @@ test('a rate above the list is still refused, offer or no offer', () => {
   });
   assert.equal(out.ok, false);
   assert.match(out.reason, /cannot be higher/);
+});
+
+// --- the Christmas offer ---------------------------------------------------
+//
+// Gaurav, 07-12-2026: "there is a Christmas season and the marketing team
+// comes up with an offer — buy 300 aligners for ₹1,75,000 plus get a 3D
+// scanner free. To execute this offer the marketing team needs to configure
+// something in our portal so people willing can directly place this order."
+//
+// Three hundred at ₹700 is ₹2,10,000, so the block is ₹35,000 off. The
+// scanner is the part the portal has to be careful about: aligners are
+// printed, a scanner is a thing in a store, and when the last one is promised
+// the offer closes itself — his answer when asked outright.
+
+const christmas = (over = {}) => live({
+  ref: 'OF-2026-009',
+  name: 'Christmas: 300 for ₹1,75,000 with a scanner',
+  kind: 'bundle',
+  percent: null,
+  bundle_quantity: 300,
+  bundle_paise: 17500000,
+  gift_item: '3D scanner',
+  gift_held: 20,
+  gifts_left: 20,
+  ...over,
+});
+
+test('a bundle is a block at a price, and the money is the block\'s', () => {
+  const out = priceBlock({
+    priceList: LIST, quantity: 300, offers: [christmas()],
+    partnerId: 'p-coastal', customerType: 'distributor', on: new Date('2026-12-10'),
+  });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.source, 'offer');
+  // The authority is the price on the poster, not a rounded rate multiplied
+  // back up: ₹583.33 a unit times 300 is not ₹1,75,000, and the partner will
+  // check the total before anything else.
+  assert.equal(out.gross_paise, 17500000);
+  assert.equal(out.tax_paise, 3150000);              // 18% of the block
+  assert.equal(out.total_paise, 20650000);
+  assert.equal(out.offer.gift_item, '3D scanner');
+});
+
+test('a bundle is an exact block, not a floor', () => {
+  // 450 aligners is not one and a half Christmas offers, and one bundle is
+  // one gift — which is the only reading under which "a scanner free" has an
+  // obvious meaning.
+  for (const quantity of [299, 301, 450, 600]) {
+    assert.equal(offerCovers(christmas(), sale({ quantity })), false,
+      `${quantity} aligners took the 300 bundle`);
+  }
+  assert.equal(offerCovers(christmas(), sale({ quantity: 300 })), true);
+});
+
+test('when the last scanner is promised the offer stops covering anything', () => {
+  assert.equal(offerCovers(christmas({ gifts_left: 1 }), sale({ quantity: 300 })), true);
+  assert.equal(offerCovers(christmas({ gifts_left: 0 }), sale({ quantity: 300 })), false);
+
+  // And the sale falls back to the ordinary price rather than quietly
+  // charging the bundle without a scanner behind it.
+  const out = priceBlock({
+    priceList: LIST, quantity: 300, offers: [christmas({ gifts_left: 0 })],
+    partnerId: 'p-coastal', customerType: 'distributor', on: new Date('2026-12-10'),
+  });
+  assert.notEqual(out.gross_paise, 17500000, 'the bundle price was given with no scanner left');
+});
+
+test('an offer promising a gift has to say how many are held', () => {
+  const half = offerIsSound(christmas({ gift_held: null }));
+  assert.equal(half.ok, false);
+  assert.match(half.reason, /how many are held/i);
+
+  const other = offerIsSound(christmas({ gift_item: null }));
+  assert.equal(other.ok, false);
+
+  assert.equal(offerIsSound(christmas()).ok, true, offerIsSound(christmas()).reason);
+});
+
+test('a bundle needs both its quantity and its price', () => {
+  assert.equal(offerIsSound(christmas({ bundle_paise: null })).ok, false);
+  assert.equal(offerIsSound(christmas({ bundle_quantity: null })).ok, false);
+});
+
+test('the programme head can still negotiate on top of the Christmas price', () => {
+  // Gaurav: "sometimes we negotiate the offer with discount." The bundle
+  // makes ₹583 a unit; 7% of that is ₹542, so ₹560 is hers to give.
+  const out = priceBlock({
+    priceList: LIST, quantity: 300, offers: [christmas()],
+    partnerId: 'p-coastal', customerType: 'distributor', on: new Date('2026-12-10'),
+    negotiated_paise: 56000, reason: 'Agreed with the partner on top of the Christmas block',
+  });
+  assert.equal(out.ok, true, out.reason);
+  assert.equal(out.source, 'offer_negotiated');
+  assert.equal(out.rate_paise, 56000);
+  assert.equal(out.gross_paise, 56000 * 300, 'a negotiated rate is per unit again, not the block price');
+  assert.ok(out.offer, 'the Christmas offer is not named on the line it was negotiated off');
 });

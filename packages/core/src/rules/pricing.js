@@ -159,6 +159,12 @@ export function priceBlock({
   const best = bestOffer(offers, {
     partnerId, customerType, boxLevel, product, quantity, on, ratePaise: rate,
   });
+  // A bundle prices the whole block, so the block's price is the authority
+  // and the per-unit rate is derived from it for the line to read by. The
+  // other way round — multiplying a rounded rate back up — bills a rupee or
+  // two away from the price on the poster, which is the one number the
+  // partner will check.
+  let bundlePaise = null;
   if (best) {
     rate = best.rate_paise;
     source = 'offer';
@@ -166,7 +172,9 @@ export function priceBlock({
       ref: best.offer.ref ?? null,
       name: best.offer.name ?? null,
       off_paise: best.off_paise,
+      gift_item: best.offer.gift_item ?? null,
     };
+    if (best.offer.kind === 'bundle') bundlePaise = best.offer.bundle_paise;
   }
 
   if (negotiated_paise !== null && negotiated_paise !== undefined) {
@@ -184,6 +192,14 @@ export function priceBlock({
     // partner keeps the better one. Taking the negotiated rate here because
     // somebody typed it would mean a partner paying *more* than the offer
     // everybody else got, which is the one outcome nobody intended.
+    //
+    // Below the offer, the two now stand together. Until 07-12-2026 the
+    // better one won and the line stopped naming the offer at all; Gaurav,
+    // asked directly: "sometimes we negotiate the offer with discount, that
+    // is a common practice which we have." So the offer is the base, the
+    // negotiated rate comes off that base, and the line says both — which is
+    // also what makes the 7% limit mean what it says, since it is measured
+    // against the rate the offer had already made.
     if (offer && negotiated_paise > rate) {
       return {
         ...allow(),
@@ -238,13 +254,13 @@ export function priceBlock({
     }
 
     rate = negotiated_paise;
-    source = 'negotiated';
-    // An offer that was not applied is not mentioned on the line: saying
-    // "offer X, not used" on an invoice invites an argument about why.
-    offer = null;
+    source = offer ? 'offer_negotiated' : 'negotiated';
+    // A bundle whose price has then been negotiated down is no longer the
+    // bundle's price: the rate agreed is the authority from here.
+    bundlePaise = null;
   }
 
-  const gross = rate * quantity;
+  const gross = bundlePaise ?? rate * quantity;
   const tax = Math.round(gross * (tax_rate / 100));
 
   return {

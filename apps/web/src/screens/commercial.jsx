@@ -1549,6 +1549,7 @@ export function Offers({ me }) {
 function AddOffer({ onDone, onCancel }) {
   const [form, setForm] = useState({
     name: '', kind: 'percent', percent: '', off_rupees: '',
+    bundle_quantity: '', bundle_rupees: '', gift_item: '', gift_held: '',
     runs_from: '', runs_to: '', min_quantity: '', customer_types: [],
   });
   const [refusal, setRefusal] = useState(null);
@@ -1562,9 +1563,20 @@ function AddOffer({ onDone, onCancel }) {
       : [...form.customer_types, kind],
   });
 
+  // A bundle is priced as a block, so what has to be filled in is the block
+  // and its price rather than an amount off each aligner.
+  const bundling = form.kind === 'bundle';
   const amount = form.kind === 'percent' ? form.percent : form.off_rupees;
+  const priced = bundling
+    ? Number(form.bundle_quantity) > 0 && Number(form.bundle_rupees) > 0
+    : Number(amount) > 0;
+  // A free item needs both halves or neither: an offer promising a scanner
+  // without saying how many are held cannot close itself when they run out,
+  // which is what Gaurav asked for on 07-12-2026.
+  const giftOk = (!form.gift_item.trim() && !form.gift_held)
+    || (form.gift_item.trim() && Number(form.gift_held) > 0);
   const ready = form.name.trim().length >= 2 && form.runs_from && form.runs_to
-    && Number(amount) > 0;
+    && priced && giftOk;
 
   return (
     <form
@@ -1579,6 +1591,10 @@ function AddOffer({ onDone, onCancel }) {
             kind: form.kind,
             percent: form.kind === 'percent' ? Number(form.percent) : null,
             off_rupees: form.kind === 'per_unit' ? Number(form.off_rupees) : null,
+            bundle_quantity: bundling ? Number(form.bundle_quantity) : null,
+            bundle_rupees: bundling ? Number(form.bundle_rupees) : null,
+            gift_item: form.gift_item.trim() || null,
+            gift_held: form.gift_item.trim() ? Number(form.gift_held) : null,
             runs_from: form.runs_from,
             runs_to: form.runs_to,
             min_quantity: form.min_quantity ? Number(form.min_quantity) : null,
@@ -1606,9 +1622,25 @@ function AddOffer({ onDone, onCancel }) {
           <select id="of-kind" value={form.kind} onChange={set('kind')}>
             <option value="percent">{t('ui.aPercentage')}</option>
             <option value="per_unit">{t('ui.anAmountPerAligner')}</option>
+            <option value="bundle">{t('ui.aBlockAtAPrice')}</option>
           </select>
         </Field>
-        {form.kind === 'percent' ? (
+        {bundling ? (
+          <>
+            <Field label={t('ui.howManyAligners')} htmlFor="of-bq" hint={t('ui.bundleIsExact')}>
+              <input
+                id="of-bq" type="number" min="1" step="1"
+                value={form.bundle_quantity} onChange={set('bundle_quantity')}
+              />
+            </Field>
+            <Field label={t('ui.forThisMuch')} htmlFor="of-bp" hint={t('ui.inRupeesForTheBlock')}>
+              <input
+                id="of-bp" type="number" min="1" step="1"
+                value={form.bundle_rupees} onChange={set('bundle_rupees')}
+              />
+            </Field>
+          </>
+        ) : form.kind === 'percent' ? (
           <Field label={t('ui.aPercentage')} htmlFor="of-pc" hint={t('ui.percentHint')}>
             <input
               id="of-pc" type="number" min="1" max="50" step="0.5"
@@ -1634,9 +1666,28 @@ function AddOffer({ onDone, onCancel }) {
         <Field label={t('ui.runsTo')} htmlFor="of-to" hint={t('ui.runsToHint')}>
           <input id="of-to" type="date" required value={form.runs_to} onChange={set('runs_to')} />
         </Field>
-        <Field label={t('ui.minQuantity')} htmlFor="of-min" hint={t('ui.minQuantityHint')}>
-          <input id="of-min" type="number" min="1" step="1" value={form.min_quantity} onChange={set('min_quantity')} />
+        {!bundling && (
+          <Field label={t('ui.minQuantity')} htmlFor="of-min" hint={t('ui.minQuantityHint')}>
+            <input id="of-min" type="number" min="1" step="1" value={form.min_quantity} onChange={set('min_quantity')} />
+          </Field>
+        )}
+      </div>
+
+      {/* Something free with it, and how many we hold. Aligners are printed;
+          a scanner is a thing in a store, so the offer closes itself when the
+          last one is promised rather than promising one that is not there. */}
+      <div className="formrow">
+        <Field label={t('ui.freeWithIt')} htmlFor="of-gift" hint={t('ui.freeWithItHint')}>
+          <input id="of-gift" value={form.gift_item} onChange={set('gift_item')} />
         </Field>
+        {form.gift_item.trim() && (
+          <Field label={t('ui.howManyHeld')} htmlFor="of-held" hint={t('ui.offerClosesWhenGone')}>
+            <input
+              id="of-held" type="number" min="1" step="1"
+              value={form.gift_held} onChange={set('gift_held')}
+            />
+          </Field>
+        )}
       </div>
 
       <Field label={t('col.customer_type')} htmlFor="of-dist" hint={t('ui.emptyMeansEverybody')}>

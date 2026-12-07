@@ -19,8 +19,16 @@
 import { BOX_LEVELS, ENGAGEMENT_KINDS } from '../constants.js';
 import { allow, deny, CODES } from './result.js';
 
-/** How an offer takes money off. */
-export const OFFER_KINDS = ['percent', 'per_unit'];
+/**
+ * How an offer takes money off.
+ *
+ * `bundle` arrived on 07-12-2026 with Gaurav's Christmas offer: "buy 300
+ * aligners for ₹1,75,000 plus get a 3D scanner free." That is not a rate off
+ * the list — it is a price for a block, and trying to express it as a
+ * per-unit discount gives ₹583.33 a unit, a figure nobody can read down a
+ * telephone and one that does not multiply back to the price on the poster.
+ */
+export const OFFER_KINDS = ['percent', 'per_unit', 'bundle'];
 
 /**
  * Is this offer one that may be published?
@@ -60,11 +68,33 @@ export function offerIsSound(offer) {
       // somebody who meant 9.5, and the portal should not publish it.
       return deny(CODES.GUARD, 'A percentage offer is above nothing and not more than 50%.');
     }
+  } else if (offer.kind === 'bundle') {
+    if (!Number.isInteger(offer.bundle_quantity) || offer.bundle_quantity < 1) {
+      return deny(CODES.GUARD, 'A bundle is a whole number of aligners at one price.');
+    }
+    if (!Number.isInteger(offer.bundle_paise) || offer.bundle_paise <= 0) {
+      return deny(CODES.GUARD, 'A bundle needs the price of the whole block.');
+    }
   } else {
     const off = offer.off_paise;
     if (!Number.isInteger(off) || off <= 0) {
       return deny(CODES.GUARD, 'An amount-per-unit offer takes off a whole number of paise.');
     }
+  }
+
+  // A gift is a real thing in a store. Both halves or neither: an offer
+  // promising a scanner without saying how many we hold cannot close itself
+  // when they run out, and a count with nothing to count is noise.
+  const hasItem = Boolean(offer.gift_item && String(offer.gift_item).trim());
+  const hasHeld = offer.gift_held !== null && offer.gift_held !== undefined;
+  if (hasItem !== hasHeld) {
+    return deny(
+      CODES.GUARD,
+      'A free item needs both what it is and how many are held, so the offer can close itself when they run out.',
+    );
+  }
+  if (hasHeld && (!Number.isInteger(offer.gift_held) || offer.gift_held < 1)) {
+    return deny(CODES.GUARD, 'How many free items are held is a whole number, and at least one.');
   }
 
   if (offer.min_quantity !== null && offer.min_quantity !== undefined) {
@@ -110,11 +140,31 @@ export function offerCovers(offer, { partnerId, customerType, boxLevel, product,
   if (offer.products?.length && !offer.products.includes(product)) return false;
   if (offer.min_quantity && quantity < offer.min_quantity) return false;
 
+  // A bundle is an exact block, not a floor. One bundle is one order and one
+  // gift; 450 aligners is not one and a half Christmas offers.
+  if (offer.kind === 'bundle' && quantity !== offer.bundle_quantity) return false;
+
+  // And when the last free item is promised, the offer stops covering
+  // anything. `gifts_left` is counted by the caller from the invoice lines
+  // that name this offer — never stored on the offer, which would be a
+  // second copy of a count that can drift from the rows it describes.
+  if (offer.gift_item && (offer.gifts_left ?? 0) <= 0) return false;
+
   return true;
 }
 
 /** What one offer takes off a rate, in paise per unit. */
-export function offerTakesOff(offer, ratePaise) {
+export function offerTakesOff(offer, ratePaise, quantity = null) {
+  if (offer.kind === 'bundle') {
+    // The whole block at one price. Expressed here as what it takes off each
+    // unit so that one comparison can rank every kind of offer against every
+    // other; `priceBlock` then uses `bundle_paise` as the authority for the
+    // money, because a per-unit figure that does not divide evenly would
+    // otherwise bill a rupee or two away from the price on the poster.
+    const n = quantity ?? offer.bundle_quantity;
+    if (!n) return 0;
+    return Math.max(0, ratePaise - Math.floor(offer.bundle_paise / n));
+  }
   if (offer.kind === 'percent') {
     // Rounded to the rupee, because a price list quotes whole rupees and a
     // rate of ₹664.37 is a figure nobody can read down a telephone.
@@ -140,7 +190,7 @@ export function bestOffer(offers, sale) {
 
   let best = null;
   for (const offer of covering) {
-    const off = Math.min(offerTakesOff(offer, sale.ratePaise), sale.ratePaise);
+    const off = Math.min(offerTakesOff(offer, sale.ratePaise, sale.quantity), sale.ratePaise);
     if (!best || off > best.off_paise) {
       best = { offer, off_paise: off, rate_paise: sale.ratePaise - off };
     }
