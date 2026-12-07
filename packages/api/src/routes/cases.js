@@ -42,6 +42,12 @@ const newCase = z.object({
   // because it is a clinical judgement and it will change.
   rx: z.object({
     chief_concern: z.string().max(500).nullish(),
+    // The three Dr. Kanchan asked for, 07-12-2026. The expected count is the
+    // one clinical number a planner cannot read off a photograph: what the
+    // patient has already been quoted.
+    aligners_expected: z.number().int().min(1).max(200).nullish(),
+    case_paper_no: z.string().max(60).nullish(),
+    additional_instructions: z.string().max(2000).nullish(),
     midline_upper: z.enum(MIDLINE_INTENTS).nullish(),
     midline_lower: z.enum(MIDLINE_INTENTS).nullish(),
     canine_right: z.enum(OCCLUSAL_CLASSES).nullish(),

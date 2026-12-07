@@ -522,6 +522,26 @@ export const Case = model('Case', 'cases', {
   rx: {
     // What the dentist wants done, per arch and per side where it differs.
     chief_concern: { type: String, default: null },
+
+    // The three Dr. Kanchan asked for on 07-12-2026, which the portal had
+    // nowhere to put. Everything else on her mandatory list already exists
+    // somewhere and is not copied here: the patient's name is the patient's,
+    // the doctor's name and clinic address are the dentist's, and the
+    // registration date is when the case was raised.
+    //
+    // How many aligners the dentist expects. The planner cannot know what
+    // the patient has been quoted, and a plan that comes back at twice the
+    // number is a conversation in the chair rather than a correction here.
+    aligners_expected: { type: Number, default: null },
+    // The clinic's own reference for this patient's file, so a dentist
+    // ringing up can quote the number on the paper in front of them rather
+    // than ours.
+    case_paper_no: { type: String, default: null },
+    // Anything the dentist wants to say that the fields do not ask for.
+    // Dr. Kanchan: "if the doctor wants to mention anything, they can add it
+    // in the additional instructions." Deliberately free text — the point of
+    // it is to catch what no field anticipated.
+    additional_instructions: { type: String, default: null },
     midline_upper: { type: String, enum: [...MIDLINE_INTENTS, null], default: null },
     midline_lower: { type: String, enum: [...MIDLINE_INTENTS, null], default: null },
     canine_right: { type: String, enum: [...OCCLUSAL_CLASSES, null], default: null },

@@ -44,7 +44,12 @@ const needed = (p) => {
 const counts = (p) => (
   p?.upper_count == null && p?.lower_count == null
     ? '—'
-    : `${p?.upper_count ?? '—'} / ${p?.lower_count ?? '—'}`
+    // Which arch is which, said in words. It read "18 / 16", and a dentist
+    // looking at two numbers in a row has to remember which way round the
+    // portal writes them — Gaurav, 07-12-2026, asked for the number of trays
+    // for the upper and lower arch, and that is a reasonable thing to want
+    // without having to know a convention.
+    : `${p?.upper_count ?? '—'} upper · ${p?.lower_count ?? '—'} lower`
 );
 
 // ---------------------------------------------------------------------------
@@ -218,6 +223,48 @@ export function Plans({ me, opened, drill }) {
  * revoked when the panel closes, or the blob would sit in memory for the
  * life of the tab.
  */
+/**
+ * The IPR chart, as a table a clinician can read.
+ *
+ * It was a status line that said "on record". Gaurav, 07-12-2026: on the
+ * treatment plans screen we need to see the plan video and the IPR chart for
+ * that patient. A dentist about to put their name to a plan is being asked
+ * to agree to enamel being cut between particular teeth, and "on record"
+ * tells them nothing about which teeth or how much.
+ *
+ * The chart is whatever the planner recorded, so this draws what is there
+ * rather than assuming a shape: a stage, the teeth either side of the cut,
+ * and the millimetres. Anything it does not recognise is shown as it was
+ * stored, because a chart half-drawn is worse than one shown plainly.
+ */
+export function IprChart({ chart }) {
+  if (!chart) return null;
+  const rows = Array.isArray(chart) ? chart : (chart.cuts ?? chart.rows ?? null);
+  if (!Array.isArray(rows) || !rows.length) {
+    return <pre className="plain-json">{JSON.stringify(chart, null, 2)}</pre>;
+  }
+  return (
+    <table className="grid">
+      <thead>
+        <tr>
+          <th>{t('ui.stage')}</th>
+          <th>{t('ui.betweenTeeth')}</th>
+          <th className="num">{t('ui.millimetres')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={`${r.stage ?? i}-${r.between ?? r.teeth ?? i}`}>
+            <td>{r.stage ?? r.set ?? '—'}</td>
+            <td>{r.between ?? (Array.isArray(r.teeth) ? r.teeth.join('–') : r.teeth) ?? '—'}</td>
+            <td className="num">{r.mm ?? r.amount ?? '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function PlanFilm({ plan }) {
   const [film, setFilm] = useState(null);
   const [refusal, setRefusal] = useState(null);
@@ -282,6 +329,7 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [showIpr, setShowIpr] = useState(false);
 
   useEffect(() => { setP(plan); setEditing(false); }, [plan?._id]);
 
@@ -363,10 +411,35 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
                 <dd>{p?.plan_file_id ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd>
               </div>
               <div><dt>{t('ui.trayCounts')}</dt><dd>{counts(p)}</dd></div>
-              <div><dt>{t('col.ipr')}</dt><dd>{p?.ipr_chart ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
+              <div>
+                <dt>{t('col.ipr')}</dt>
+                <dd>
+                  {p?.ipr_chart
+                    ? (
+                      <button type="button" className="link" onClick={() => setShowIpr((x) => !x)}>
+                        {showIpr ? t('ui.hideIpr') : t('ui.seeIpr')}
+                      </button>
+                    )
+                    : <span className="muted">{t('ui.notYet')}</span>}
+                </dd>
+              </div>
               <div><dt>{t('col.staging')}</dt><dd>{p?.staging ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
               <div><dt>{t('col.attachments')}</dt><dd>{(p?.attachments ?? []).length || '—'}</dd></div>
             </dl>
+
+            {/* The IPR chart itself, rather than the word "on record".
+                Gaurav, 07-12-2026: on the treatment plans screen we need to
+                see the plan video and the IPR chart for that patient. The
+                video was already here; the chart was a status line saying it
+                existed, which tells a dentist about to seal a plan nothing
+                about what is being cut. */}
+            {showIpr && p?.ipr_chart && (
+              <div className="step mt">
+                <h3>{t('col.ipr')}</h3>
+                <IprChart chart={p.ipr_chart} />
+              </div>
+            )}
+
             {mayWork && working && (
               <div className="row">
                 <button type="button" className="plain" onClick={() => setEditing(true)}>

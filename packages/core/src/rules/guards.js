@@ -187,20 +187,32 @@ export const GUARDS = {
       return g('This case has no chief concern written down, so nobody can plan it.');
     }
 
-    const diagnosis = ['canine_right', 'canine_left', 'molar_right', 'molar_left']
-      .filter((k) => !rx[k]);
-    if (diagnosis.length) {
-      return g('The canine and molar relationship is missing on '
-        + `${diagnosis.length === 4 ? 'both sides' : 'one side'}, and planning starts from it.`);
-    }
-
-    if (!rx.ipr) {
-      return g('Say whether interproximal reduction is allowed. There is no safe '
-        + 'assumption: enamel taken between the teeth cannot be put back.');
-    }
-    if (!rx.attachments) {
-      return g('Say whether attachments may be bonded. A patient told there would '
-        + 'be none, who then finds there are, is a complaint nobody can answer.');
+    // The clinical findings are not demanded of the dentist.
+    //
+    // They were, until 07-12-2026 — the canine and molar relationship on
+    // both sides, then IPR, then attachments, each refused with a sentence
+    // about why it mattered. Dr. Kanchan, who plans these cases, said on the
+    // call what she actually needs: the chief complaint, the expected number
+    // of aligners, the photographs and the OPG. "Clinical findings regarding
+    // the canine relationship, molar relationship, all these things are not
+    // mandatory. If the doctor wants to mention anything they can add it in
+    // the additional instructions."
+    //
+    // She is right, and the old guard had the cost backwards. A planner can
+    // read the occlusion off an OPG and intraoral photographs; that is what
+    // they are for. What a planner cannot do is invent a chief complaint or
+    // guess how many aligners the dentist has quoted the patient. Forcing
+    // twelve dropdowns before a case can move does not produce a better
+    // prescription — it produces a dentist picking the first option in each
+    // to get past the screen, and a planner reading findings that were never
+    // examined. A field left blank is visibly blank; a field filled in to
+    // get past a gate looks exactly like a finding.
+    //
+    // So they stay on the form, clearly optional, and the guard asks for the
+    // two things only the dentist can supply.
+    if (!rx.aligners_expected) {
+      return g('Say roughly how many aligners this case is expected to need. '
+        + 'The planner cannot know what the patient has been quoted.');
     }
     return allow();
   },

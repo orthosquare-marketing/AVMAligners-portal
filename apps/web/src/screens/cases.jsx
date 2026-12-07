@@ -277,6 +277,9 @@ function NewCase({ me, onDone, onCancel }) {
   // answer instead of on a row of blanks.
   const [rx, setRx] = useState({
     chief_concern: '',
+    aligners_expected: '',
+    case_paper_no: '',
+    additional_instructions: '',
     canine_right: '', canine_left: '', molar_right: '', molar_left: '',
     ipr: '', attachments: '',
     midline_upper: 'maintain', midline_lower: 'maintain',
@@ -322,6 +325,10 @@ function NewCase({ me, onDone, onCancel }) {
           crossbite: rx.crossbite,
           do_not_move: teeth(rx.do_not_move),
           extractions: teeth(rx.extractions),
+          // A number, not the string the input gives back. The route takes an
+          // integer and a quoted "24" is refused as a field error, which
+          // reads to a dentist like a typo in their own entry.
+          aligners_expected: rx.aligners_expected === '' ? null : Number(rx.aligners_expected),
         },
         needed_by: form.needed_by || null,
         place_of_treatment: form.place_of_treatment.trim() || undefined,
@@ -387,35 +394,53 @@ function NewCase({ me, onDone, onCancel }) {
           </Field>
         </div>
         {/* The prescription, as a sheet.
-            Four answers have no safe default and the server refuses the case
-            without them: the chief concern, the diagnosis on both sides, IPR
-            and attachments. The rest open on "maintain", which is what a
+            Two answers are required and the server refuses the case without
+            them: the chief complaint and how many aligners the dentist
+            expects. Everything below them is optional, from Dr. Kanchan on
+            07-12-2026 — a planner reads the occlusion off the OPG and the
+            photographs, and twelve compulsory dropdowns produce a dentist
+            picking the first option in each rather than a better
+            prescription. The rest open on "maintain", which is what a
             dentist who does not mention them means. */}
         <Field label={t('col.chiefConcern')} htmlFor="rx-concern" hint={t('ui.chiefConcernHint')}>
           <input id="rx-concern" required value={rx.chief_concern} onChange={setRxField('chief_concern')} />
         </Field>
 
         <div className="formrow">
+          <Field label={t('col.alignersExpected')} htmlFor="rx-count" hint={t('ui.alignersExpectedHint')}>
+            <input
+              id="rx-count" type="number" min={1} max={200} required
+              value={rx.aligners_expected} onChange={setRxField('aligners_expected')}
+            />
+          </Field>
+          <Field label={t('col.casePaperNo')} htmlFor="rx-paper" hint={t('ui.casePaperNoHint')}>
+            <input id="rx-paper" value={rx.case_paper_no} onChange={setRxField('case_paper_no')} />
+          </Field>
+        </div>
+
+        <p className="hint">{t('ui.findingsOptional')}</p>
+
+        <div className="formrow">
           <Field label={t('col.canineRight')} htmlFor="rx-cr">
-            <select id="rx-cr" required value={rx.canine_right} onChange={setRxField('canine_right')}>
+            <select id="rx-cr" value={rx.canine_right} onChange={setRxField('canine_right')}>
               <option value="">{t('ui.choose')}</option>
               {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.canineLeft')} htmlFor="rx-cl">
-            <select id="rx-cl" required value={rx.canine_left} onChange={setRxField('canine_left')}>
+            <select id="rx-cl" value={rx.canine_left} onChange={setRxField('canine_left')}>
               <option value="">{t('ui.choose')}</option>
               {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.molarRight')} htmlFor="rx-mr">
-            <select id="rx-mr" required value={rx.molar_right} onChange={setRxField('molar_right')}>
+            <select id="rx-mr" value={rx.molar_right} onChange={setRxField('molar_right')}>
               <option value="">{t('ui.choose')}</option>
               {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.molarLeft')} htmlFor="rx-ml">
-            <select id="rx-ml" required value={rx.molar_left} onChange={setRxField('molar_left')}>
+            <select id="rx-ml" value={rx.molar_left} onChange={setRxField('molar_left')}>
               <option value="">{t('ui.choose')}</option>
               {OCCLUSAL_CLASSES.map((c) => <option key={c} value={c}>{t(`ui.occl_${c}`)}</option>)}
             </select>
@@ -424,13 +449,13 @@ function NewCase({ me, onDone, onCancel }) {
 
         <div className="formrow">
           <Field label={t('col.ipr')} htmlFor="rx-ipr" hint={t('ui.iprAllowedHint')}>
-            <select id="rx-ipr" required value={rx.ipr} onChange={setRxField('ipr')}>
+            <select id="rx-ipr" value={rx.ipr} onChange={setRxField('ipr')}>
               <option value="">{t('ui.choose')}</option>
               {IPR_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.ipr_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.attachments')} htmlFor="rx-att" hint={t('ui.attachmentsHint')}>
-            <select id="rx-att" required value={rx.attachments} onChange={setRxField('attachments')}>
+            <select id="rx-att" value={rx.attachments} onChange={setRxField('attachments')}>
               <option value="">{t('ui.choose')}</option>
               {ATTACHMENT_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.att_${c}`)}</option>)}
             </select>
@@ -1150,6 +1175,26 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
 
   const moves = (MOVES[c?.state] ?? []).filter((m) => m.roles.includes(role));
 
+  // Written once and placed twice: above the prescription while the case has
+  // no records, at the foot of the panel once it has. Same component either
+  // way, so the uploader keeps its state and there is never a second copy of
+  // it on the page.
+  const theRecords = (
+    <div ref={records}>
+      <CaseFiles
+        caseId={c?._id}
+        role={role}
+        onChanged={onChanged}
+        onCount={(n) => {
+          setRecordCount(n);
+          // A refusal that has been answered is noise: the dentist was told
+          // there were no records, uploaded one, and the line stayed up.
+          if (n > 0) setRefusal(null);
+        }}
+      />
+    </div>
+  );
+
   /**
    * Why this move would be refused, in the server's own words, or null.
    *
@@ -1212,6 +1257,18 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
         <div><dt>{t('col.needed_by')}</dt><dd>{c?.needed_by ? formatDate(c.needed_by) : '—'}</dd></div>
       </dl>
 
+      {/* The records come first while there are none.
+          Gaurav, 07-12-2026, on the treating dentist's screen: "Records is
+          completely blank. I don't know why it is only a sentence and
+          nothing to upload." The uploader was there all along — at the
+          bottom of the panel, below the prescription and the whole case
+          history, which on a real case is two screens of scrolling. A
+          control nobody can find is a control that does not exist, and this
+          is the dentist's next move on a case they have just opened.
+          Once records are on the case it goes back to the bottom, where it
+          belongs: by then the panel is for reading, not for doing. */}
+      {recordCount === 0 && theRecords}
+
       {c?.rx?.chief_concern && (
         <div className="step mt">
           <h3>{t('ui.theRx')}</h3>
@@ -1258,19 +1315,7 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
         onShowRecords={() => records.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
       />
 
-      <div ref={records}>
-        <CaseFiles
-          caseId={c?._id}
-          role={role}
-          onChanged={onChanged}
-          onCount={(n) => {
-            setRecordCount(n);
-            // A refusal that has been answered is noise: the dentist was told
-            // there were no records, uploaded one, and the line stayed up.
-            if (n > 0) setRefusal(null);
-          }}
-        />
-      </div>
+      {recordCount > 0 && theRecords}
 
       <ReleaseSets theCase={c} role={role} me={me} onChanged={onChanged} />
 

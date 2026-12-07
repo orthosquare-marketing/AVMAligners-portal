@@ -263,7 +263,7 @@ test('a commercial reader gets the case without the prescription sheet', () => {
   // whose account it is — and the treatment is not hers.
   const withRx = {
     ...CASES[0],
-    rx: { chief_concern: 'Crowding, upper anteriors', ipr: 'anterior_only' },
+    rx: { chief_concern: 'Crowding, upper anteriors', aligners_expected: 24, ipr: 'anterior_only' },
   };
   const seen = redact(withRx, { role: 'sales_program_head' }, 'cases');
   assert.ok(!seen.rx || seen.rx === MASK,

@@ -43,7 +43,7 @@ test('and those guards decide on the case and the record count alone', () => {
     ref: 'AVM-2026-0002',
     state: 'created',
     rx: {
-      chief_concern: 'Crowding, upper anteriors',
+      chief_concern: 'Crowding, upper anteriors', aligners_expected: 24,
       canine_right: 'class_1', canine_left: 'class_1',
       molar_right: 'class_1', molar_left: 'class_1',
       // Both asked for deliberately: enamel taken between teeth cannot be

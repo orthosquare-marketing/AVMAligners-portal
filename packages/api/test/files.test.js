@@ -257,7 +257,7 @@ test('a case is not complete until the records are actually there', async () => 
     body: {
       patient_id: 'pt-1', supply_type: 'full', product: 'aligner', declaration: true,
       rx: {
-        chief_concern: 'Spacing, lower arch', canine_right: 'class_1', canine_left: 'class_1',
+        chief_concern: 'Spacing, lower arch', aligners_expected: 24, canine_right: 'class_1', canine_left: 'class_1',
         molar_right: 'class_1', molar_left: 'class_1', ipr: 'none', attachments: 'as_needed',
       },
     },

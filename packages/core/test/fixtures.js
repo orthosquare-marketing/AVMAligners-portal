@@ -81,7 +81,7 @@ export const CASES = {
   ok: {
     _id: 'c-884', ref: 'AVM-2026-0884', partner_id: 'p-coastal',
     state: 'created', prescription: 'rx-884',
-    rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
+    rx: { chief_concern: 'Crowding, upper anteriors', aligners_expected: 24, canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
     patient_name: 'Sample Patient A', cost_paise: 1850000,
   },
   // No prescription sheet at all. Cannot be marked records complete.
@@ -93,12 +93,12 @@ export const CASES = {
   noRecords: {
     _id: 'c-877', ref: 'AVM-2026-0877', partner_id: 'p-northline',
     state: 'created', prescription: 'rx-877',
-    rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
+    rx: { chief_concern: 'Crowding, upper anteriors', aligners_expected: 24, canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
   },
   inPlanning: {
     _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal',
     state: 'in_planning', planner_id: 'u-10', prescription: 'rx-869',
-    rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
+    rx: { chief_concern: 'Crowding, upper anteriors', aligners_expected: 24, canine_right: 'class_1', canine_left: 'class_1', molar_right: 'class_1', molar_left: 'class_1', ipr: 'as_needed', attachments: 'as_needed' },
   },
 };
 

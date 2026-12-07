@@ -14,7 +14,7 @@ import {
 } from '../src/index.js';
 
 const full = {
-  chief_concern: 'Crowding, upper anteriors',
+  chief_concern: 'Crowding, upper anteriors', aligners_expected: 24,
   canine_right: 'class_1', canine_left: 'class_2',
   molar_right: 'class_1', molar_left: 'class_1',
   ipr: 'anterior_only', attachments: 'as_needed',
@@ -26,35 +26,48 @@ test('a filled sheet is enough to plan from', () => {
   assert.equal(check(full).ok, true);
 });
 
-test('the four with no safe default are each asked for by name', () => {
+test('only what the dentist alone can supply is asked for', () => {
+  // Rewritten 07-12-2026. The guard used to demand four things: the chief
+  // concern, the canine and molar relationship on both sides, IPR and
+  // attachments — each with a careful sentence about why it mattered.
+  //
+  // Dr. Kanchan, who plans these cases, said on the call what she actually
+  // needs, and the clinical findings are not on the list: "canine
+  // relationship, molar relationship, all these things are not mandatory."
+  // A planner reads the occlusion off the OPG and the intraoral
+  // photographs — that is what they are for.
+  //
+  // The cost was backwards. Twelve compulsory dropdowns do not produce a
+  // better prescription; they produce a dentist picking the first option in
+  // each to get past the screen, and a planner reading findings nobody
+  // examined. A blank field is visibly blank. A field filled in to pass a
+  // gate looks exactly like a finding.
   for (const [field, words] of [
     ['chief_concern', /no chief concern/],
-    ['canine_right', /canine and molar/],
-    ['ipr', /interproximal reduction/],
-    ['attachments', /attachments/],
+    ['aligners_expected', /how many aligners/],
   ]) {
     const r = check({ ...full, [field]: null });
     assert.equal(r.ok, false, `a sheet with no ${field} was accepted`);
     assert.match(r.reason, words);
   }
+
+  // And the findings are genuinely optional now, not merely unenforced
+  // somewhere else: a sheet with none of them plans.
+  const bare = check({
+    chief_concern: 'Crowding, upper anteriors',
+    aligners_expected: 24,
+  });
+  assert.equal(bare.ok, true, bare.reason);
 });
 
-test('the refusal for IPR says why there is no assumption to make', () => {
-  // The sentence is the point. "Required field" tells a dentist nothing;
-  // "enamel cannot be put back" tells them why they are being asked.
-  const r = check({ ...full, ipr: null });
-  assert.match(r.reason, /cannot be put back/);
-
-  const a = check({ ...full, attachments: null });
-  assert.match(a.reason, /complaint/);
+test('the expected count is the dentist\'s to give, not the planner\'s to guess', () => {
+  // The one clinical number a planner cannot read off a photograph: what
+  // the patient has already been quoted. A plan that comes back at twice
+  // the number is a conversation in the chair, not a correction here.
+  const r = check({ ...full, aligners_expected: null });
+  assert.match(r.reason, /cannot know what the patient has been quoted/);
 });
 
-test('one missing side is told apart from both', () => {
-  assert.match(check({ ...full, canine_left: null }).reason, /one side/);
-  assert.match(check({
-    ...full, canine_left: null, canine_right: null, molar_left: null, molar_right: null,
-  }).reason, /both sides/);
-});
 
 test('the notes box still answers for the chief concern', () => {
   // A dentist who wrote it in prose rather than in the field has still said
