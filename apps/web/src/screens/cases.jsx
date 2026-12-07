@@ -27,7 +27,7 @@ import {
   VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES,
 } from '@avm/core';
 import {
-  Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
+  AskLine, Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
   canReach, state, useBrowse, useRows, WhoseTurn,
 } from '../common.jsx';
 import { PlanFilm } from './plans.jsx';
@@ -1096,6 +1096,8 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   const [c, setC] = useState(theCase);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Cancelling a case needs a reason, asked on the page (07-12-2026).
+  const [cancelling, setCancelling] = useState(false);
   // The records are already on this page, so the timeline's records line
   // brings them into view rather than opening a second copy of them.
   const records = React.useRef(null);
@@ -1222,24 +1224,36 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
             </div>
           )}
 
-        {mayCancel && (
-          <div className="row">
-            <button
-              type="button"
-              className="plain"
-              disabled={busy}
-              onClick={() => {
-                const reason = window.prompt(t('ui.reasonPrompt'));
-                if (!reason || reason.trim().length < 5) return;
+        {mayCancel && (cancelling
+          ? (
+            <AskLine
+              label={t('ui.reasonPrompt')}
+              hint={t('ui.reasonHint')}
+              cta={t('ui.cancelCase')}
+              busy={busy}
+              onCancel={() => setCancelling(false)}
+              onDone={(reason) => {
+                if (reason.length < 5) return;
+                setCancelling(false);
                 act(
-                  () => post(`/cases/${c.ref}/state`, { to: 'cancelled', reason: reason.trim() }),
+                  () => post(`/cases/${c.ref}/state`, { to: 'cancelled', reason }),
                   t('ui.caseCancelled'),
                 );
               }}
-            >
-              {t('ui.cancelCase')}
-            </button>
-          </div>
+            />
+          )
+          : (
+            <div className="row">
+              <button
+                type="button"
+                className="plain"
+                disabled={busy}
+                onClick={() => setCancelling(true)}
+              >
+                {t('ui.cancelCase')}
+              </button>
+            </div>
+          )
         )}
       </div>
     </div>

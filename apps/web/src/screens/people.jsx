@@ -22,7 +22,7 @@ import { formatDate } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import { STATES, PRACTICE_TYPES, ENGAGEMENT_KINDS, engagementsOf } from '@avm/core';
 import {
-  Done, Field, FilterChip, Pager, Parent, Refusal, Search, Table,
+  AskLine, Done, Field, FilterChip, Pager, Parent, Refusal, Search, Table,
   state, useBrowse,
 } from '../common.jsx';
 import { ageFrom } from './cases.jsx';
@@ -37,6 +37,10 @@ function useActing(reload) {
   const [note, setNote] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  // The row that is waiting for a reason. Both screens here act on rows in
+  // a table, so the field appears under the table with the row named in it
+  // rather than inside a cell, where it would have nowhere to sit.
+  const [asking, setAsking] = useState(null);
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -51,7 +55,7 @@ function useActing(reload) {
       setBusy(false);
     }
   };
-  return { note, refusal, busy, act, setRefusal };
+  return { note, refusal, busy, act, setRefusal, asking, setAsking };
 }
 
 /**
@@ -76,7 +80,7 @@ const quiet = (at) => {
 export function Dentists({ me, opened, drill }) {
   const partner = opened?.partner ?? null;
   const browse = useBrowse('/dentists', { filters: { partner: partner?.ref } });
-  const { note, refusal, busy, act } = useActing(browse.reload);
+  const { note, refusal, busy, act, asking, setAsking } = useActing(browse.reload);
   const [adding, setAdding] = useState(false);
 
   const role = me?.me?.role;
@@ -255,14 +259,7 @@ export function Dentists({ me, opened, drill }) {
                 {mayEscalate && d.state === 'proposed' && !d.escalated_at && (
                   <button
                     type="button" className="plain small" disabled={busy}
-                    onClick={() => {
-                      const reason = window.prompt(t('ui.escalationReasonPrompt'));
-                      if (!reason || reason.trim().length < 5) return;
-                      act(
-                        () => post(`/dentists/${d.ref}/escalate`, { reason: reason.trim() }),
-                        t('ui.escalationRaised'),
-                      );
-                    }}
+                    onClick={() => setAsking({ kind: 'escalate', ref: d.ref, name: d.name })}
                   >
                     {t('ui.escalate')}
                   </button>
@@ -285,6 +282,25 @@ export function Dentists({ me, opened, drill }) {
           </tr>
         ))}
       </Table>
+
+      {asking?.kind === 'escalate' && (
+        <AskLine
+          label={`${t('ui.escalationReasonPrompt')} — ${asking.name}`}
+          hint={t('ui.reasonHint')}
+          cta={t('ui.escalate')}
+          busy={busy}
+          onCancel={() => setAsking(null)}
+          onDone={(reason) => {
+            if (reason.length < 5) return;
+            setAsking(null);
+            act(
+              () => post(`/dentists/${asking.ref}/escalate`, { reason }),
+              t('ui.escalationRaised'),
+            );
+          }}
+        />
+      )}
+
       <Pager browse={browse} />
     </>
   );
@@ -305,7 +321,7 @@ export function Patients({ me, opened, drill }) {
   const browse = useBrowse('/patients', {
     filters: { dentist: dentist?.ref, partner: partner?.ref },
   });
-  const { note, refusal, busy, act } = useActing(browse.reload);
+  const { note, refusal, busy, act, asking, setAsking } = useActing(browse.reload);
 
   const role = me?.me?.role;
   const mayErase = role === 'admin' || role === 'super_admin';
@@ -390,14 +406,7 @@ export function Patients({ me, opened, drill }) {
               {mayErase && p.state !== 'erased' && (
                 <button
                   type="button" className="plain small" disabled={busy}
-                  onClick={() => {
-                    const reason = window.prompt(t('ui.erasureReasonPrompt'));
-                    if (!reason || reason.trim().length < 5) return;
-                    act(
-                      () => post(`/patients/${p._id}/state`, { to: 'erased', reason: reason.trim() }),
-                      t('ui.patientErased'),
-                    );
-                  }}
+                  onClick={() => setAsking({ kind: 'erase', id: p._id, name: p.ref })}
                 >
                   {t('ui.erase')}
                 </button>
@@ -406,6 +415,25 @@ export function Patients({ me, opened, drill }) {
           </tr>
         ))}
       </Table>
+
+      {asking?.kind === 'erase' && (
+        <AskLine
+          label={`${t('ui.erasureReasonPrompt')} — ${asking.name}`}
+          hint={t('ui.reasonHint')}
+          cta={t('ui.erase')}
+          busy={busy}
+          onCancel={() => setAsking(null)}
+          onDone={(reason) => {
+            if (reason.length < 5) return;
+            setAsking(null);
+            act(
+              () => post(`/patients/${asking.id}/state`, { to: 'erased', reason }),
+              t('ui.patientErased'),
+            );
+          }}
+        />
+      )}
+
       <Pager browse={browse} />
     </>
   );

@@ -12,7 +12,7 @@ import React, { useEffect, useState } from 'react';
 
 import { get, post } from '../api.js';
 import { t, roleName, moduleName, areaName } from '../i18n/active.js';
-import { Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { AskLine, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const LEVEL_WORD = { 0: 'ui.levelNone', 1: 'ui.levelView', 2: 'ui.levelEdit', 3: 'ui.levelFull' };
 const levelWord = (n) => t(LEVEL_WORD[n] ?? 'ui.levelNone');
@@ -237,6 +237,8 @@ function ManageUser({ user, me, onChanged, onClose }) {
   const [access, setAccess] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Turning a login off needs a reason, asked on the page (07-12-2026).
+  const [wants, setWants] = useState(false);
 
   const load = () => get(`/users/${user._id}/access`).then(setAccess).catch((e) => setRefusal(e.message));
   useEffect(() => { load(); }, [user._id]);
@@ -288,17 +290,7 @@ function ManageUser({ user, me, onChanged, onClose }) {
             type="button"
             className="plain"
             disabled={busy}
-            onClick={() => {
-              const reason = window.prompt(t('ui.reasonPrompt'));
-              if (!reason || reason.trim().length < 5) return;
-              act(
-                () => post(`/users/${user._id}/state`, {
-                  to: nextState,
-                  reason: reason.trim(),
-                }),
-                t(saidWord),
-              );
-            }}
+            onClick={() => setWants(true)}
           >
             {t(actionWord)}
           </button>
@@ -307,6 +299,24 @@ function ManageUser({ user, me, onChanged, onClose }) {
             name, so a login is turned off rather than removed. */}
         <span className="hint">{t('ui.neverDeleted')}</span>
       </div>
+
+      {wants && nextState && (
+        <AskLine
+          label={t('ui.reasonPrompt')}
+          hint={t('ui.reasonHint')}
+          cta={t(saidWord)}
+          busy={busy}
+          onCancel={() => setWants(false)}
+          onDone={(reason) => {
+            if (reason.length < 5) return;
+            setWants(false);
+            act(
+              () => post(`/users/${user._id}/state`, { to: nextState, reason }),
+              t(saidWord),
+            );
+          }}
+        />
+      )}
 
       {access && <Grants user={user} access={access} onAct={act} busy={busy} />}
     </div>

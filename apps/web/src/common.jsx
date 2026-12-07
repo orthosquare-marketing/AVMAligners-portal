@@ -444,3 +444,55 @@ export function WhoseTurn({ entity, row, me, extra = null }) {
     </>
   );
 }
+
+/**
+ * Ask for one line of text, on the page.
+ *
+ * Added 07-12-2026, replacing seven `window.prompt` calls across five
+ * screens. Three things were wrong with the prompt and only the first is
+ * obvious:
+ *
+ * - It is a browser modal, so it stops the page dead. The screens walk and
+ *   the browser extension both hang on one, which is why an automated walk
+ *   of the onboarding reported "nothing thrown" while the review it had
+ *   just clicked silently did nothing at all: `prompt` returns null when
+ *   nothing can answer it, and every one of these call sites reads null as
+ *   "cancelled".
+ * - It cannot be translated. The portal keeps every user-facing string as a
+ *   key in ten languages, and a browser modal renders its own buttons in
+ *   whatever language the browser is set to.
+ * - It has no room for a hint, and a reason field with no hint is the one
+ *   most likely to be filled in with "ok".
+ *
+ * Used inline where the control was: the button sets the asking state, this
+ * appears under it, and `onDone` gets the text.
+ */
+export function AskLine({ label, hint, cta, busy, optional = false, onDone, onCancel }) {
+  const [value, setValue] = useState('');
+  // Some of these are required by the route and some are not. A note the
+  // server would accept empty must not be made compulsory by the screen:
+  // that is the same fault as a control the server would refuse being left
+  // enabled, the other way round.
+  const ready = optional || Boolean(value.trim());
+  return (
+    <div className="mt">
+      <Field label={label} htmlFor="askline" hint={hint}>
+        <input
+          id="askline"
+          value={value}
+          autoFocus
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && ready) onDone(value.trim()); }}
+        />
+      </Field>
+      <div className="row">
+        <button type="button" disabled={busy || !ready} onClick={() => onDone(value.trim())}>
+          {cta ?? t('ui.save')}
+        </button>
+        <button type="button" className="plain" disabled={busy} onClick={onCancel}>
+          {t('ui.cancel')}
+        </button>
+      </div>
+    </div>
+  );
+}

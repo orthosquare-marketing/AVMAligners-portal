@@ -21,7 +21,7 @@ import { isWhiteLabel, engagementsOf, engagementOf, boxLevelOf, chargesFor } fro
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import {
-  Done, Field, FilterChip, MASK, Opened, Pager, Refusal, Search, Table,
+  AskLine, Done, Field, FilterChip, MASK, Opened, Pager, Refusal, Search, Table,
   state, useBrowse, useRows,
 } from '../common.jsx';
 
@@ -759,6 +759,9 @@ export function Partners({ me, opened, drill }) {
 function ManageAccount({ partner, onChanged, onClose }) {
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  // The move that is waiting for its reason, asked on the page rather than
+  // in a browser modal.
+  const [wants, setWants] = useState(null);
 
   // From the partner lifecycle, which is where these belong. A state with no
   // moves offers nothing, and closed is the end: there is no delete here.
@@ -781,12 +784,10 @@ function ManageAccount({ partner, onChanged, onClose }) {
 
   const moves = MOVES[partner?.state] ?? [];
 
-  async function move(m) {
-    let reason;
-    if (m.needsReason) {
-      reason = window.prompt(t('ui.reasonPrompt'));
-      if (!reason || reason.trim().length < 5) return;
-    }
+  // A move that needs a reason asks for it on the page: the button sets
+  // `wants`, the field appears under the row, and this runs with the text.
+  async function move(m, reason = null) {
+    if (m.needsReason && (!reason || reason.trim().length < 5)) { setWants(m); return; }
     setBusy(true);
     setRefusal(null);
     try {
@@ -827,6 +828,17 @@ function ManageAccount({ partner, onChanged, onClose }) {
             ))}
           </div>
         )}
+
+      {wants && (
+        <AskLine
+          label={t('ui.reasonPrompt')}
+          hint={t('ui.reasonHint')}
+          cta={t(wants.word)}
+          busy={busy}
+          onCancel={() => setWants(null)}
+          onDone={(reason) => { setWants(null); move(wants, reason); }}
+        />
+      )}
 
       <p className="hint">{t('ui.termsThroughAccounts')}</p>
     </div>
@@ -1226,6 +1238,9 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
   const [editing, setEditing] = useState(false);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Which question this panel is asking, if any. On the page rather than in
+  // a browser modal — see AskLine in common.jsx.
+  const [asking, setAsking] = useState(null);
 
   useEffect(() => { setP(partner); }, [partner?.ref]);
 
@@ -1354,24 +1369,28 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
             </p>
           )
           : <p className="hint">{t('ui.notReviewedYet')}</p>}
-        {mayReview && !reviewed && (
-          <div className="row">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                const note = window.prompt(t('ui.reviewNotePrompt'));
-                if (note === null) return;
-                act(
-                  () => post(`/partners/${p.ref}/review`, note.trim() ? { note: note.trim() } : {}),
-                  t('ui.markedReviewed'),
-                );
-              }}
-            >
-              {t('ui.markReviewed')}
-            </button>
-          </div>
-        )}
+        {mayReview && !reviewed && (asking === 'review'
+          ? (
+            <AskLine
+              label={t('ui.reviewNotePrompt')}
+              hint={t('ui.reviewNoteHint')}
+              cta={t('ui.markReviewed')}
+              busy={busy}
+              optional
+              onCancel={() => setAsking(null)}
+              onDone={(note) => act(
+                () => post(`/partners/${p.ref}/review`, note ? { note } : {}),
+                t('ui.markedReviewed'),
+              ).then((ok) => { if (ok) setAsking(null); })}
+            />
+          )
+          : (
+            <div className="row">
+              <button type="button" disabled={busy} onClick={() => setAsking('review')}>
+                {t('ui.markReviewed')}
+              </button>
+            </div>
+          ))}
       </div>
 
       {/* 3 · the proposal */}
@@ -1432,22 +1451,30 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
                 type="button"
                 className="plain"
                 disabled={busy || !proposed}
-                onClick={() => {
-                  const reason = window.prompt(t('ui.reasonPrompt'));
-                  if (!reason || reason.trim().length < 5) return;
-                  act(
-                    () => post(`/partners/${p.ref}/state`, {
-                      to: 'in_onboarding', reason: reason.trim(),
-                    }),
-                    t('ui.onboardingSentBack'),
-                  );
-                }}
+                onClick={() => setAsking('sendBack')}
               >
                 {t('ui.sendBackToProgramHead')}
               </button>
             </div>
           )
           : <p className="hint">{t('ui.adminMakesLive')}</p>}
+
+        {mayGoLive && asking === 'sendBack' && (
+          <AskLine
+            label={t('ui.reasonPrompt')}
+            hint={t('ui.sendBackHint')}
+            cta={t('ui.sendBackToProgramHead')}
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onDone={(reason) => {
+              if (reason.length < 5) return;
+              act(
+                () => post(`/partners/${p.ref}/state`, { to: 'in_onboarding', reason }),
+                t('ui.onboardingSentBack'),
+              ).then((ok) => { if (ok) setAsking(null); });
+            }}
+          />
+        )}
       </div>
     </div>
   );
