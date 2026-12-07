@@ -6,7 +6,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { heldBy, holderWords, turnOf } from '@avm/core';
+import { heldBy, holderWords, turnOf, FDI_UPPER, FDI_LOWER, contactKey } from '@avm/core';
 
 import { get } from './api.js';
 import { t, stateWord } from './i18n/active.js';
@@ -542,5 +542,182 @@ export function AskLine({ label, hint, cta, busy, optional = false, onDone, onCa
         </button>
       </div>
     </div>
+  );
+}
+
+// The tooth chart. One drawing, four jobs.
+//
+// Gaurav, 08-12-2026, asking how the planner should raise a point about IPR
+// with the treating dentist: "there has to be ... what you can say
+// infographic interface so that through that interface actually it can show
+// which are the teeth actually that planner is really speaking about."
+//
+// He is right, and the reason is specific. "0.3mm between 31 and 32" is four
+// numbers in a row, two of which are tooth numbers and two of which are not,
+// and a dentist reading it at the end of a clinic day has to decode it before
+// they can disagree with it. A picture of the teeth with a mark in the gap
+// needs no decoding. The same sentence read wrong takes enamel off the wrong
+// tooth, and enamel does not go back.
+//
+// FDI numbering, drawn as the clinician sees the patient: upper arch on top
+// running from the patient's upper right (18) across the midline to their
+// upper left (28), lower arch beneath it. The numbers are printed on the
+// teeth, because a chart that only a planner can read is a chart the dentist
+// approves on trust.
+//
+// Four jobs, one component:
+//   - the planner marking IPR, which is tapped in the gaps between teeth
+//   - the planner marking attachments, which is tapped on the teeth
+//   - the dentist leaving a note on a tooth when sending a plan back
+//   - the planner pointing at the teeth their question is about
+//
+// Written once because they are the same drawing. Written four times they
+// would be four drawings that disagree about which side is the patient's
+// right, which is the one mistake in this picture that nobody notices and
+// everybody acts on.
+
+// A tooth is 30 wide and 40 tall with 4 between them, which leaves the gap
+// just wide enough to be tapped with a thumb on a phone once the chart is
+// scaled to the screen.
+const W = 30;
+const H = 40;
+const GAP = 4;
+const PITCH = W + GAP;
+const PAD = 14;
+const ROW = H + 34;              // a row of teeth plus room for its label
+
+const arcWidth = 16 * PITCH - GAP;
+const BOX = { w: arcWidth + PAD * 2, h: ROW * 2 + PAD * 2 };
+
+/**
+ * One arch.
+ *
+ * Teeth first, then the gaps on top of them, so a tap near a contact lands
+ * on the contact: the gap's target is deliberately wider than the gap it
+ * marks, or it cannot be hit on a phone.
+ */
+function Arch({
+  teeth, y, label, marks, onTooth, onContact, selected,
+}) {
+  const gaps = teeth.slice(0, -1).map((a, i) => [a, teeth[i + 1], i]);
+
+  return (
+    <g>
+      <text x={PAD} y={y - 8} className="tc-label">{label}</text>
+
+      {teeth.map((tooth, i) => {
+        const mark = marks?.teeth?.[tooth];
+        const x = PAD + i * PITCH;
+        const on = selected?.tooth === tooth;
+        const pressable = Boolean(onTooth);
+        return (
+          <g
+            key={tooth}
+            className={[
+              'tc-tooth',
+              mark ? 'is-marked' : '',
+              on ? 'is-on' : '',
+              pressable ? 'is-pressable' : '',
+            ].filter(Boolean).join(' ')}
+            // A tooth is only a control where tapping it does something. A
+            // button that does nothing is worse than no button: on the IPR
+            // chart the teeth are the scenery and the gaps are the controls.
+            {...(pressable ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-pressed': on,
+              'aria-label': `${t('ui.tooth')} ${tooth}${mark ? ` · ${mark.title ?? ''}` : ''}`,
+              onClick: () => onTooth(tooth),
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onTooth(tooth); }
+              },
+            } : { 'aria-hidden': 'true' })}
+          >
+            <rect x={x} y={y} width={W} height={H} rx="6" />
+            <text x={x + W / 2} y={y + H / 2 + 4} className="tc-num">{tooth}</text>
+            {/* What is on this tooth — an attachment's stage, or a dot for a
+                note. Short enough to read at this size; the detail is in the
+                table beside the chart, never squeezed into the drawing. */}
+            {mark?.badge && (
+              <text x={x + W / 2} y={y + H + 12} className="tc-badge">{mark.badge}</text>
+            )}
+          </g>
+        );
+      })}
+
+      {gaps.map(([a, b, i]) => {
+        const key = contactKey(a, b);
+        const mark = marks?.contacts?.[key];
+        const cx = PAD + (i + 1) * PITCH - GAP / 2;
+        const on = selected?.contact === key;
+        const pressable = Boolean(onContact);
+        return (
+          <g
+            key={key}
+            className={[
+              'tc-gap',
+              mark ? 'is-marked' : '',
+              on ? 'is-on' : '',
+              pressable ? 'is-pressable' : '',
+            ].filter(Boolean).join(' ')}
+            {...(pressable ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-pressed': on,
+              'aria-label': `${t('ui.betweenTeeth')} ${a} ${b}${mark?.badge ? ` · ${mark.badge}` : ''}`,
+              onClick: () => onContact(key, [a, b]),
+              onKeyDown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onContact(key, [a, b]); }
+              },
+            } : { 'aria-hidden': 'true' })}
+          >
+            {/* The target, wider than the mark it carries. Transparent, and
+                the thing that is actually tapped. */}
+            <rect className="tc-target" x={cx - PITCH / 3} y={y} width={(PITCH / 3) * 2} height={H} />
+            <rect className="tc-nick" x={cx - 2} y={y + 4} width="4" height={H - 8} rx="2" />
+            {mark?.badge && (
+              <text x={cx} y={y - 3} className="tc-badge">{mark.badge}</text>
+            )}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+/**
+ * The chart.
+ *
+ * `marks` is what to paint: `{ teeth: { '13': { badge, title } }, contacts:
+ * { '13-12': { badge, title } } }`. The caller decides what a mark means,
+ * because the same drawing carries IPR at one moment and attachments at
+ * another, and a chart that knew about IPR would be a chart that has to be
+ * taught about every next thing.
+ */
+export function ToothChart({
+  marks, onTooth, onContact, selected, caption,
+}) {
+  return (
+    <figure className="tooth-chart">
+      <svg
+        viewBox={`0 0 ${BOX.w} ${BOX.h}`}
+        className="tc"
+        role="img"
+        aria-label={caption ?? t('ui.toothChart')}
+      >
+        <Arch
+          teeth={FDI_UPPER} y={PAD + 14} label={t('ui.upperArch')}
+          marks={marks} onTooth={onTooth} onContact={onContact} selected={selected}
+        />
+        <Arch
+          teeth={FDI_LOWER} y={PAD + 14 + ROW} label={t('ui.lowerArch')}
+          marks={marks} onTooth={onTooth} onContact={onContact} selected={selected}
+        />
+      </svg>
+      {/* Which side is which. The one mistake on this drawing that nobody
+          notices and everybody acts on, so it is written on the page rather
+          than left to be remembered. */}
+      <figcaption>{caption ?? t('ui.chartIsPatientFacing')}</figcaption>
+    </figure>
   );
 }

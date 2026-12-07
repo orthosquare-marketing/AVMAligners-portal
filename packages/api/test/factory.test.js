@@ -569,7 +569,7 @@ test('approving a plan moves its case to approved', async () => {
 
   const r = await call(app, 'POST', '/api/plans/pl-waiting/approve', {
     as: 'dentist',
-    body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
+    body: { password_reentered: true, approver_registration: 'MH-DC-44120', checks: { film_watched: true } },
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.state, 'approved');
@@ -599,7 +599,7 @@ test('and the seal stands even when the case cannot follow', async () => {
 
   const r = await call(app, 'POST', '/api/plans/pl-late/approve', {
     as: 'dentist',
-    body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
+    body: { password_reentered: true, approver_registration: 'MH-DC-44120', checks: { film_watched: true } },
   });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.state, 'approved');

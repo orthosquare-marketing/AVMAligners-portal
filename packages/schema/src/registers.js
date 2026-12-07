@@ -143,6 +143,25 @@ export const Approval = register('Approval', 'r02_approvals', {
   upper_count: { type: Number, required: true },
   lower_count: { type: Number, required: true },
   password_reentered: { type: Boolean, required: true },
+  /*
+   * What the approving dentist confirmed they had looked at.
+   *
+   * Added 08-12-2026 on Gaurav's instruction. It sits in the register row
+   * rather than on the plan because this row is the evidence: a plan can be
+   * superseded, and the question asked years later is not "what does the
+   * plan say now" but "what did the dentist see and say before they sealed
+   * it". One boolean per `APPROVAL_CHECKS` entry, written whether true or
+   * false — a tick that was not given is as much a fact as one that was.
+   */
+  checks: {
+    type: new Schema({
+      film_watched: { type: Boolean, default: false },
+      ipr_reviewed: { type: Boolean, default: false },
+      attachments_reviewed: { type: Boolean, default: false },
+      patient_shown: { type: Boolean, default: false },
+    }, { _id: false }),
+    default: () => ({}),
+  },
   note: { type: String },
   release: { type: String, required: true },
 });

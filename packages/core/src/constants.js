@@ -877,6 +877,79 @@ export const CROSSBITE_SITES = ['anterior', 'posterior_left', 'posterior_right']
 // means is the `prescription_present` guard's job, because it is a clinical
 // judgement and it will change.
 
+/*
+ * The teeth, numbered the way the rest of dentistry numbers them.
+ *
+ * FDI two-digit notation, which is the ISO 3950 standard and what every
+ * aligner system, every OPG report and every Indian dental school uses: the
+ * first digit is the quadrant, clockwise from the patient's upper right as
+ * the clinician faces them, and the second is the tooth, counting out from
+ * the midline. So 11 is the upper right central incisor and 48 is the lower
+ * right wisdom tooth.
+ *
+ * Written in drawing order, not numeric order: left to right across the page
+ * as a clinician sees the patient. That is what the chart on screen has to
+ * look like, and a list in numeric order would draw each arch back to front.
+ *
+ * Gaurav, 08-12-2026, on how the planner should raise a point about IPR:
+ * "there has to be ... what you can say infographic interface so that
+ * through that interface actually it can show which are the teeth actually
+ * that planner is really speaking about". Text like "0.3mm between 31 and
+ * 32" is read wrong; a picture of the teeth is not.
+ */
+export const FDI_UPPER = [
+  '18', '17', '16', '15', '14', '13', '12', '11',
+  '21', '22', '23', '24', '25', '26', '27', '28',
+];
+export const FDI_LOWER = [
+  '48', '47', '46', '45', '44', '43', '42', '41',
+  '31', '32', '33', '34', '35', '36', '37', '38',
+];
+export const FDI_TEETH = [...FDI_UPPER, ...FDI_LOWER];
+
+/*
+ * Where enamel can be taken: the contact between two neighbouring teeth.
+ *
+ * IPR is not done *on* a tooth, it is done *between* two of them, which is
+ * the whole reason a planner typing tooth numbers is read wrong. There are
+ * 15 contacts in each arch — 16 teeth, so 15 gaps — and the one across the
+ * midline (11 against 21, 41 against 31) is a real contact and is in the
+ * list.
+ *
+ * Each contact is written in drawing order — the tooth on the left of the
+ * chart first — so that one gap has exactly one name. Not numeric order:
+ * the upper arch runs 18 down to 11 and then out again, so the contact
+ * between the upper right canine and lateral incisor is `13-12`. What
+ * matters is that it is always the same way round. Without that,
+ * `['31','32']` and `['32','31']` are two rows for one gap, and a chart
+ * shows the amount twice.
+ */
+const contactsAlong = (arch) => arch.slice(0, -1).map((t, i) => [t, arch[i + 1]]);
+export const FDI_CONTACTS = [...contactsAlong(FDI_UPPER), ...contactsAlong(FDI_LOWER)];
+
+/** The one name a contact has: `18-17`, `11-21`. */
+export const contactKey = (a, b) => {
+  const found = FDI_CONTACTS.find(
+    ([x, y]) => (x === String(a) && y === String(b)) || (x === String(b) && y === String(a)),
+  );
+  return found ? `${found[0]}-${found[1]}` : null;
+};
+
+/*
+ * What the treating dentist ticks before the seal goes on.
+ *
+ * Gaurav, 08-12-2026, agreeing the list: "it strengthens the medicolegal
+ * record." The approval is already the dentist's alone (`SOLE_AUTHORITY`);
+ * these say what they looked at before giving it, and they are written into
+ * the approval register row rather than onto the plan, because the register
+ * row is the evidence and a plan can be superseded.
+ *
+ * Deliberately short. A checklist long enough to be tedious is a checklist
+ * that gets ticked without being read, which is worse than none: it turns
+ * "I did not check that" into a signed statement that they did.
+ */
+export const APPROVAL_CHECKS = ['film_watched', 'ipr_reviewed', 'attachments_reviewed', 'patient_shown'];
+
 // Which arches are being treated. The commonest first question on any
 // prescription form, and the portal had no field for it at all: a planner
 // reading a case could not tell a single-arch case from a both-arch one

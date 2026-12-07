@@ -445,6 +445,70 @@ The notes box is still there, and still answers for the chief concern if the
 dentist wrote it in prose. Refusing that would teach people to type a word
 into the field to get past it.
 
+## The tooth chart
+
+Added 08-12-2026. A drawing of both arches, teeth numbered the FDI way (ISO
+3950) and laid out as a clinician sees the patient: the patient's upper right
+on the left of the chart. One component, `ToothChart` in `common.jsx`, doing
+four jobs on the planning screens:
+
+| what | tapped on | written to |
+|---|---|---|
+| the IPR chart | the gaps between teeth | `plans.ipr_chart` |
+| the attachment map | the teeth | `plans.attachments` |
+| a note when a plan goes back | the teeth | `plans.tooth_notes` |
+| the teeth a planner's question is about | the teeth | `clinical_queries.teeth` |
+
+Gaurav asked for it on the IPR point specifically: there has to be an
+interface "so that through that interface actually it can show which are the
+teeth actually that planner is really speaking about". A tooth number inside
+a sentence — "0.3mm between 31 and 32" — is decoded before it can be
+disagreed with, and decoded wrong it takes enamel off the wrong tooth.
+
+`FDI_UPPER`, `FDI_LOWER` and `FDI_CONTACTS` are in the spine, written in
+drawing order rather than numeric order, and `contactKey` gives each gap the
+one name it has. There are 30 contacts — fifteen in each arch, the midline
+among them — and nothing between the arches.
+
+Before this, `ipr_chart` was a `Mixed` field filled from a JSON textarea,
+rendered by a component that tried three field names in turn and printed raw
+JSON when none matched. Every writer invented a shape and every reader
+guessed. A plan from that era still renders as its own JSON rather than being
+drawn from a shape nobody agreed, because a drawing built on a guess is
+confidently wrong on the screen where somebody signs.
+
+The server validates what the chart can draw: the gap has to be a real
+contact named the one way, and the reduction is capped at 1mm per contact,
+which is the upper end of safe IPR anywhere in the literature. More than that
+is an extraction — the dentist's call, and a different field.
+
+## Before the seal goes on
+
+Four ticks, `APPROVAL_CHECKS`, written into the R02 register row rather than
+onto the plan: the row is the evidence and a plan can be superseded.
+
+Only the ones that apply to this plan are demanded. `film_watched` always;
+`ipr_reviewed` only where the plan takes enamel; `attachments_reviewed` only
+where it bonds attachments. `patient_shown` is recorded either way and gates
+nothing, because whether the patient has seen the plan is a fact that can be
+false, and a gate on it is a gate passed by ticking something untrue.
+
+A checklist long enough to be tedious is one that gets ticked without being
+read, which is worse than none: it turns "I did not check that" into a signed
+statement that they did.
+
+## Sending a plan back
+
+`tooth_notes` is append-only and every note carries its round. A plan can go
+back more than once, and the second send-back is usually about whether the
+first was acted on — so overwriting the last round would obscure what was
+previously recorded (21 CFR 11.10(e)) and take away the one thing the planner
+needs to read. `plans.sent_back` counts the rounds.
+
+Two versions of a case can be put side by side on the planner's panel. The
+difference is computed from the two rows, never stored — a second copy of
+what changed is a second copy that can drift from the plans themselves.
+
 ## The two gates before a tray is made
 
 Decided 05-12-2026. There are two permissions, and they answer different

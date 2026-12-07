@@ -36,7 +36,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { LIFECYCLES, makeRef, seqKey } from '@avm/core';
+import { LIFECYCLES, makeRef, seqKey, FDI_TEETH } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, changeState } from '../handlers.js';
 
@@ -55,6 +55,10 @@ const newQuery = z.object({
   // Which plan it is about, where there is one. A question raised before any
   // plan exists is still a legitimate question about the case.
   plan_id: z.string().min(1).nullish(),
+  // The teeth the question is about, tapped on the chart. Optional: plenty
+  // of real questions are about the whole case, and demanding a tooth would
+  // have the planner picking one to get past the screen.
+  teeth: z.array(z.enum(FDI_TEETH)).max(FDI_TEETH.length).default([]),
 });
 
 export function clinicalQueryRoutes() {
@@ -136,6 +140,7 @@ export function clinicalQueryRoutes() {
           dentist_id: req.theCase.dentist_id ? String(req.theCase.dentist_id) : null,
           partner_id: req.theCase.partner_id ? String(req.theCase.partner_id) : null,
           question: req.body.question.trim(),
+          teeth: [...new Set(req.body.teeth ?? [])],
           answer: null,
           plan_id: req.body.plan_id ? String(req.body.plan_id) : null,
           state: LIFECYCLES.clinical_query.start,

@@ -96,6 +96,26 @@ export const FIELD_CLASS = {
   clinical_note: 'clinical',
   ipr_chart: 'clinical',
   plan_file_id: 'clinical',
+  /*
+   * The tooth chart's three new fields, 08-12-2026, and the clinical query's.
+   *
+   * Added here in the same change that added them to the models, because the
+   * note above this is about exactly this mistake: `rx` arrived on
+   * 05-12-2026, nobody added it to this table, and for two days every reader
+   * who could see a case at all could read the whole clinical sheet.
+   *
+   * Each of these is a clinical statement about a particular mouth. Which
+   * teeth get an attachment bonded to them is a clinical decision; "do not
+   * move 33, it is crowned" is a finding; and a planner's question and the
+   * treating dentist's answer are a clinical exchange from end to end. A
+   * commercial reader has the same business in them as in the prescription,
+   * which is none.
+   */
+  attachments: 'clinical',
+  tooth_notes: 'clinical',
+  question: 'clinical',
+  answer: 'clinical',
+  teeth: 'clinical',
 
   patient_name: 'patient',
   // The face, held as narrowly as the name. It identifies the patient

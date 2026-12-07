@@ -497,7 +497,7 @@ def(18, 'C', 'several plans as options, and approving one sets the rest aside', 
 
   const sealed = await call('POST', `/plans/${a.id}/approve`, {
     as: SEAT.dentist,
-    body: { password_reentered: true, approver_registration: 'MH-DC-44120' },
+    body: { password_reentered: true, approver_registration: 'MH-DC-44120', checks: { film_watched: true } },
   });
   if (sealed.status >= 400) return { block: `could not seal in the demo seat: ${refusalReason(sealed)}` };
   if (!Array.isArray(sealed.data.set_aside)) return 'the approval did not report what it set aside';
@@ -542,7 +542,7 @@ def(22, 'C', 'the treating dentist refuses the case', async () => {
   if (r.status >= 400) return { block: `could not decline from the demo dentist seat: ${refusalReason(r)}` };
   // And our own orthodontist must not be able to seal in their place.
   const notThem = await call('POST', `/plans/${p.id}/approve`, {
-    as: SEAT.planner, body: { password_reentered: true },
+    as: SEAT.planner, body: { password_reentered: true, checks: { film_watched: true } },
   });
   if (notThem.status < 400) return 'a planner sealed an approval; only the treating dentist may';
   return { block: 'the refusal works, but the reason is free text with no list to count by' };

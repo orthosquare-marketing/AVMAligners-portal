@@ -1856,3 +1856,85 @@ pre.code {
   margin: 0 0 8px;
   white-space: pre;
 }
+
+/* The tooth chart.
+   
+   A drawing of both arches with the teeth numbered the FDI way, used four
+   ways on the planning screens: marking IPR in the gaps, marking attachments
+   on the teeth, the dentist's note on a tooth, and the teeth a planner's
+   question is about.
+   
+   It scales to its box rather than to a pixel size, because on a phone this
+   is the whole width and on a desktop it is half a panel, and a chart that
+   kept its size would be unreadable at one of the two. */
+.tooth-chart { margin: 0 0 10px; }
+.tooth-chart svg.tc {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: auto;
+}
+.tooth-chart figcaption {
+  color: var(--ink-faint);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.tc .tc-label {
+  fill: var(--ink-faint);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tc .tc-num {
+  fill: var(--ink-soft);
+  font-size: 11px;
+  text-anchor: middle;
+  /* The numbers are the point of the chart, so nothing selects them by
+     accident while somebody is tapping the gap beside them. */
+  user-select: none;
+  pointer-events: none;
+}
+.tc .tc-badge {
+  fill: var(--indigo);
+  font-size: 10px;
+  font-weight: 600;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.tc .tc-tooth rect {
+  fill: var(--surface);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.tc .tc-tooth.is-pressable { cursor: pointer; }
+.tc .tc-tooth.is-pressable:hover rect { stroke: var(--indigo); }
+.tc .tc-tooth.is-marked rect {
+  fill: var(--indigo-pale);
+  stroke: var(--indigo);
+}
+.tc .tc-tooth.is-on rect {
+  fill: var(--indigo);
+  stroke: var(--indigo-dark);
+}
+.tc .tc-tooth.is-on .tc-num { fill: var(--on-indigo); }
+
+/* The gap between two teeth. Its tap target is three times the width of the
+   mark it carries, or it cannot be hit with a thumb. */
+.tc .tc-target { fill: transparent; }
+.tc .tc-gap.is-pressable { cursor: pointer; }
+.tc .tc-nick { fill: transparent; }
+.tc .tc-gap.is-pressable .tc-nick { fill: var(--line); }
+.tc .tc-gap.is-pressable:hover .tc-nick { fill: var(--ink-faint); }
+.tc .tc-gap.is-marked .tc-nick { fill: var(--red); }
+.tc .tc-gap.is-on .tc-nick { fill: var(--indigo); }
+.tc .tc-gap.is-marked .tc-badge { fill: var(--red); }
+
+/* Keyboard focus has to be visible on an SVG too: the walk checks every
+   control, and a control that cannot be seen when tabbed to is one that
+   cannot be used without a mouse. */
+.tc [role="button"]:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 1px;
+}

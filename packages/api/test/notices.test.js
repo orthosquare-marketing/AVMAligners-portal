@@ -233,7 +233,7 @@ test('sealing a plan tells the partner, though it is not the state route', async
 
   const sealed = await call(app, 'POST', '/api/plans/pl-seal/approve', {
     as: 'dentist',
-    body: { password_reentered: true, approver_registration: 'TN-1234' },
+    body: { password_reentered: true, approver_registration: 'TN-1234', checks: { film_watched: true } },
   });
   assert.equal(sealed.status, 200, JSON.stringify(sealed.body));
 

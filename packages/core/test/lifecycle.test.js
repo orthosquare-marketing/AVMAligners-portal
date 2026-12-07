@@ -109,11 +109,64 @@ test('an approval without a fingerprint of what was approved is refused', () => 
   assert.match(r.reason, /fingerprint/);
 });
 
-test('a complete approval passes', () => {
+// The checklist, added 08-12-2026 on Gaurav's instruction: "it strengthens
+// the medicolegal record." Only what is on the plan is asked about, so a
+// plan with no IPR and no attachments needs the one tick that always
+// applies — that the dentist watched the plan they are approving.
+test('an approval without the dentist confirming they watched the plan is refused', () => {
   const r = canMove('plan', PLANS.waiting, 'approved', USERS.dentist, {
     password_reentered: true, approver_name: 'Dr A', payload_fingerprint: 'abc',
   });
+  assert.ok(!r.ok);
+  assert.match(r.reason, /watched the 3D plan/);
+});
+
+test('a complete approval passes', () => {
+  const r = canMove('plan', PLANS.waiting, 'approved', USERS.dentist, {
+    password_reentered: true,
+    approver_name: 'Dr A',
+    payload_fingerprint: 'abc',
+    checks: { film_watched: true },
+  });
   assert.ok(r.ok, r.reason);
+});
+
+// A plan that takes enamel is asked about its IPR, and a plan that does not
+// is not. A tick demanded where there is nothing to review teaches the
+// dentist that these ticks are a formality, and a formality turns "I did not
+// check that" into a signed statement that they did.
+test('the checklist asks about IPR only when the plan has IPR on it', () => {
+  const base = {
+    password_reentered: true, approver_name: 'Dr A', payload_fingerprint: 'abc',
+    checks: { film_watched: true },
+  };
+  const withIpr = { ...PLANS.waiting, ipr_chart: [{ between: '13-12', mm: 0.3, stage: 7 }] };
+
+  const refused = canMove('plan', withIpr, 'approved', USERS.dentist, base);
+  assert.ok(!refused.ok);
+  assert.match(refused.reason, /IPR chart/);
+
+  const ticked = canMove('plan', withIpr, 'approved', USERS.dentist, {
+    ...base, checks: { film_watched: true, ipr_reviewed: true },
+  });
+  assert.ok(ticked.ok, ticked.reason);
+});
+
+test('the checklist asks about attachments only when the plan bonds them', () => {
+  const base = {
+    password_reentered: true, approver_name: 'Dr A', payload_fingerprint: 'abc',
+    checks: { film_watched: true },
+  };
+  const withAtt = { ...PLANS.waiting, attachments: [{ tooth: '13', stage: 4 }] };
+
+  const refused = canMove('plan', withAtt, 'approved', USERS.dentist, base);
+  assert.ok(!refused.ok);
+  assert.match(refused.reason, /which teeth/);
+
+  const ticked = canMove('plan', withAtt, 'approved', USERS.dentist, {
+    ...base, checks: { film_watched: true, attachments_reviewed: true },
+  });
+  assert.ok(ticked.ok, ticked.reason);
 });
 
 // --- the planted faults, one by one ---------------------------------------

@@ -293,6 +293,36 @@ export const GUARDS = {
     if (!ctx?.payload_fingerprint) {
       return g('An approval records a fingerprint of exactly what was approved.');
     }
+
+    /*
+     * And what they looked at before giving it.
+     *
+     * Gaurav, 08-12-2026, agreeing the checklist: "it strengthens the
+     * medicolegal record." It is asked for here rather than left to the
+     * screen, because a tick the server does not check is decoration.
+     *
+     * Only the things that are on this plan are asked about. A plan with no
+     * IPR points has nothing to review, and demanding the tick anyway would
+     * teach the dentist that these ticks are a formality — and the moment
+     * they are a formality, "I did not check that" has been turned into a
+     * signed statement that they did, which is worse than having no
+     * checklist at all.
+     *
+     * `patient_shown` is deliberately not demanded. Whether the patient has
+     * seen the plan is a fact that can be false, and a gate on it would be a
+     * gate that gets passed by ticking something untrue. It is recorded as
+     * given, either way, in the register row.
+     */
+    const ticked = ctx?.checks ?? {};
+    if (!ticked.film_watched) {
+      return g('Confirm you have watched the 3D plan. The approval is of what is in it.');
+    }
+    if ((rec?.ipr_chart ?? []).length && !ticked.ipr_reviewed) {
+      return g('This plan takes enamel between the teeth. Confirm you have reviewed the IPR chart.');
+    }
+    if ((rec?.attachments ?? []).length && !ticked.attachments_reviewed) {
+      return g('This plan bonds attachments. Confirm you have reviewed which teeth they go on.');
+    }
     return allow();
   },
 

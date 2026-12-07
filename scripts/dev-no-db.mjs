@@ -384,7 +384,28 @@ const store = memoryStore({
       created_at: new Date('2026-11-19'), created_by: 'u-10' },
     { _id: 'pl-1', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal', dentist_id: 'd-1', version: 2,
       state: 'waiting_approval', planner_id: 'u-10', plan_file_id: 'f-plan-1',
-      upper_count: 18, lower_count: 16, ipr_chart: { '13-12': 0.2 }, attachments: [],
+      upper_count: 18, lower_count: 16,
+      // The chart as it is now: one row per gap, with how much and at which
+      // stage. It was `{ '13-12': 0.2 }` — a shape one writer invented and
+      // three readers guessed at — until the chart was built on 08-12-2026.
+      ipr_chart: [
+        { between: '13-12', mm: 0.2, stage: 4 },
+        { between: '31-32', mm: 0.3, stage: 7 },
+        { between: '41-31', mm: 0.25, stage: 7 },
+      ],
+      attachments: [
+        { tooth: '13', stage: 4, note: null },
+        { tooth: '23', stage: 4, note: null },
+      ],
+      // Sent back once, with the dentist's marks on two teeth, so the
+      // planner's screen has something to show and the walk opens it.
+      sent_back: 1,
+      tooth_notes: [
+        { tooth: '33', note: 'Do not move this one, it is crowned.', round: 1,
+          at: new Date('2026-11-25'), by: 'u-22' },
+        { tooth: '31', note: 'Too much rotation here.', round: 1,
+          at: new Date('2026-11-25'), by: 'u-22' },
+      ],
       created_at: new Date('2026-11-24'), created_by: 'u-10' },
     // c-870, ordered, and c-860, delivered. Both were approved on the way.
     { _id: 'pl-7', case_id: 'c-870', case_ref: 'AVM-2026-0870', partner_id: 'p-coastal', dentist_id: 'd-1', version: 1,

@@ -20,7 +20,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move } from '@avm/core';
+import { move, FDI_TEETH, FDI_CONTACTS, contactKey, APPROVAL_CHECKS } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 import { fingerprint } from '../app.js';
@@ -32,13 +32,42 @@ const validate = (schema) => (req, res, next) => {
   next();
 };
 
+/** Every gap, by the one name it has. */
+const CONTACT_KEYS = new Set(FDI_CONTACTS.map(([a, b]) => contactKey(a, b)));
+
+/*
+ * One IPR point: a gap, an amount and a stage.
+ *
+ * The gap has to be a gap this portal knows about. A planner cannot ask for
+ * enamel to be taken between the upper right wisdom tooth and the lower left
+ * canine, and before the chart there was nothing to stop them writing it:
+ * the field took any JSON at all.
+ *
+ * The cap on the amount is 1mm per contact, which is the upper end of what
+ * is considered safe interproximal reduction anywhere in the literature —
+ * roughly half the enamel thickness at a contact. A planner who means 3mm
+ * means extraction, which is the dentist's call and a different field.
+ */
+const iprPoint = z.object({
+  between: z.string().refine((s) => CONTACT_KEYS.has(s), 'Not a gap between two neighbouring teeth.'),
+  mm: z.number().min(0.1).max(1),
+  stage: z.number().int().min(1).max(120),
+});
+
+/** One attachment: a tooth, and the stage it is bonded at. */
+const attachment = z.object({
+  tooth: z.enum(FDI_TEETH),
+  stage: z.number().int().min(1).max(120),
+  note: z.string().max(200).nullish(),
+});
+
 const newPlan = z.object({
   case_id: z.string().min(1),
   // The 3D plan arrives as an upload, not as a name typed into a box. It is
   // attached through /plans/:ref/plan-file once the file exists.
   plan_file_id: z.string().nullish(),
-  ipr_chart: z.any().nullish(),
-  attachments: z.array(z.any()).default([]),
+  ipr_chart: z.array(iprPoint).max(FDI_CONTACTS.length * 4).nullish(),
+  attachments: z.array(attachment).max(FDI_TEETH.length * 4).default([]),
   staging: z.any().nullish(),
   upper_count: z.number().int().min(0).max(120).nullish(),
   lower_count: z.number().int().min(0).max(120).nullish(),
@@ -278,6 +307,13 @@ export function planRoutes() {
       password_reentered: z.boolean(),
       approver_registration: z.string().min(1).nullish(),
       note: z.string().optional(),
+      // What the dentist confirms they looked at. Recorded in the register
+      // row beside the seal; the guard decides which of them are required
+      // for this particular plan, because a plan with no attachments has
+      // nothing to review.
+      checks: z.object(
+        Object.fromEntries(APPROVAL_CHECKS.map((k) => [k, z.boolean().default(false)])),
+      ).default({}),
     })),
     async (req, res, next) => {
       try {
@@ -303,6 +339,7 @@ export function planRoutes() {
           password_reentered: req.body.password_reentered === true,
           approver_name: req.user.name,
           payload_fingerprint: print,
+          checks: req.body.checks ?? {},
         };
 
         const out = move('plan', found, 'approved', req.user, ctx);
@@ -323,6 +360,12 @@ export function planRoutes() {
           upper_count: found.upper_count,
           lower_count: found.lower_count,
           password_reentered: true,
+          // Sealed with the approval, not kept on the plan: the register row
+          // is the evidence and a plan can be superseded. What the dentist
+          // confirmed they had looked at is part of what they signed.
+          checks: Object.fromEntries(
+            APPROVAL_CHECKS.map((k) => [k, (req.body.checks ?? {})[k] === true]),
+          ),
           note: req.body.note ?? null,
           actor_id: req.user.id,
           actor_role: req.user.role,
@@ -443,7 +486,17 @@ export function planRoutes() {
   // the refusal now comes from the move rather than from the area, which is
   // where it belonged all along.
   r.post('/:ref/state',
-    validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
+    validate(z.object({
+      to: z.string().min(1),
+      reason: z.string().optional(),
+      // What the dentist said about particular teeth when sending it back.
+      // Gaurav, 08-12-2026: "the dentist taps a tooth and leaves a note when
+      // sending a plan back, so the planner knows exactly what to change."
+      tooth_notes: z.array(z.object({
+        tooth: z.enum(FDI_TEETH),
+        note: z.string().min(1).max(500),
+      })).max(FDI_TEETH.length).default([]),
+    })),
     (req, res, next) => {
       // Answered before the access check, so somebody who could approve is
       // told where to do it rather than simply refused.
@@ -466,8 +519,37 @@ export function planRoutes() {
           return res.status(status).json({ error: out.reason, code: out.code });
         }
 
+        /*
+         * Tooth notes, appended, on the move that sends the plan back.
+         *
+         * Appended and never replaced: a plan can go back more than once,
+         * and the second send-back is usually about whether the first was
+         * acted on. Overwriting the last round's notes would obscure what
+         * was previously recorded, which 21 CFR 11.10(e) does not allow and
+         * which is exactly what the planner needs to read.
+         *
+         * `sent_back` counts the rounds, so a note carries which round it
+         * belongs to — the only thing that tells a planner whether they are
+         * reading this round's note or last round's.
+         */
+        const back = req.body.to === 'draft' && found.state === 'waiting_approval';
+        const round = (found.sent_back ?? 0) + (back ? 1 : 0);
+        const notes = back
+          ? (req.body.tooth_notes ?? []).map((n) => ({
+            tooth: n.tooth,
+            note: n.note.trim(),
+            round,
+            at: new Date(),
+            by: req.user.id,
+          }))
+          : [];
+
         const updated = await req.db.update('plans', { _id: found._id }, {
-          ...out.patch, updated_at: new Date(), updated_by: req.user.id,
+          ...out.patch,
+          ...(back ? { sent_back: round } : {}),
+          ...(notes.length ? { tooth_notes: [...(found.tooth_notes ?? []), ...notes] } : {}),
+          updated_at: new Date(),
+          updated_by: req.user.id,
         });
         await req.audit(out.audit.action, 'plan', found._id, {
           before: out.audit.before, after: out.audit.after, reason: req.body.reason,

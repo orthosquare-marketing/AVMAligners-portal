@@ -707,8 +707,73 @@ export const Plan = model('Plan', 'plans', {
   // was approved. So the planner says which file is the plan, and changing
   // it breaks the approval fingerprint, which is the point.
   plan_file_id: { type: String, default: null },
-  ipr_chart: { type: Schema.Types.Mixed, default: null },
-  attachments: { type: [Schema.Types.Mixed], default: [] },
+  /*
+   * The IPR chart, as points on a tooth chart rather than a shape nobody
+   * agreed.
+   *
+   * It was `Mixed`, filled from a JSON textarea on the planner's form, and
+   * rendered by a component that tried three different field names in turn
+   * and fell back to printing the raw JSON. That is what a free-form field
+   * becomes: every writer invents a shape and every reader guesses.
+   *
+   * Now one row per interproximal contact: which gap (`13-12`, named the one
+   * way `contactKey` names it), how much enamel in millimetres, and at which
+   * tray stage it is to be done. That is what every aligner system specifies
+   * and what the dentist has to agree to before the seal.
+   */
+  ipr_chart: {
+    type: [new Schema({
+      between: { type: String, required: true },   // a contact key: '13-12'
+      mm: { type: Number, required: true },
+      stage: { type: Number, required: true },
+    }, { _id: false })],
+    default: undefined,
+  },
+  /*
+   * Which teeth get an attachment, and at which stage.
+   *
+   * A tooth and a stage, and nothing else. What kind of attachment it is
+   * belongs to the planning software's own vocabulary, and inventing a list
+   * of kinds here would be inventing a master nobody asked for.
+   */
+  attachments: {
+    type: [new Schema({
+      tooth: { type: String, required: true },
+      stage: { type: Number, required: true },
+      note: { type: String, default: null },
+    }, { _id: false })],
+    default: [],
+  },
+  /*
+   * What the treating dentist said about a particular tooth when sending the
+   * plan back.
+   *
+   * Gaurav, 08-12-2026: "the dentist taps a tooth and leaves a note when
+   * sending a plan back, so the planner knows exactly what to change." It
+   * saves the most back-and-forth of anything on that screen, because
+   * "please revise the lower arch" and "do not move 33" are the same
+   * sentence to a planner reading it cold.
+   *
+   * Append-only, and each note carries the round it was written in. A plan
+   * can go back more than once, and overwriting the last round's notes would
+   * obscure what was previously recorded — which is the one thing 21 CFR
+   * 11.10(e) does not allow and the one thing a planner needs, because the
+   * second send-back is usually about whether the first was acted on.
+   */
+  tooth_notes: {
+    type: [new Schema({
+      tooth: { type: String, required: true },
+      note: { type: String, required: true },
+      round: { type: Number, required: true },
+      at: { type: Date, required: true },
+      by: { type: String, required: true },
+    }, { _id: false })],
+    default: [],
+  },
+  // How many times this plan has been sent back. The round a tooth note
+  // belongs to, and the only thing that tells a planner whether a note is
+  // from this round or the last one.
+  sent_back: { type: Number, default: 0 },
   staging: { type: Schema.Types.Mixed, default: null },
   upper_count: { type: Number, default: null },
   lower_count: { type: Number, default: null },
@@ -1504,6 +1569,20 @@ export const ClinicalQuery = model('ClinicalQuery', 'clinical_queries', {
   // point is that neither end fits a list.
   question: { type: String, required: true },
   answer: { type: String, default: null },
+  /*
+   * Which teeth the question is about.
+   *
+   * Gaurav, 08-12-2026, on the IPR question specifically: there has to be an
+   * interface "so that through that interface actually it can show which are
+   * the teeth actually that planner is really speaking about". So the planner
+   * taps them on the chart and the dentist sees them marked, instead of both
+   * of them reading tooth numbers out of a sentence.
+   *
+   * Optional. Plenty of real questions are about the whole case — "has this
+   * patient agreed to wear retainers?" — and demanding a tooth would have
+   * the planner picking one to get past the screen.
+   */
+  teeth: { type: [String], default: [] },
   // Which plan it is about, where there is one. A query raised before any
   // plan exists is still a legitimate question about the case.
   plan_id: { type: String, default: null, index: true },

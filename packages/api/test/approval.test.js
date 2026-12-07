@@ -35,6 +35,10 @@ const APPROVE = {
   password_reentered: true,
   approver_registration: 'MH-DC-44120',
   note: 'setup checked against the prescription',
+  // The checklist, added 08-12-2026. `film_watched` is asked of every
+  // approval; the other two are asked only of a plan that has IPR or
+  // attachments on it, and `patient_shown` is recorded rather than demanded.
+  checks: { film_watched: true, patient_shown: true },
 };
 
 // --- what an approval needs -----------------------------------------------

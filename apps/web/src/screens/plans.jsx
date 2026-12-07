@@ -32,7 +32,7 @@ import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
 import {
   Done, Field, FilterChip, Opened, Pager, Parent, Refusal, Search, Table,
-  state, useBrowse, useRows,
+  ToothChart, state, useBrowse, useRows,
 } from '../common.jsx';
 
 /** A plan cannot be sent for approval without these. */
@@ -324,6 +324,10 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
   const [rows, setRows] = useState(null);
   const [asking, setAsking] = useState(false);
   const [question, setQuestion] = useState('');
+  // The teeth the question is about, tapped on the chart rather than typed
+  // into the sentence. Gaurav's whole point on 08-12-2026: a tooth number in
+  // a sentence is read wrong, and a mark on a drawing is not.
+  const [teeth, setTeeth] = useState([]);
   const [answers, setAnswers] = useState({});   // ref -> what is being typed
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState(null);
@@ -356,9 +360,10 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
       await post('/clinical-queries', {
         case_id: String(caseId),
         question: question.trim(),
+        teeth,
         ...(planId ? { plan_id: String(planId) } : {}),
       });
-      setQuestion(''); setAsking(false);
+      setQuestion(''); setTeeth([]); setAsking(false);
       load();
       onChanged?.();
     } catch (err) { setRefusal(err.message); } finally { setBusy(false); }
@@ -392,6 +397,9 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
       {open.map((r) => (
         <div key={r._id} className="panel">
           <p><b>{r.question}</b> <span className="muted">{r.ref}</span></p>
+          {(r.teeth ?? []).length > 0 && (
+            <ToothChart marks={{ teeth: Object.fromEntries(r.teeth.map((x) => [x, { badge: '\u2022' }])) }} />
+          )}
           {mayAnswer && (
             <>
               <Field label={t('ui.yourAnswer')} htmlFor={`cq-${r.ref}`} hint={t('ui.answerPlainly')}>
@@ -428,6 +436,9 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
       {done.map((r) => (
         <div key={r._id} className="panel">
           <p>{r.question} <span className="muted">{r.ref}</span></p>
+          {(r.teeth ?? []).length > 0 && (
+            <p className="hint">{t('ui.tooth')}: {r.teeth.join(' · ')}</p>
+          )}
           <p><b>{t('ui.answered')}:</b> {r.answer}</p>
         </div>
       ))}
@@ -448,6 +459,13 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
               onChange={(e) => setQuestion(e.target.value)}
             />
           </Field>
+          <p className="hint">{t('ui.tapTheTeethYouMean')}</p>
+          <ToothChart
+            marks={{ teeth: Object.fromEntries(teeth.map((x) => [x, { badge: '\u2022' }])) }}
+            onTooth={(x) => setTeeth(teeth.includes(x)
+              ? teeth.filter((y) => y !== x)
+              : [...teeth, x])}
+          />
           <div className="row mt">
             <button type="submit" disabled={busy || question.trim().length < 10}>
               {busy ? t('ui.saving') : t('ui.sendTheQuestion')}
@@ -723,12 +741,78 @@ export function PlanRecords({ caseId }) {
   );
 }
 
-export function IprChart({ chart }) {
-  if (!chart) return null;
-  const rows = Array.isArray(chart) ? chart : (chart.cuts ?? chart.rows ?? null);
-  if (!Array.isArray(rows) || !rows.length) {
+/**
+ * The chart the dentist reads before sealing — now an actual chart.
+ *
+ * Gaurav, 08-12-2026: the planner's point about IPR has to be shown on a
+ * diagram of the teeth, not written as numbers. The same applies with more
+ * force here than on the planner's side, because this is the screen where
+ * somebody signs their name to it.
+ *
+ * Both lists on one drawing: the gaps carry the millimetres, the teeth carry
+ * the stage an attachment is bonded at. The table stays underneath, because
+ * a drawing is how you see the shape of it and a table is how you check
+ * thirty rows.
+ *
+ * A plan from before the chart existed can hold any JSON the old textarea
+ * accepted, and that is printed as it stands rather than guessed at. A
+ * drawing built from a shape nobody agreed is a drawing that is confidently
+ * wrong, which on this screen is worse than raw JSON somebody has to squint
+ * at.
+ */
+export function IprChart({ chart, attachments }) {
+  const rows = Array.isArray(chart) ? chart : (chart?.cuts ?? chart?.rows ?? null);
+  const points = Array.isArray(rows)
+    ? rows.filter((r) => r?.between && r?.mm != null && r?.stage != null)
+    : [];
+  const bonds = (attachments ?? []).filter((a) => a?.tooth && a?.stage != null);
+
+  if (!points.length && !bonds.length) {
+    if (!chart) return null;
+
+    /*
+     * A chart written before the tooth chart existed.
+     *
+     * The old field took anything the JSON textarea accepted, and mongoose
+     * now reads whatever is there through a typed array: an object survives
+     * as one row, and a bare string comes back exploded into one key per
+     * character. Nothing throws — checked against the model on 08-12-2026 —
+     * but printing that back at a dentist about to seal a plan would be
+     * worse than saying plainly that it cannot be read.
+     *
+     * So: show it only where it is still something a person wrote, and
+     * otherwise say what to do about it. Either way nothing is drawn on a
+     * chart, because a drawing built from a shape nobody agreed is
+     * confidently wrong on the screen where somebody signs their name.
+     */
+    const soup = Array.isArray(chart)
+      && chart.some((row) => row && typeof row === 'object' && Object.keys(row).some((k) => /^\d+$/.test(k)));
+    if (soup) return <p className="hint">{t('ui.chartFromBefore')}</p>;
     return <pre className="plain-json">{JSON.stringify(chart, null, 2)}</pre>;
   }
+
+  const marks = {
+    contacts: Object.fromEntries(points.map((p) => [p.between, { badge: String(p.mm) }])),
+    teeth: Object.fromEntries(bonds.map((a) => [a.tooth, { badge: String(a.stage) }])),
+  };
+
+  return (
+    <>
+      <ToothChart marks={marks} caption={t('ui.chartIsPatientFacing')} />
+      {bonds.length > 0 && (
+        <p className="hint">
+          {t('ui.attachmentsOnChart')}
+          {' '}
+          {bonds.map((a) => `${a.tooth} (${t('ui.stage').toLowerCase()} ${a.stage})`).join(' · ')}
+        </p>
+      )}
+      {points.length > 0 && <IprTable rows={points} />}
+    </>
+  );
+}
+
+/** The millimetres, in a table, for checking rather than for finding. */
+function IprTable({ rows }) {
   return (
     <table className="grid">
       <thead>
@@ -817,8 +901,30 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
   const [editing, setEditing] = useState(false);
   const [showIpr, setShowIpr] = useState(false);
   const [leadNote, setLeadNote] = useState('');
+  // Every version of this case's plan, for the compare. Fetched here rather
+  // than carried in from the list, because the list is a page of plans across
+  // every case and may not hold the other versions of this one at all.
+  const [siblings, setSiblings] = useState([]);
+  const [compare, setCompare] = useState({ left: '', right: '' });
 
   useEffect(() => { setP(plan); setEditing(false); }, [plan?._id]);
+
+  useEffect(() => {
+    if (!plan?.case_id) { setSiblings([]); return; }
+    get(`/plans?case_id=${encodeURIComponent(plan.case_id)}&limit=50`)
+      .then((r) => {
+        const rows = (r.rows ?? []).sort((a, b) => (b.version ?? 1) - (a.version ?? 1));
+        setSiblings(rows);
+        // Opened on the two that matter: the one being read, against the
+        // version before it. That is the comparison somebody about to seal
+        // version 2 actually wants, and making them pick it from two
+        // dropdowns first is making them do arithmetic to ask a question.
+        const here = rows.find((v) => String(v._id) === String(plan._id)) ?? rows[0];
+        const before = rows.find((v) => (v.version ?? 1) === (here?.version ?? 1) - 1);
+        setCompare({ left: before ? String(before._id) : '', right: here ? String(here._id) : '' });
+      })
+      .catch(() => setSiblings([]));
+  }, [plan?.case_id, plan?._id]);
 
   const short = needed(p);
   const working = p?.state === 'draft';
@@ -901,7 +1007,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
               <div>
                 <dt>{t('col.ipr')}</dt>
                 <dd>
-                  {p?.ipr_chart
+                  {(p?.ipr_chart ?? p?.attachments?.length)
                     ? (
                       <button type="button" className="link" onClick={() => setShowIpr((x) => !x)}>
                         {showIpr ? t('ui.hideIpr') : t('ui.seeIpr')}
@@ -914,6 +1020,15 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
               <div><dt>{t('col.attachments')}</dt><dd>{(p?.attachments ?? []).length || '—'}</dd></div>
             </dl>
 
+            {/* What the dentist said about particular teeth when they sent
+                it back. First thing on the panel after the facts, because
+                it is the whole reason this plan is in draft again.
+            
+                Every round, not just the last one: a plan can go back more
+                than once, and the second send-back is usually about whether
+                the first was acted on. */}
+            <ToothNotes plan={p} />
+
             {/* The records planning is waiting for. On the plan, because
                 this is where the planner notices something is missing. */}
             <RecordRequests caseId={p?.case_id} me={me} />
@@ -925,12 +1040,18 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
                 video was already here; the chart was a status line saying it
                 existed, which tells a dentist about to seal a plan nothing
                 about what is being cut. */}
-            {showIpr && p?.ipr_chart && (
+            {showIpr && (p?.ipr_chart || p?.attachments?.length) && (
               <div className="step mt">
-                <h3>{t('col.ipr')}</h3>
-                <IprChart chart={p.ipr_chart} />
+                <h3>{t('ui.toothChart')}</h3>
+                <IprChart chart={p.ipr_chart} attachments={p.attachments} />
               </div>
             )}
+
+            {/* Two versions side by side. Only drawn once there are two:
+                the first plan on a case has nothing to be compared with,
+                and a compare box with one option in each list is a control
+                that cannot do anything. */}
+            <VersionCompare versions={siblings} pick={compare} onPick={setCompare} />
 
             {mayWork && working && (
               <div className="row">
@@ -1291,15 +1412,383 @@ function SetGeneration({ plan, me, onChanged }) {
   );
 }
 
+/**
+ * Two versions of the same case, side by side, with what changed.
+ *
+ * Gaurav, 08-12-2026, picking this as one of the four worth building:
+ * "dentists see exactly what changed."
+ *
+ * The reason it matters is the second approval. A plan that went back once
+ * comes round again as version 2, and the dentist is asked to seal it on
+ * the strength of reading the whole thing a second time and remembering the
+ * first. In practice that means either reading it properly — which is slow
+ * enough that it does not happen every time — or signing on the assumption
+ * that the planner changed what was asked for. Neither is a record.
+ *
+ * Nothing is computed on the server for this: a version is a row, and the
+ * difference between two rows is arithmetic. Counted rather than stored,
+ * like every other figure in this portal, so there is no second copy to
+ * drift from the plans themselves.
+ */
+function VersionCompare({ versions, pick, onPick }) {
+  // Nothing to compare until there are two.
+  if ((versions ?? []).length < 2) return null;
+
+  const left = versions.find((v) => String(v._id) === String(pick?.left));
+  const right = versions.find((v) => String(v._id) === String(pick?.right));
+
+  const iprOf = (v) => (Array.isArray(v?.ipr_chart) ? v.ipr_chart : [])
+    .filter((x) => x?.between);
+  const attOf = (v) => (v?.attachments ?? []).filter((x) => x?.tooth);
+
+  // One line per thing that is different. A line per thing that is the same
+  // would be a table nobody reads to the end, and the end is where the
+  // change usually is.
+  const rows = [];
+  if (left && right) {
+    // The film either changed or it did not, and there is nothing to print
+    // in two columns about it: a file id means nothing to a person, and the
+    // same words in both cells say less than one sentence does.
+    const sameFilm = left.plan_file_id === right.plan_file_id;
+    if (!sameFilm) rows.push([t('col.setup'), null, t('ui.aDifferentFilm')]);
+    if ((left.upper_count ?? null) !== (right.upper_count ?? null)) {
+      rows.push([t('col.upper'), left.upper_count ?? '—', right.upper_count ?? '—']);
+    }
+    if ((left.lower_count ?? null) !== (right.lower_count ?? null)) {
+      rows.push([t('col.lower'), left.lower_count ?? '—', right.lower_count ?? '—']);
+    }
+
+    // IPR, gap by gap: added, taken off, or changed in amount or stage.
+    const asMap = (list) => new Map(list.map((x) => [x.between, x]));
+    const l = asMap(iprOf(left));
+    const rgt = asMap(iprOf(right));
+    for (const key of new Set([...l.keys(), ...rgt.keys()])) {
+      const a = l.get(key);
+      const b = rgt.get(key);
+      const say = (x) => (x ? `${x.mm}mm · ${t('ui.stage').toLowerCase()} ${x.stage}` : '—');
+      if (say(a) !== say(b)) rows.push([`IPR ${key.replace('-', ' – ')}`, say(a), say(b)]);
+    }
+
+    const attMap = (list) => new Map(list.map((x) => [x.tooth, x]));
+    const la = attMap(attOf(left));
+    const ra = attMap(attOf(right));
+    for (const tooth of new Set([...la.keys(), ...ra.keys()])) {
+      const a = la.get(tooth);
+      const b = ra.get(tooth);
+      const say = (x) => (x ? `${t('ui.stage').toLowerCase()} ${x.stage}` : '—');
+      if (say(a) !== say(b)) {
+        rows.push([`${t('col.attachments')} ${tooth}`, say(a), say(b)]);
+      }
+    }
+  }
+
+  const label = (v) => `${t('ui.version')} ${v.version ?? 1} · ${t(`state.${v.state}`)}`;
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.compareVersions')}</h3>
+      <div className="formrow">
+        <Field label={t('ui.compareThis')} htmlFor="vc-left">
+          <select
+            id="vc-left" value={pick?.left ?? ''}
+            onChange={(e) => onPick({ ...pick, left: e.target.value })}
+          >
+            <option value="">—</option>
+            {versions.map((v) => <option key={v._id} value={v._id}>{label(v)}</option>)}
+          </select>
+        </Field>
+        <Field label={t('ui.withThis')} htmlFor="vc-right">
+          <select
+            id="vc-right" value={pick?.right ?? ''}
+            onChange={(e) => onPick({ ...pick, right: e.target.value })}
+          >
+            <option value="">—</option>
+            {versions.map((v) => <option key={v._id} value={v._id}>{label(v)}</option>)}
+          </select>
+        </Field>
+      </div>
+
+      {left && right && left._id === right._id && (
+        <p className="hint">{t('ui.pickTwoDifferent')}</p>
+      )}
+
+      {left && right && left._id !== right._id && (
+        rows.length === 0
+          ? <p className="hint">{t('ui.nothingChangedBetween')}</p>
+          : (
+            <table className="grid">
+              <thead>
+                <tr>
+                  <th>{t('ui.whatChanged')}</th>
+                  <th>{label(left)}</th>
+                  <th>{label(right)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([what, a, b]) => (
+                  <tr key={what}>
+                    <td>{what}</td>
+                    {a === null
+                      ? <td colSpan={2}><b>{b}</b></td>
+                      : (
+                        <>
+                          <td className="muted">{a}</td>
+                          <td><b>{b}</b></td>
+                        </>
+                      )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+      )}
+    </div>
+  );
+}
+
+/**
+ * What the treating dentist said about particular teeth, on the way back.
+ *
+ * Shown on the chart and listed underneath, every round of it. The chart is
+ * how a planner sees at a glance that the complaint is all in the lower
+ * left; the list is how they read what it actually said.
+ */
+function ToothNotes({ plan }) {
+  const notes = plan?.tooth_notes ?? [];
+  if (!notes.length) return null;
+
+  // Newest round first: that is the one being acted on. An older round stays
+  // visible and labelled, because it is usually what the new one is about.
+  const rounds = [...new Set(notes.map((n) => n.round))].sort((a, b) => b - a);
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.whatTheDentistMarked')}</h3>
+      {rounds.map((round) => {
+        const mine = notes.filter((n) => n.round === round);
+        return (
+          <div key={round} className={round === rounds[0] ? '' : 'muted'}>
+            <h4>{t('ui.sendBackRound')} {round}</h4>
+            <ToothChart
+              marks={{
+                teeth: Object.fromEntries(mine.map((n) => [n.tooth, { badge: '\u2022', title: n.note }])),
+              }}
+            />
+            <ul className="plain-list">
+              {mine.map((n) => (
+                <li key={`${n.tooth}-${n.at}`}><b>{n.tooth}</b> — {n.note}</li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Marking IPR by tapping the gaps between the teeth.
+ *
+ * This replaced a textarea that took raw JSON. A planner typed
+ * `[{"between":"13-12","mm":0.3,"stage":7}]` into a box, and if they typed
+ * it wrong the field kept the text as a string and the chart printed it back
+ * as JSON for the dentist to approve. Gaurav, 08-12-2026, on what it should
+ * be instead: an interface that shows "which are the teeth actually that
+ * planner is really speaking about".
+ *
+ * Tap a gap, say how much and at which stage. Tap a marked gap to change it
+ * or take it off. The numbers are still in a table underneath, because a
+ * drawing is how you find a point and a table is how you check thirty of
+ * them.
+ */
+function IprEditor({ points, onChange }) {
+  const [at, setAt] = useState(null);           // the contact being edited
+  const [mm, setMm] = useState('0.25');
+  const [stage, setStage] = useState('1');
+
+  const marks = {
+    contacts: Object.fromEntries((points ?? []).map((p) => [p.between, { badge: String(p.mm) }])),
+  };
+
+  const pick = (key) => {
+    const had = (points ?? []).find((p) => p.between === key);
+    setAt(key);
+    setMm(had ? String(had.mm) : '0.25');
+    setStage(had ? String(had.stage) : '1');
+  };
+
+  const put = () => {
+    const amount = Number(mm);
+    const st = Number(stage);
+    if (!at || !(amount > 0) || !(st > 0)) return;
+    onChange([
+      ...(points ?? []).filter((p) => p.between !== at),
+      { between: at, mm: amount, stage: st },
+    ].sort((a, b) => a.stage - b.stage || a.between.localeCompare(b.between)));
+    setAt(null);
+  };
+
+  const drop = (key) => onChange((points ?? []).filter((p) => p.between !== key));
+
+  return (
+    <div className="step">
+      <h4>{t('col.ipr')}</h4>
+      <p className="hint">{t('ui.tapAGap')}</p>
+      <ToothChart marks={marks} onContact={pick} selected={{ contact: at }} />
+
+      {at && (
+        <div className="panel">
+          <p><b>{t('ui.betweenTeeth')} {at.replace('-', ' – ')}</b></p>
+          <div className="formrow">
+            <Field label={t('ui.millimetres')} htmlFor="ipr-mm" hint={t('ui.iprSafeRange')}>
+              <input
+                id="ipr-mm" type="number" step="0.05" min="0.1" max="1"
+                value={mm} onChange={(e) => setMm(e.target.value)}
+              />
+            </Field>
+            <Field label={t('ui.stage')} htmlFor="ipr-stage">
+              <input
+                id="ipr-stage" type="number" min="1" max="120"
+                value={stage} onChange={(e) => setStage(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="row mt">
+            <button type="button" onClick={put}>{t('ui.markThisGap')}</button>
+            {(points ?? []).some((p) => p.between === at) && (
+              <button type="button" className="plain" onClick={() => { drop(at); setAt(null); }}>
+                {t('ui.takeItOff')}
+              </button>
+            )}
+            <button type="button" className="plain" onClick={() => setAt(null)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(points ?? []).length > 0 && (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>{t('ui.stage')}</th>
+              <th>{t('ui.betweenTeeth')}</th>
+              <th className="num">{t('ui.millimetres')}</th>
+              <th aria-label={t('ui.actions')} />
+            </tr>
+          </thead>
+          <tbody>
+            {points.map((p) => (
+              <tr key={p.between}>
+                <td>{p.stage}</td>
+                <td>{p.between.replace('-', ' – ')}</td>
+                <td className="num">{p.mm}</td>
+                <td>
+                  <button type="button" className="plain" onClick={() => drop(p.between)}>
+                    {t('ui.takeItOff')}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The attachment map: which teeth get one, and at which stage.
+ *
+ * The same drawing as the IPR chart, tapped on the teeth instead of between
+ * them — which is the reason it was cheap enough to be worth building, and
+ * the reason it cannot disagree with the IPR chart about which side of the
+ * page is the patient's right.
+ */
+function AttachmentEditor({ rows, onChange }) {
+  const [at, setAt] = useState(null);
+  const [stage, setStage] = useState('1');
+
+  const marks = {
+    teeth: Object.fromEntries((rows ?? []).map((a) => [a.tooth, { badge: String(a.stage) }])),
+  };
+
+  const pick = (tooth) => {
+    const had = (rows ?? []).find((a) => a.tooth === tooth);
+    setAt(tooth);
+    setStage(had ? String(had.stage) : '1');
+  };
+
+  const put = () => {
+    const st = Number(stage);
+    if (!at || !(st > 0)) return;
+    onChange([
+      ...(rows ?? []).filter((a) => a.tooth !== at),
+      { tooth: at, stage: st },
+    ].sort((a, b) => a.stage - b.stage || a.tooth.localeCompare(b.tooth)));
+    setAt(null);
+  };
+
+  const drop = (tooth) => onChange((rows ?? []).filter((a) => a.tooth !== tooth));
+
+  return (
+    <div className="step">
+      <h4>{t('col.attachments')}</h4>
+      <p className="hint">{t('ui.tapATooth')}</p>
+      <ToothChart marks={marks} onTooth={pick} selected={{ tooth: at }} />
+
+      {at && (
+        <div className="panel">
+          <p><b>{t('ui.tooth')} {at}</b></p>
+          <Field label={t('ui.stage')} htmlFor="att-stage">
+            <input
+              id="att-stage" type="number" min="1" max="120"
+              value={stage} onChange={(e) => setStage(e.target.value)}
+            />
+          </Field>
+          <div className="row mt">
+            <button type="button" onClick={put}>{t('ui.bondHere')}</button>
+            {(rows ?? []).some((a) => a.tooth === at) && (
+              <button type="button" className="plain" onClick={() => { drop(at); setAt(null); }}>
+                {t('ui.takeItOff')}
+              </button>
+            )}
+            <button type="button" className="plain" onClick={() => setAt(null)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The setup, the chart, the staging and the counts. */
 function EditPlan({ plan, busy, onSave, onCancel }) {
   const [form, setForm] = useState({
 
     upper_count: plan?.upper_count ?? '',
     lower_count: plan?.lower_count ?? '',
-    ipr: plan?.ipr_chart ? JSON.stringify(plan.ipr_chart) : '',
     staging: plan?.staging ? JSON.stringify(plan.staging) : '',
   });
+  // The chart's own two lists, kept beside the form rather than in it: they
+  // are arrays of objects, and the form's `set` helper reads `e.target.value`
+  // off an event, which a tap on a tooth does not have.
+  //
+  // A plan made before the chart existed can hold whatever the old JSON
+  // textarea accepted, so anything that is not a list of points is dropped
+  // rather than shown as marks on teeth it cannot name. Nothing is lost that
+  // a person could read: the old value is still on the record until saved.
+  const [ipr, setIpr] = useState(
+    Array.isArray(plan?.ipr_chart)
+      ? plan.ipr_chart.filter((p) => p?.between && p?.mm != null && p?.stage != null)
+      : [],
+  );
+  const [atts, setAtts] = useState(
+    Array.isArray(plan?.attachments)
+      ? plan.attachments.filter((a) => a?.tooth && a?.stage != null)
+      : [],
+  );
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const asJson = (text) => {
@@ -1317,7 +1806,8 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
 
           upper_count: form.upper_count === '' ? null : Number(form.upper_count),
           lower_count: form.lower_count === '' ? null : Number(form.lower_count),
-          ipr_chart: asJson(form.ipr),
+          ipr_chart: ipr,
+          attachments: atts,
           staging: asJson(form.staging),
         });
       }}
@@ -1332,9 +1822,8 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
       </div>
       <p className="hint">{t('ui.traysAreApproved')}</p>
 
-      <Field label={t('col.ipr')} htmlFor="pl-ipr" hint={t('ui.iprHint')}>
-        <textarea id="pl-ipr" rows={3} value={form.ipr} onChange={set('ipr')} />
-      </Field>
+      <IprEditor points={ipr} onChange={setIpr} />
+      <AttachmentEditor rows={atts} onChange={setAtts} />
 
       <Field label={t('col.staging')} htmlFor="pl-staging" hint={t('ui.stagingHint')}>
         <textarea id="pl-staging" rows={3} value={form.staging} onChange={set('staging')} />
@@ -1515,6 +2004,26 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
   const [note, setNote] = useState('');
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [checks, setChecks] = useState({});
+  // Which teeth the dentist has written a note against, when sending back.
+  const [toothNotes, setToothNotes] = useState({});
+  const [atTooth, setAtTooth] = useState(null);
+  const [toothText, setToothText] = useState('');
+
+  /*
+   * The checklist, and which of it this plan needs.
+   *
+   * The same rule as the server's guard, written here so the button can be
+   * disabled with the reason beside it rather than pressed and refused. The
+   * server is still the authority: this only decides what the screen says.
+   */
+  const CHECKS = [
+    ['film_watched', true],
+    ['ipr_reviewed', (plan?.ipr_chart ?? []).length > 0],
+    ['attachments_reviewed', (plan?.attachments ?? []).length > 0],
+    ['patient_shown', false],
+  ];
+  const missing = CHECKS.filter(([k, needed]) => needed && checks[k] !== true).map(([k]) => k);
 
   const act = async (fn, message) => {
     setBusy(true);
@@ -1555,10 +2064,10 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
           enamel it proposes to cut are all here now, above the signing. */}
       <PlanFilm plan={plan} />
 
-      {plan?.ipr_chart && (
+      {(plan?.ipr_chart || plan?.attachments?.length) && (
         <div className="step mt">
-          <h3>{t('col.ipr')}</h3>
-          <IprChart chart={plan.ipr_chart} />
+          <h3>{t('ui.toothChart')}</h3>
+          <IprChart chart={plan.ipr_chart} attachments={plan.attachments} />
         </div>
       )}
 
@@ -1594,6 +2103,37 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
               <input id="ap-reg" value={registration} onChange={(e) => setRegistration(e.target.value)} />
             </Field>
 
+            {/* What they looked at before signing.
+            
+                Gaurav, 08-12-2026, agreeing this list: "it strengthens the
+                medicolegal record." The server asks for the same ticks, and
+                only the ones that apply to this plan — a plan with no
+                attachments has nothing to review, and a tick demanded where
+                there is nothing to check is a tick that gets given without
+                reading, which turns "I did not check that" into a signed
+                statement that they did.
+            
+                `patient_shown` is recorded either way and gates nothing, for
+                the same reason: whether the patient has seen the plan is a
+                fact that can be false. */}
+            <fieldset className="plain">
+              <legend>{t('ui.beforeYouSeal')}</legend>
+              {CHECKS.map(([key, needed]) => (
+                <div className="field check" key={key}>
+                  <label htmlFor={`ap-${key}`}>
+                    <input
+                      id={`ap-${key}`}
+                      type="checkbox"
+                      checked={checks[key] === true}
+                      onChange={(e) => setChecks({ ...checks, [key]: e.target.checked })}
+                    />
+                    {' '}{t(`check.${key}`)}
+                    {!needed && <span className="muted"> · {t('ui.optional')}</span>}
+                  </label>
+                </div>
+              ))}
+            </fieldset>
+
             <div className="field check">
               <label htmlFor="ap-confirm">
                 <input
@@ -1609,17 +2149,25 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
             <div className="row">
               <button
                 type="button"
-                disabled={busy || !confirmed}
+                /* A control the server would refuse is disabled with the
+                   reason beside it, not left to be pressed. */
+                disabled={busy || !confirmed || missing.length > 0}
                 onClick={() => act(
                   () => post(`/plans/${plan._id}/approve`, {
                     password_reentered: true,
                     approver_registration: registration.trim() || null,
+                    checks,
                   }),
                   t('ui.approvedAndSealed'),
                 )}
               >
                 {t('ui.approveAndSeal')}
               </button>
+              {missing.length > 0 && (
+                <span className="hint">
+                  {t('ui.stillToConfirm')} {missing.map((k) => t(`check.${k}`)).join(' · ')}
+                </span>
+              )}
             </div>
           </div>
 
@@ -1629,6 +2177,73 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
             <Field label={t('ui.whatToChange')} htmlFor="ap-note">
               <input id="ap-note" value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
+
+            {/* And which teeth.
+            
+                Gaurav, 08-12-2026: "the dentist taps a tooth and leaves a
+                note when sending a plan back, so the planner knows exactly
+                what to change." It saves the most back-and-forth of anything
+                on this screen, because "please revise the lower arch" and
+                "do not move 33" are the same sentence to a planner reading
+                it cold a day later. */}
+            <p className="hint">{t('ui.tapATeethToNote')}</p>
+            <ToothChart
+              marks={{
+                teeth: Object.fromEntries(
+                  Object.entries(toothNotes).map(([tooth, text]) => [tooth, { badge: '•', title: text }]),
+                ),
+              }}
+              onTooth={(tooth) => { setAtTooth(tooth); setToothText(toothNotes[tooth] ?? ''); }}
+              selected={{ tooth: atTooth }}
+            />
+
+            {atTooth && (
+              <div className="panel">
+                <Field label={`${t('ui.tooth')} ${atTooth}`} htmlFor="ap-tooth-note">
+                  <input
+                    id="ap-tooth-note" maxLength={500}
+                    value={toothText} onChange={(e) => setToothText(e.target.value)}
+                  />
+                </Field>
+                <div className="row mt">
+                  <button
+                    type="button"
+                    disabled={!toothText.trim()}
+                    onClick={() => {
+                      setToothNotes({ ...toothNotes, [atTooth]: toothText.trim() });
+                      setAtTooth(null);
+                    }}
+                  >
+                    {t('ui.noteThisTooth')}
+                  </button>
+                  {toothNotes[atTooth] && (
+                    <button
+                      type="button" className="plain"
+                      onClick={() => {
+                        const left = { ...toothNotes };
+                        delete left[atTooth];
+                        setToothNotes(left);
+                        setAtTooth(null);
+                      }}
+                    >
+                      {t('ui.takeItOff')}
+                    </button>
+                  )}
+                  <button type="button" className="plain" onClick={() => setAtTooth(null)}>
+                    {t('ui.cancel')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {Object.keys(toothNotes).length > 0 && (
+              <ul className="plain-list">
+                {Object.entries(toothNotes).map(([tooth, text]) => (
+                  <li key={tooth}><b>{tooth}</b> — {text}</li>
+                ))}
+              </ul>
+            )}
+
             <div className="row">
               <button
                 type="button"
@@ -1636,7 +2251,9 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
                 disabled={busy || note.trim().length < 5}
                 onClick={() => act(
                   () => post(`/plans/${plan._id}/state`, {
-                    to: 'draft', reason: note.trim(),
+                    to: 'draft',
+                    reason: note.trim(),
+                    tooth_notes: Object.entries(toothNotes).map(([tooth, text]) => ({ tooth, note: text })),
                   }),
                   t('ui.sentBack'),
                 )}

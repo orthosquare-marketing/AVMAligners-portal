@@ -1345,6 +1345,28 @@ const plans = await add(ALL_RECORDS.Plan, planned.map((c, i) => {
     plan_file_id: `f-plan-${c.ref}`,
     upper_count: 14 + (i % 10),
     lower_count: 12 + (i % 8),
+    /*
+     * The IPR chart and the attachment map, in the shape the chart draws.
+     *
+     * Added 08-12-2026 with the tooth chart. The sample data is the only
+     * thing that builds every record type against real mongoose validation,
+     * so a new shape that nothing writes here is a new shape nothing checks:
+     * the plan would have validated on an empty array for the life of the
+     * demo and failed the first time a planner marked a gap.
+     *
+     * Not every plan: a plan with nothing to cut is the ordinary case, and a
+     * demo where every plan takes enamel teaches the wrong thing about what
+     * these screens usually look like.
+     */
+    ipr_chart: i % 3 === 0
+      ? [
+        { between: '13-12', mm: 0.2, stage: 4 + (i % 3) },
+        { between: '31-32', mm: 0.3, stage: 7 + (i % 4) },
+      ]
+      : [],
+    attachments: i % 4 === 0
+      ? [{ tooth: '13', stage: 4, note: null }, { tooth: '23', stage: 4, note: null }]
+      : [],
     approval_id: null,            // filled below, from the register row
     approved_by: sealed ? whoIs('dentist', 'demo-dentist') : null,
     approved_at: sealed ? at : null,
@@ -1377,6 +1399,21 @@ for (const plan of sealedPlans) {
     upper_count: plan.upper_count ?? 14,
     lower_count: plan.lower_count ?? 12,
     password_reentered: true,
+    /*
+     * What the dentist confirmed before sealing, added 08-12-2026.
+     *
+     * Written here to match what the real route writes: the two conditional
+     * ticks are true only where this plan actually has IPR or attachments on
+     * it, and `patient_shown` is recorded either way. A demo row with every
+     * box ticked regardless would be the one shape the live route can never
+     * produce, and it is the shape an auditor would read first.
+     */
+    checks: {
+      film_watched: true,
+      ipr_reviewed: (plan.ipr_chart ?? []).length > 0,
+      attachments_reviewed: (plan.attachments ?? []).length > 0,
+      patient_shown: true,
+    },
     actor_id: MARK,
     actor_role: 'dentist',
     actor_name: 'Dr. A (demo)',
