@@ -24,7 +24,7 @@ import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import {
   OCCLUSAL_CLASSES, IPR_INTENTS, ATTACHMENT_INTENTS, MIDLINE_INTENTS,
-  VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES,
+  VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES, runGuards, LIFECYCLES,
 } from '@avm/core';
 import {
   AskLine, Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
@@ -54,6 +54,10 @@ const MOVES = {
 };
 
 const CANCELLABLE = ['created', 'records_complete', 'in_planning'];
+
+// The guards this screen can answer for itself: both read nothing but the
+// case and how many records are on it, and the case panel holds both.
+const ANSWERABLE_HERE = ['records_present', 'prescription_present'];
 
 // What a case's drawer can hold, and the accept attribute each needs.
 const CASE_FILES = [
@@ -300,18 +304,7 @@ function NewCase({ me, onDone, onCancel }) {
       // as text it fails validation before the consent rule is ever reached,
       // so the person is told "some of that is not right" when the real
       // answer was "consent has not been recorded".
-      const patientBody = newPatient && {
-        patient_code: newPatient.patient_code.trim(),
-        patient_name: newPatient.patient_name.trim(),
-        ...(newPatient.date_of_birth ? { date_of_birth: newPatient.date_of_birth } : {}),
-        ...(newPatient.sex ? { sex: newPatient.sex } : {}),
-        guardian_name: newPatient.guardian_name?.trim() || null,
-        guardian_relationship: newPatient.guardian_relationship?.trim() || null,
-        guardian_contact: newPatient.guardian_contact?.trim() || null,
-        consent: Boolean(newPatient.consent),
-        ...(newPatient.consent_method ? { consent_method: newPatient.consent_method } : {}),
-      };
-      const p = patientId || (await post('/patients', patientBody))._id;
+      const p = patientId || (await post('/patients', patientBody(newPatient)))._id;
 
       // The dentist comes from the signed-in chair, not from this form:
       // a dentist works through exactly one partner, and asking them to
@@ -358,11 +351,7 @@ function NewCase({ me, onDone, onCancel }) {
             onChange={(e) => {
               if (e.target.value === 'new') {
                 setPatientId('');
-                setNewPatient({
-                  patient_code: '', patient_name: '', date_of_birth: '', sex: '',
-                  guardian_name: '', guardian_relationship: '', guardian_contact: '',
-                  consent: false, consent_method: '',
-                });
+                setNewPatient({ ...BLANK_PATIENT });
               } else { setNewPatient(null); setPatientId(e.target.value); }
             }}
           >
@@ -581,7 +570,34 @@ export const ageFrom = (dob) => {
 };
 
 /** A patient who is not on file yet. Consent and the guardian are the point. */
-function NewPatientFields({ value, lists, onChange }) {
+/** A blank patient, so the new-case form and the patients screen agree. */
+export const BLANK_PATIENT = {
+  patient_code: '', patient_name: '', date_of_birth: '', sex: '',
+  guardian_name: '', guardian_relationship: '', guardian_contact: '',
+  consent: false, consent_method: '',
+};
+
+/**
+ * What the patients route wants, from what the fields collected.
+ *
+ * Written once and shared, because the API refuses a patient on four
+ * separate grounds — consent, how consent was given, a guardian's name and a
+ * way to reach them — and a second copy of this mapping is a second place
+ * for one of those to be dropped.
+ */
+export const patientBody = (v) => ({
+  patient_code: v.patient_code.trim(),
+  patient_name: v.patient_name.trim(),
+  ...(v.date_of_birth ? { date_of_birth: v.date_of_birth } : {}),
+  ...(v.sex ? { sex: v.sex } : {}),
+  guardian_name: v.guardian_name?.trim() || null,
+  guardian_relationship: v.guardian_relationship?.trim() || null,
+  guardian_contact: v.guardian_contact?.trim() || null,
+  consent: Boolean(v.consent),
+  ...(v.consent_method ? { consent_method: v.consent_method } : {}),
+});
+
+export function NewPatientFields({ value, lists, onChange }) {
   // From the birthday, not from a number somebody typed. Treatment runs
   // eighteen months: an age typed on the first day is wrong for most of it.
   const age = ageFrom(value.date_of_birth);
@@ -667,7 +683,7 @@ function NewPatientFields({ value, lists, onChange }) {
  * 512 MB database and "upload failed" after two minutes of a video is the
  * worst possible way to learn there was no room.
  */
-function CaseFiles({ caseId, role, onChanged }) {
+function CaseFiles({ caseId, role, onChanged, onCount }) {
   const [rows, setRows] = useState(null);
   const [room, setRoom] = useState(null);
   const [kind, setKind] = useState('record');
@@ -682,8 +698,15 @@ function CaseFiles({ caseId, role, onChanged }) {
         get(`/files?case_id=${encodeURIComponent(caseId)}&limit=100`),
         get('/files/capacity'),
       ]);
-      setRows(list.rows ?? []);
+      const got = list.rows ?? [];
+      setRows(got);
       setRoom(capacity);
+      // What the server's own guard counts: the clinical records on the
+      // case, a swept file no longer among them. Counted from the rows that
+      // are here rather than kept as a number on the case, which is the rule
+      // this portal holds to everywhere else.
+      onCount?.(got.filter((f) => ['record', 'scan', 'video'].includes(f.kind)
+        && f.state !== 'expired').length);
     } catch (err) {
       setRefusal(err.message);
     }
@@ -1111,6 +1134,11 @@ function CaseTimeline({ caseRef, onShowRecords }) {
 function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   const [c, setC] = useState(theCase);
   const [refusal, setRefusal] = useState(null);
+  // How many records are on the case, reported by the drawer below. The move
+  // to `records_complete` turns on it, and before 07-12-2026 the button was
+  // live on an empty case: the panel said in words that it could not be
+  // marked complete, and offered the button anyway, which answered 409.
+  const [recordCount, setRecordCount] = useState(null);
   const [busy, setBusy] = useState(false);
   // Cancelling a case needs a reason, asked on the page (07-12-2026).
   const [cancelling, setCancelling] = useState(false);
@@ -1121,6 +1149,29 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   useEffect(() => { setC(theCase); }, [theCase?._id]);
 
   const moves = (MOVES[c?.state] ?? []).filter((m) => m.roles.includes(role));
+
+  /**
+   * Why this move would be refused, in the server's own words, or null.
+   *
+   * The guard names are read off the lifecycle rather than written down
+   * here, so the screen cannot drift from what the server will actually run
+   * — a second copy of that list is a second place for it to go stale.
+   *
+   * It only answers for guards that read the case and the number of records,
+   * because that is all this panel holds. The rest of the lifecycle turns on
+   * a plan's approval, a quality result or a partner's credit, and a guessed
+   * reason beside a live button is worse than no reason at all: where a move
+   * needs one of those, nothing is claimed and the button stays as it was.
+   */
+  const blocking = (m) => {
+    if (recordCount === null) return null;
+    const needs = (LIFECYCLES.case?.moves ?? [])
+      .filter((x) => x.to === m.to && (x.from ?? []).includes(c?.state))
+      .flatMap((x) => x.needs ?? []);
+    if (!needs.length || !needs.every((n) => ANSWERABLE_HERE.includes(n))) return null;
+    const r = runGuards(needs, c, { record_count: recordCount });
+    return r.ok ? null : r.reason;
+  };
   const mayCancel = CANCELLABLE.includes(c?.state)
     && ['dentist', 'admin', 'super_admin'].includes(role);
 
@@ -1208,7 +1259,17 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
       />
 
       <div ref={records}>
-        <CaseFiles caseId={c?._id} role={role} onChanged={onChanged} />
+        <CaseFiles
+          caseId={c?._id}
+          role={role}
+          onChanged={onChanged}
+          onCount={(n) => {
+            setRecordCount(n);
+            // A refusal that has been answered is noise: the dentist was told
+            // there were no records, uploaded one, and the line stayed up.
+            if (n > 0) setRefusal(null);
+          }}
+        />
       </div>
 
       <ReleaseSets theCase={c} role={role} me={me} onChanged={onChanged} />
@@ -1224,19 +1285,26 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
         {moves.length > 0
           && (
             <div className="row">
-              {moves.map((m) => (
-                <button
-                  key={m.to}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => act(
-                    () => post(`/cases/${c.ref}/state`, { to: m.to }),
-                    t('ui.caseMoved'),
-                  )}
-                >
-                  {t(m.word)}
-                </button>
-              ))}
+              {moves.map((m) => {
+                const why = blocking(m);
+                return (
+                  <React.Fragment key={m.to}>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(why)}
+                      onClick={() => act(
+                        () => post(`/cases/${c.ref}/state`, { to: m.to }),
+                        t('ui.caseMoved'),
+                      )}
+                    >
+                      {t(m.word)}
+                    </button>
+                    {/* Beside the control, not in a tooltip: on a phone there
+                        is no mouse to find a tooltip with. */}
+                    {why && <span className="hint">{why}</span>}
+                  </React.Fragment>
+                );
+              })}
             </div>
           )}
 

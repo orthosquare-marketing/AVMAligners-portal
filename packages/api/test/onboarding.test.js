@@ -1061,3 +1061,45 @@ test('but never two of a kind', async () => {
   assert.equal(status, 400, JSON.stringify(body));
   assert.match(JSON.stringify(body), /already trades as a oem|One of each/i);
 });
+
+// The chain Gaurav set out is partner → dentist → patient → case, and until
+// 07-12-2026 the only way to register a patient was from inside the new-case
+// form: a dentist with a patient but no case yet had nowhere to put them. The
+// route always took one on its own — it is written for exactly this, taking
+// the chair from the login rather than asking — so this holds the half the
+// screen now uses.
+test('a dentist registers a patient on their own chair, naming no dentist', async () => {
+  const { app } = seed();
+  const r = await call(app, 'POST', '/api/patients', {
+    as: 'dentist',
+    body: {
+      patient_code: 'CO-021', patient_name: 'Sample Patient K',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  // On their chair, not on a chair they typed: nothing in that body named a
+  // dentist at all.
+  const mine = await call(app, 'GET', '/api/patients?limit=50', { as: 'dentist' });
+  const made = mine.body.rows.find((p) => p.patient_code === 'CO-021');
+  assert.ok(made, 'the dentist cannot see the patient they just registered');
+  assert.ok(made.consent_at, 'consent was not recorded on a patient that was created');
+});
+
+test('and consent is a record, not a tick', async () => {
+  const { app } = seed();
+  const noMethod = await call(app, 'POST', '/api/patients', {
+    as: 'dentist',
+    body: { patient_code: 'CO-022', patient_name: 'Sample Patient L', consent: true },
+  });
+  assert.equal(noMethod.status, 400);
+  assert.match(noMethod.body.error, /how consent was given/i);
+
+  const none = await call(app, 'POST', '/api/patients', {
+    as: 'dentist',
+    body: { patient_code: 'CO-023', patient_name: 'Sample Patient M' },
+  });
+  assert.equal(none.status, 400);
+  assert.match(none.body.error, /consent/i);
+});
