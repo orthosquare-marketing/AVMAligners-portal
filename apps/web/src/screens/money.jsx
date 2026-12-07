@@ -482,6 +482,8 @@ export function Invoices({ me }) {
   const [note, setNote] = useState(null);
 
   const role = me?.me?.role;
+  // A channel partner's list is all their own, so it says whose nowhere.
+  const mine = role === 'partner';
   const held = me?.menu?.find((m) => m.key === 'M22')?.level ?? 0;
   const mayRaise = held >= 2;
 
@@ -522,18 +524,47 @@ export function Invoices({ me }) {
       )}
 
       <div className="mt">
+        {/* Whose invoice it is, and when it is due — both already in the
+          * answer and neither on the screen until 07-12-2026. An accountant
+          * looking at "INV-2026-0441 · ₹4,13,000 · Raised" could not tell
+          * who owed it without opening it, which is the first thing they
+          * need and the last thing the row said. A partner's own list
+          * leaves the column out: it is all theirs. */}
         <Table head={[
-          { label: 'Invoice' }, { label: 'Aligners', num: true }, { label: 'Raised' },
+          { label: 'Invoice' },
+          ...(mine ? [] : [{ label: 'Channel partner' }]),
+          { label: 'Aligners', num: true }, { label: 'Raised' }, { label: 'Due' },
           { label: 'Total' }, { label: 'Outstanding' }, { label: 'State' }, { label: 'Action' },
         ]}>
           {rows?.map((i) => (
             <tr key={i._id}>
               <td className="ref">{i.ref}</td>
+              {!mine && <td>{i.partner?.name ?? '—'}</td>}
               {/* Not a case. An invoice is for a block of aligners bought
                   against the account, which is the only thing we sell —
                   this column read CASE and showed a dash on every row. */}
               <td className="num">{i.aligners ?? '—'}</td>
               <td>{i.created_at ? formatDate(i.created_at) : '—'}</td>
+              {/* Late is said in words beside the date, not left to be
+                * worked out from it. */}
+              <td>
+                {i.due_date
+                  ? (
+                    <>
+                      {formatDate(i.due_date)}
+                      {owed(i) > 0 && new Date(i.due_date) < new Date()
+                        && <b className="late"> · {t('ui.late')}</b>}
+                    </>
+                  )
+                  : (
+                    /* Not missing: deliberate. An invoice gets a due date
+                     * only once payment terms are agreed for the account,
+                     * and nobody has agreed any — so a dash here reads as a
+                     * gap in the data when it is a decision nobody has
+                     * taken. Until somebody does, nothing can be overdue. */
+                    <span className="muted">{t('ui.termsNotAgreed')}</span>
+                  )}
+              </td>
               <td className="num">{formatMoney(i.total_paise)}</td>
               <td className="num">
                 {owed(i) > 0

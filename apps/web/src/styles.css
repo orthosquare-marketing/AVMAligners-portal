@@ -1776,3 +1776,8 @@ button.link:hover { text-decoration: underline; background: var(--indigo-pale); 
   margin: 2px 0 0 calc(2.2ch + 12px);
 }
 .card.waiting .refs button.link { font-size: 12px; padding: 2px 4px; }
+
+/* An invoice past its due date, said in words beside the date rather than
+   left to be worked out from it. Red on its own is not a word, and somebody
+   reading a list of twenty rows should not have to compare dates. */
+.late { color: var(--red); }
