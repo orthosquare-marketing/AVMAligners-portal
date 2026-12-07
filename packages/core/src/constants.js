@@ -245,8 +245,22 @@ export const NOT_IN_MENU = {
   // Logistics is narrower still. They hand parcels to a courier and chase
   // them; they have no reason to look at a case's records, let alone a
   // machine's calibration.
-  dispatch:        ['M04', 'M27', 'M11', 'M13', 'M14', 'M15', 'M16', 'M17', 'M25'],
-  logistics:       ['M04', 'M27', 'M10', 'M11', 'M13', 'M14', 'M15'],
+  dispatch:        ['M04', 'M27', 'M11', 'M13', 'M14', 'M15', 'M16', 'M17', 'M25', 'M30'],
+  logistics:       ['M04', 'M27', 'M10', 'M11', 'M13', 'M14', 'M15', 'M30'],
+
+  // The factory floor (M30) is the factory head's board and the production
+  // head's, plus Admin, Management and the program head who coordinates with
+  // them. Everybody else on this list is kept off it for one of two reasons.
+  //
+  // Purchase, Inventory, the Operator and Quality hold Read on production but
+  // no scope reaching a case, so the board would draw itself with every row
+  // missing — a screen that opens, says nothing and reports success, which is
+  // worse than no screen. Dispatch and Logistics do reach a case, but their
+  // own queues are the boxes and the consignments; a factory board is the
+  // same nine screens they were trimmed of on 07-12-2026, wearing one coat.
+  purchase:        ['M30'],
+  inventory:       ['M30'],
+  operator:        ['M30'],
 
   // Accounts also had the consignment list, which is the courier's business
   // and not the ledger's.
@@ -290,7 +304,7 @@ export const NOT_IN_MENU = {
   // Batches, machines and calibration stay, because a result is written
   // against a batch and a machine out of calibration is the commonest
   // reason a batch is refused.
-  quality:         ['M13', 'M20', 'M21'],
+  quality:         ['M13', 'M20', 'M21', 'M30'],
 
   // Nothing for the channel partner here, and the note further down says
   // why: `partner: ['M12']` was tried on 06-12-2026 and taken back out,
@@ -509,7 +523,7 @@ export const MODULE_COLLECTION = {
   M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
   M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
   M26: 'aligner_credit', M27: 'patients', M28: 'offers',
-  M29: 'lead_sources',
+  M29: 'lead_sources', M30: 'cases',
 };
 
 export const MODULES = [
@@ -578,6 +592,12 @@ export const MODULES = [
   // where Marketing issues a key per source and sees what each one has
   // brought in.
   { key: 'M29', name: 'Lead sources',             area: 'sales',      phase: 1, built: true  },
+  // The factory head's own screen, added 07-12-2026. He ran six departments
+  // off six screens and did the join in his head; this is one row per case
+  // in the factory, each department's stage counted from its own rows, and
+  // the seven-day clock read off the audit trail. It reads; it never moves
+  // anything.
+  { key: 'M30', name: 'Factory floor',            area: 'production', phase: 3, built: true  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1570,6 +1590,11 @@ export const SETTINGS = {
   scan_flag_days: 166,
   scan_archive_days: 30,
   ticket_reopen_days: 7,
+  // The factory's promise: seven days from the partner's release to the box
+  // leaving. Said in the call of 07-12-2026 and held here rather than in the
+  // floor screen, because the number is a commitment and both the board that
+  // flags late work and anybody who quotes a date must read the same one.
+  factory_days: 7,
   approval_needs_password: true,
   // Leegality charges per document on the basic plan. Decided 05-12-2026:
   // the channel partner bears it, at empanelment, and pays through a

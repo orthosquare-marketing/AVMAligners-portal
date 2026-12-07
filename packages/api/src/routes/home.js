@@ -31,7 +31,7 @@
 import { Router } from 'express';
 
 import {
-  can, scopedQuery, isDenied, levelFor, LEAD_SOURCES, TURNS, waitingFor,
+  can, scopedQuery, isDenied, levelFor, LEAD_SOURCES, TURNS, waitingFor, SETTINGS,
 } from '@avm/core';
 
 /**
@@ -539,6 +539,46 @@ export function homeRoutes() {
             && c.updated_at >= range.from && c.updated_at <= range.to).length,
         });
         charts.push({ key: 'consignmentsByState', kind: 'bar', rows: byField(consignments, 'state'), labels: 'state' });
+      }
+
+      // ---- the factory floor ---------------------------------------------
+      //
+      // Added 07-12-2026 with M30. The factory head's home said how many
+      // batches were running and nothing about whether the factory was
+      // keeping its promise, which is the one number he is asked for. Both
+      // figures are counted off the cases themselves, and the clock is read
+      // from when each was released — so a case that has moved on since does
+      // not look newer than it is.
+      const inFactory = await rowsOf('cases', { state: { $in: ['released', 'in_production'] } });
+      if (inFactory && mayRead('production') && hasScreen('M30')) {
+        now.push({ key: 'casesInFactory', value: inFactory.length });
+
+        const releases = (await rowsOf('audit_events', { entity: 'case', after: 'released' },
+          { limit: 4000 })) ?? [];
+        const releasedOn = new Map();
+        for (const e of releases) {
+          const at = e.at ?? e.created_at;
+          if (!at) continue;
+          const had = releasedOn.get(e.entity_ref);
+          if (!had || new Date(at) < new Date(had)) releasedOn.set(e.entity_ref, at);
+        }
+        const day = 24 * 60 * 60 * 1000;
+        const overdue = inFactory.filter((c) => {
+          // The audit trail first, for every state. A case sitting in
+          // `released` usually carries `state_changed_at` saying exactly
+          // when — but not always: anything seeded, imported or moved before
+          // that field existed has none, and reading it first made those
+          // cases ageless. The board said nothing was late while the turn
+          // list beside it said one case was twenty days old.
+          const took = releasedOn.get(String(c.ref))
+            ?? c.state_changed_at ?? c.updated_at ?? c.created_at;
+          if (!took) return false;
+          return Math.floor((Date.now() - new Date(took)) / day) > SETTINGS.factory_days;
+        });
+        now.push({ key: 'casesPastFactoryDays', value: overdue.length, tone: 'warn' });
+        if (overdue.length) {
+          waiting.push({ key: 'casesPastFactoryDays', count: overdue.length, module: 'M30' });
+        }
       }
 
       // ---- leads ---------------------------------------------------------

@@ -135,6 +135,21 @@ for (const [scheme, w, h] of PLAN) {
         if (/Failed to load resource/.test(text) && /\b(40[0-9]|41[0-9]|429|503)\b/.test(text)) return;
         seen.push(`CONSOLE ${text}`);
       });
+      // The one 404 that is always a fault: a screen asking for a path the
+      // portal does not serve. A refused record and a wrong URL both answer
+      // 404 and both read the same in the console, which is how the factory
+      // floor shipped asking for '/api/api/factory-floor' — drawing itself
+      // empty, throwing nothing, and passing this walk. The bodies differ,
+      // and the body is the only place they do.
+      page.on('response', async (res) => {
+        if (res.status() !== 404) return;
+        try {
+          const body = await res.text();
+          if (/No such endpoint/.test(body)) {
+            seen.push(`NO SUCH ENDPOINT ${new URL(res.url()).pathname}`);
+          }
+        } catch { /* a navigation can discard the body; nothing to judge then */ }
+      });
       try {
         await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
         await page.fill('#email', u.email);

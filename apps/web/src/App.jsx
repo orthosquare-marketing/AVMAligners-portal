@@ -30,7 +30,7 @@ import { Partners, Onboarding } from './screens/partners.jsx';
 import { Plans, Approval } from './screens/plans.jsx';
 import { Cases } from './screens/cases.jsx';
 import { Dentists, Patients } from './screens/people.jsx';
-import { PrintOrders, Batches, Machines } from './screens/production.jsx';
+import { PrintOrders, Batches, Machines, FactoryFloor } from './screens/production.jsx';
 import { QualityCheck, NonConformance, Documents } from './screens/quality.jsx';
 import { Stock, Purchase } from './screens/stock.jsx';
 import { Boxes, Consignments } from './screens/dispatch.jsx';
@@ -69,6 +69,7 @@ const BUILT = {
   M10: (me, nav) => <Cases me={me} {...nav} />,
   M11: (me, nav) => <Plans me={me} {...nav} />,
   M12: (me, nav) => <Approval me={me} {...nav} />,
+  M30: (me, nav) => <FactoryFloor me={me} {...nav} />,
   M13: (me, nav) => <PrintOrders me={me} {...nav} />,
   M14: (me, nav) => <Batches me={me} {...nav} />,
   M15: (me, nav) => <Machines me={me} {...nav} />,

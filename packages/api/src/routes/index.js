@@ -25,6 +25,7 @@ import { fileRoutes } from './files.js';
 import { planRoutes } from './plans.js';
 import { priceListRoutes, offerRoutes, leadRoutes, territoryRoutes } from './commercial.js';
 import { leadSourceRoutes, intakeRoutes } from './intake.js';
+import { factoryFloorRoutes } from './factory.js';
 import { printOrderRoutes, batchRoutes, machineRoutes } from './production.js';
 import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './quality.js';
 import { lotRoutes, stockItemRoutes, purchaseRoutes } from './stock.js';
@@ -62,6 +63,7 @@ export function mountRoutes(app, { session = {} } = {}) {
   app.use('/api/offers', offerRoutes());
   app.use('/api/leads', leadRoutes());
   app.use('/api/lead-sources', leadSourceRoutes());
+  app.use('/api/factory-floor', factoryFloorRoutes());
   // The one address an outsider calls. Mounted beside the rest rather than
   // inside them: it carries no session, no menu and no scope, and the less
   // it shares with the authenticated routes the less there is to get wrong.
@@ -93,6 +95,7 @@ export const MOUNTED = [
   '/api/partners', '/api/dentists', '/api/patients', '/api/cases', '/api/files',
   '/api/plans', '/api/price-lists', '/api/offers', '/api/leads', '/api/lead-sources',
   '/api/intake', '/api/territories',
+  '/api/factory-floor',
   '/api/print-orders', '/api/batches', '/api/machines', '/api/quality',
   '/api/nonconformances', '/api/trace', '/api/lots', '/api/stock',
   '/api/purchase-orders', '/api/boxes', '/api/consignments', '/api/invoices',

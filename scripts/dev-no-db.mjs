@@ -120,6 +120,16 @@ const CASE_HISTORY = {
     ['approved', '2026-11-22', 'Dr. A. Rao'],
     ['released', '2026-11-23', 'Coastal Dental Supplies'],
   ] },
+  // Added 07-12-2026 with the factory floor (M30): a case the factory is
+  // making right now, so Manthan's board has a row in the middle of the
+  // chain and not only one waiting at each end.
+  'AVM-2026-0872': { raised: '2026-11-25', by: 'Dr. A. Rao', moves: [
+    ['records_complete', '2026-11-26', 'Dr. A. Rao'],
+    ['in_planning', '2026-11-27', 'Planning Desk'],
+    ['approved', '2026-12-01', 'Dr. A. Rao'],
+    ['released', '2026-12-03', 'Coastal Dental Supplies'],
+    ['in_production', '2026-12-04', 'Manthan G.'],
+  ] },
   'AVM-2026-0860': { raised: '2026-11-10', by: 'Dr. A. Rao', moves: [
     ['records_complete', '2026-11-11', 'Dr. A. Rao'],
     ['in_planning', '2026-11-12', 'Planning Desk'],
@@ -237,6 +247,13 @@ const store = memoryStore({
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient E', cost_paise: 2100000,
       created_at: new Date('2026-11-17'), created_by: 'u-07' },
+    { _id: 'c-872', ref: 'AVM-2026-0872', partner_id: 'p-coastal', state: 'in_production',
+      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      prescription: 'rx-872', needed_by: new Date('2026-12-14'),
+      rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
+      patient_name: 'Sample Patient E', cost_paise: 2170000,
+      state_changed_at: new Date('2026-12-04'),
+      created_at: new Date('2026-11-25'), created_by: 'u-07' },
     { _id: 'c-860', ref: 'AVM-2026-0860', partner_id: 'p-coastal', state: 'delivered',
       patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       prescription: 'rx-860',
@@ -572,6 +589,10 @@ const store = memoryStore({
     { _id: 'bt-1', ref: 'BT-1123', machine_id: 'm-t1', operator_id: 'u-14', station: 'trim-1',
       case_id: 'c-869', lot_ids: ['l-b'], state: 'through_stations', reject_count: 18,
       started_at: new Date('2026-11-28'), created_at: new Date(), created_by: 'u-14' },
+    { _id: 'bt-3', ref: 'BT-1131', machine_id: 'm-t1', operator_id: 'u-14', station: 'trim-1',
+      case_id: 'c-872', lot_ids: ['l-b'], state: 'printing', reject_count: 0,
+      state_changed_at: new Date('2026-12-05'),
+      started_at: new Date('2026-12-05'), created_at: new Date(), created_by: 'u-14' },
     { _id: 'bt-2', ref: 'BT-1126', machine_id: 'm-p1', operator_id: 'u-14', station: 'print-1',
       case_id: 'c-884', lot_ids: ['l-b'], state: 'printing', reject_count: 0,
       started_at: new Date('2026-11-30'), created_at: new Date(), created_by: 'u-14' },
