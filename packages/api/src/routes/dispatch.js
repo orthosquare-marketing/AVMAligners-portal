@@ -419,6 +419,24 @@ export function consignmentRoutes() {
         const valuePaise = await goodsValueOf(req, box);
         const freight = freightFor(valuePaise);
 
+        // Who it is going to, copied now rather than read later.
+        //
+        // 21 CFR 820.160(b) wants the name and address of the initial
+        // consignee in the distribution record, and the treating dentist is
+        // who receives the aligners — Gaurav's decision of 06-12-2026, which
+        // is also why the clinic carries a state a courier will match on.
+        //
+        // A point-in-time copy, like the freight above it: a clinic that
+        // moves in March must not rewrite where a parcel went in December.
+        // Null where the case or the dentist cannot be found, because a gap
+        // that is visible is better than an address invented to fill it.
+        const theCase = box.case_id
+          ? await req.db.findOne('cases', { _id: String(box.case_id) })
+          : null;
+        const toWhom = theCase?.dentist_id
+          ? await req.db.findOne('dentists', { _id: String(theCase.dentist_id) })
+          : null;
+
         const created = await req.db.insert('consignments', {
           ref: makeRef('consignment', seq),
           partner_id: box.partner_id,
@@ -426,6 +444,11 @@ export function consignmentRoutes() {
           box_id: String(box._id),
           courier: req.body.courier,
           waybill: req.body.waybill,
+          consignee_name: toWhom?.name ?? null,
+          consignee_address: toWhom?.clinic_address ?? null,
+          consignee_city: toWhom?.city ?? null,
+          consignee_state: toWhom?.clinic_state ?? null,
+          consignee_pin: toWhom?.pin_code ?? null,
           picked_up_at: now,
           delivered_at: null,
           proof_of_delivery: null,

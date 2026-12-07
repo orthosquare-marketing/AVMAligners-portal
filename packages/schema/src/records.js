@@ -875,6 +875,28 @@ export const Consignment = model('Consignment', 'consignments', {
   ref: { type: String, required: true, unique: true },
   courier: { type: String, required: true, index: true },
   waybill: { type: String, required: true, unique: true },
+  // Who it actually went to, and where.
+  //
+  // An aligner is a medical device, and 21 CFR 820.160(b) says a
+  // distribution record must include "the name and address of the initial
+  // consignee", the identification and quantity shipped, the date shipped,
+  // and any control numbers. The portal had three of the four — the sets in
+  // the box, `picked_up_at`, and the waybill and set references — and not
+  // the consignee at all. Nothing anywhere recorded where a parcel was
+  // sent, which means the portal could not answer the first question of any
+  // recall or any courier dispute.
+  //
+  // Copied from the treating dentist at handover and never read live
+  // afterwards, for the same reason the freight beside it is decided once
+  // and written down: a clinic that moves in March would otherwise rewrite
+  // where a parcel went in December. The dentist's own record stays
+  // correctable, so fixing it puts the next parcel right without touching
+  // the history of the last one.
+  consignee_name: { type: String, default: null },
+  consignee_address: { type: String, default: null },
+  consignee_city: { type: String, default: null },
+  consignee_state: { type: String, default: null },
+  consignee_pin: { type: String, default: null },
   picked_up_at: { type: Date, default: null },
   delivered_at: { type: Date, default: null },
   proof_of_delivery: { type: String, default: null },
