@@ -19,6 +19,9 @@ import { nextStates } from '@avm/core';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
+
+/** Whole numbers, grouped the Indian way. */
+const grouped = (n) => new Intl.NumberFormat('en-IN').format(n ?? 0);
 import { FilterChip, Pager, Search, useBrowse, canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const OUTCOMES = [
@@ -860,6 +863,19 @@ export function Territories({ me }) {
   const leads = useRows('/leads?limit=500');
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState(null);
+  // What each territory has actually done against its target. Asked of the
+  // server, which counts it from the invoices, the register lines and the
+  // receipts — three figures, because Gaurav's answer to which one a rupee
+  // target measures was "all three, I guess": what was sold, what was
+  // billed, and what reached the bank.
+  const [progress, setProgress] = useState([]);
+  React.useEffect(() => {
+    get('/territories/progress')
+      .then((r) => setProgress(r.rows ?? []))
+      .catch(() => setProgress([]));
+  }, []);
+  const didFor = (name) => progress.find(
+    (x) => (x.name ?? '').toLowerCase() === (name ?? '').toLowerCase()) ?? null;
 
   const held = me?.menu?.find((m) => m.key === 'M09')?.level ?? 0;
   const mayAdd = held >= 3;
@@ -910,18 +926,35 @@ export function Territories({ me }) {
           browse={browse}
           head={[
           { label: 'Territory' }, { label: 'Period' }, { label: 'Target' },
+          { label: 'Invoiced' }, { label: 'Collected' }, { label: 'Aligners' },
           { label: 'Leads' }, { label: 'Won' },
         ]}
         >
-          {rows?.map((tr) => (
-            <tr key={tr._id}>
-              <td><b>{tr.name}</b></td>
-              <td>{tr.period}</td>
-              <td className="num">{formatMoney(tr.target_paise)}</td>
-              <td className="num">{countFor(tr.name)}</td>
-              <td className="num">{wonFor(tr.name)}</td>
-            </tr>
-          ))}
+          {rows?.map((tr) => {
+            const did = didFor(tr.name);
+            const target = tr.target_paise ?? 0;
+            // Against the target, on what was billed. Shown beside the
+            // figure rather than as a bar: a percentage somebody can read
+            // aloud on a call is worth more than a shape.
+            const share = target > 0 && did
+              ? Math.round((did.invoiced_paise / target) * 100)
+              : null;
+            return (
+              <tr key={tr._id}>
+                <td><b>{tr.name}</b></td>
+                <td>{tr.period}</td>
+                <td className="num">{formatMoney(target)}</td>
+                <td className="num">
+                  {did ? formatMoney(did.invoiced_paise) : '—'}
+                  {share !== null && <span className="muted"> · {share}%</span>}
+                </td>
+                <td className="num">{did ? formatMoney(did.collected_paise) : '—'}</td>
+                <td className="num">{did ? grouped(did.aligners) : '—'}</td>
+                <td className="num">{countFor(tr.name)}</td>
+                <td className="num">{wonFor(tr.name)}</td>
+              </tr>
+            );
+          })}
         </Table>
       </div>
 

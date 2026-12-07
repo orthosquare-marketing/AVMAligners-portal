@@ -10,7 +10,7 @@ import {
   move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, ENGAGEMENT_KINDS,
   BOX_LEVELS, listIsSound, priceListKeyFor,
-  OFFER_KINDS, offerIsSound, makeRef, seqKey,
+  OFFER_KINDS, offerIsSound, makeRef, seqKey, ALIGNER,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
@@ -700,6 +700,81 @@ export function territoryRoutes() {
   r.use(needsModule('M09'), withScope('territories'));
 
   r.get('/', authorize('sales', 'read'), list({ filterable: ['owner_id'], sort: { name: 1 } }));
+
+  /**
+   * How each territory is doing against its target, three ways.
+   *
+   * Gaurav, asked whether a rupee target counts money collected, invoices
+   * raised or aligners sold: "all three, I guess." They are three different
+   * questions and a sales programme is judged on all of them — what was
+   * sold, what was billed, and what actually arrived in the bank — so the
+   * screen shows the three side by side rather than picking one and calling
+   * it progress.
+   *
+   * Counted from the rows that exist, like every other figure in this
+   * portal: no stored progress to go stale, and the three cannot disagree
+   * with the invoices and receipts behind them.
+   *
+   * A territory is a property of the partner account, not of the invoice, so
+   * the accounts are read first and the money is attributed through them.
+   * Everything goes through `scopedFor`, so a sales head sees their own
+   * territories' money and nobody else's.
+   */
+  r.get('/progress', authorize('sales', 'read'), async (req, res, next) => {
+    try {
+      const { rows: territories } = await req.db.find('territories', req.scoped({}), { limit: 200 });
+
+      const partners = (await req.db.find(
+        'partners', req.scopedFor('partners', {}), { limit: 4000 })).rows ?? [];
+      const territoryOf = new Map(partners.map((p) => [String(p._id), p.territory ?? null]));
+
+      const invoices = (await req.db.find(
+        'invoices', req.scopedFor('invoices', {}), { limit: 4000 })).rows ?? [];
+      const payments = (await req.db.find(
+        'payments', req.scopedFor('payments', {}), { limit: 4000 })).rows ?? [];
+      const lines = (await req.db.find(
+        'invoice_lines', req.scopedFor('invoice_lines', {}), { limit: 20000 })).rows ?? [];
+
+      const alignersBy = new Map();
+      for (const l of lines) {
+        if (l.product !== ALIGNER) continue;
+        // A register row names its invoice by reference, not by id — which
+        // is the register's whole point, and was worth a wrong answer of
+        // zero aligners before it was looked up.
+        const key = String(l.invoice_ref);
+        alignersBy.set(key, (alignersBy.get(key) ?? 0) + (l.quantity ?? 0));
+      }
+
+      const blank = () => ({ invoiced_paise: 0, invoices: 0, collected_paise: 0, aligners: 0 });
+      const byTerritory = new Map();
+      const bucket = (name) => {
+        const key = (name ?? '').toLowerCase();
+        if (!byTerritory.has(key)) byTerritory.set(key, blank());
+        return byTerritory.get(key);
+      };
+
+      for (const i of invoices) {
+        if (i.state === 'cancelled') continue;
+        const b = bucket(territoryOf.get(String(i.partner_id)));
+        b.invoiced_paise += i.total_paise ?? 0;
+        b.invoices += 1;
+        b.aligners += alignersBy.get(String(i.ref)) ?? 0;
+      }
+      for (const p of payments) {
+        if (p.state === 'reversed') continue;
+        bucket(territoryOf.get(String(p.partner_id))).collected_paise += p.amount_paise ?? 0;
+      }
+
+      res.json({
+        rows: territories.map((t) => ({
+          name: t.name,
+          period: t.period,
+          target_paise: t.target_paise ?? 0,
+          ...(byTerritory.get((t.name ?? '').toLowerCase()) ?? blank()),
+        })),
+      });
+    } catch (e) { next(e); }
+  });
 
   r.post('/', authorize('sales', 'approve'),
     validate(z.object({
