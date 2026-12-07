@@ -175,6 +175,13 @@ export const JOURNEY = [
  * areas are drawn wrong and the fix is the grid, not this.
  */
 export const NOT_IN_MENU = {
+  // The four desks work leads; they do not issue the keys that bring leads
+  // in. Issuing one is Marketing's, and the program head looks at what each
+  // key has brought — see M29 below.
+  bizdev:          ['M29'],
+  bizdev_head:     ['M29'],
+  sales_member:    ['M29'],
+  sales_head:      ['M29'],
   // Marketing holds Write on the sales area so it can draft an offer. The
   // area's other module is Territories and targets, which belongs to the
   // program head — her targets, her territories — so it is taken away by
@@ -502,6 +509,7 @@ export const MODULE_COLLECTION = {
   M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
   M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
   M26: 'aligner_credit', M27: 'patients', M28: 'offers',
+  M29: 'lead_sources',
 };
 
 export const MODULES = [
@@ -556,6 +564,20 @@ export const MODULES = [
   // whole change was a row in ACCESS_GRID, a line in LOGINS and a name in
   // the lifecycle's `by` list.
   { key: 'M28', name: 'Offers',                   area: 'sales',      phase: 1, built: true  },
+  // Where leads come from, 07-12-2026.
+  //
+  // Gaurav: "marketing has to connect the sources to the portal — Facebook
+  // or Meta, then Google, then websites — then Namrata should get all the
+  // leads from these sources and she should be able to see from which
+  // source the lead is coming."
+  //
+  // Until today the portal could not receive a lead from outside at all.
+  // Every lead had to be typed in by the call centre, so a Meta lead form,
+  // a Google form and the website had nowhere to post to, and the source on
+  // a lead was whatever the person typing it remembered. This is the screen
+  // where Marketing issues a key per source and sees what each one has
+  // brought in.
+  { key: 'M29', name: 'Lead sources',             area: 'sales',      phase: 1, built: true  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -995,6 +1017,22 @@ export const LIFECYCLES = {
    * too. An offer that has run its course needs nobody: the dates do it, and
    * `ended` is for stopping one before its end date.
    */
+  /**
+   * A key that brings leads in from outside.
+   *
+   * Two states, because the only thing that ever happens to a key is that
+   * it stops being trusted. Revoking one does not touch the leads it has
+   * already brought in: they came from a source that was live at the time,
+   * and rewriting that would be rewriting where a partner came from.
+   */
+  lead_source: {
+    start: 'live',
+    states: ['live', 'revoked'],
+    moves: [
+      { from: ['live'], to: 'revoked', by: ['marketing', 'admin'], needs: ['reason_given'] },
+    ],
+  },
+
   offer: {
     start: 'draft',
     states: ['draft', 'live', 'ended'],
@@ -1615,6 +1653,9 @@ export const REFS = {
   box:          { prefix: 'BX',   shape: 'BX-NNNN',        width: 4 },
   invoice:      { prefix: 'INV',  shape: 'INV-YYYY-NNNN',  width: 4 },
   offer:        { prefix: 'OF',   shape: 'OF-YYYY-NNN',    width: 3 },
+  // A connected lead source. Short, because it is read off a screen and
+  // typed into somebody else's form configuration.
+  lead_source:  { prefix: 'LS',   shape: 'LS-NNN',         width: 3 },
   receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
   ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },
