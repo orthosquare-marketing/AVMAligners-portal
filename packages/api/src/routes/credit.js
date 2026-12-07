@@ -21,6 +21,7 @@ import {
   ENGAGEMENT_KINDS, engagementsOf, engagementOf, priceListKeyFor,
 } from '@avm/core';
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { approvalFor, spendApproval } from './discounts.js';
 
 const validate = (schema) => (req, res, next) => {
   const r = schema.safeParse(req.body);
@@ -349,6 +350,18 @@ export function creditRoutes() {
           // has to be read here rather than typed on a form.
           const { rows: offers } = await req.db.find('offers', { state: 'live' }, { limit: 200 });
 
+          // And an approval, where this rate is deeper than the programme
+          // head may give alone. Read the same way and for the same reason:
+          // Accounts raises the invoice and holds nothing in sales, and an
+          // approval somebody has to remember to apply is one that gets
+          // forgotten. The rule below decides whether it is needed at all.
+          const negotiated = req.body.rate_rupees === undefined
+            ? null
+            : Math.round(req.body.rate_rupees * 100);
+          const approval = negotiated === null ? null : await approvalFor(req, {
+            partnerId: partner._id, quantity: aligners, ratePaise: negotiated,
+          });
+
           const out = priceBlock({
             priceList,
             product: ALIGNER,
@@ -357,10 +370,9 @@ export function creditRoutes() {
             partnerId: String(partner._id),
             customerType: under,
             boxLevel: boxWay,
-            negotiated_paise: req.body.rate_rupees === undefined
-              ? null
-              : Math.round(req.body.rate_rupees * 100),
+            negotiated_paise: negotiated,
             reason: reason ?? null,
+            approval,
           });
           if (!out.ok) {
             return res.status(409).json({ code: out.code, error: out.reason });
@@ -373,6 +385,12 @@ export function creditRoutes() {
             in_force_from: priceList.in_force_from,
           };
           billed = await invoiceForBlock(req, { partner, priced, now });
+
+          // Once, and only once. Spending it after the invoice exists means
+          // an approval is never burnt by a sale that then failed to bill.
+          if (approval && priced.source === 'negotiated') {
+            await spendApproval(req, approval, billed.invoice.ref);
+          }
         }
 
         const seq = await req.db.nextSeq(seqKey('aligner_credit', now));

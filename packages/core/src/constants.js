@@ -178,16 +178,20 @@ export const NOT_IN_MENU = {
   // The four desks work leads; they do not issue the keys that bring leads
   // in. Issuing one is Marketing's, and the program head looks at what each
   // key has brought — see M29 below.
-  bizdev:          ['M29'],
-  bizdev_head:     ['M29'],
-  sales_member:    ['M29'],
-  sales_head:      ['M29'],
+  // M31, the discount approvals, is the programme head's and Management's:
+  // she asks for a concession past her own limit and they answer it. The
+  // desks have no part in it — a member cannot give a discount at all, and
+  // a head's own leads are priced off the same list as everybody's.
+  bizdev:          ['M29', 'M31'],
+  bizdev_head:     ['M29', 'M31'],
+  sales_member:    ['M29', 'M31'],
+  sales_head:      ['M29', 'M31'],
   // Marketing holds Write on the sales area so it can draft an offer. The
   // area's other module is Territories and targets, which belongs to the
   // program head — her targets, her territories — so it is taken away by
   // name here. Off the menu and refused by the routes, which is the only
   // version of "hidden" worth having.
-  marketing: ['M09'],
+  marketing: ['M09', 'M31'],
 
   // Namrata Dholabhai walked her own menu on 04-12-2026 and named four
   // screens she will never open. She runs the sales programme and
@@ -523,7 +527,7 @@ export const MODULE_COLLECTION = {
   M19: 'purchase_orders', M20: 'boxes', M21: 'consignments',
   M22: 'invoices', M23: 'invoice_lines', M24: 'tickets', M25: 'documents',
   M26: 'aligner_credit', M27: 'patients', M28: 'offers',
-  M29: 'lead_sources', M30: 'cases',
+  M29: 'lead_sources', M30: 'cases', M31: 'discount_requests',
 };
 
 export const MODULES = [
@@ -598,6 +602,9 @@ export const MODULES = [
   // the seven-day clock read off the audit trail. It reads; it never moves
   // anything.
   { key: 'M30', name: 'Factory floor',            area: 'production', phase: 3, built: true  },
+  // Where a discount deeper than the programme head's own limit is asked
+  // for and answered. Added 07-12-2026 with that limit.
+  { key: 'M31', name: 'Discount approvals',       area: 'sales',      phase: 1, built: true  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1045,6 +1052,39 @@ export const LIFECYCLES = {
    * already brought in: they came from a source that was live at the time,
    * and rewriting that would be rewriting where a partner came from.
    */
+  /**
+   * A discount deeper than the programme head may give on her own word.
+   *
+   * Gaurav's case, 07-12-2026: a partner orders three or four hundred
+   * aligners and asks for a special rate; Namrata cannot give it alone, so
+   * she asks Management, and Management says go ahead. Three states, because
+   * that is the whole of it — asked, answered one way or the other.
+   *
+   * Management answers it, not Admin: this is a commercial concession, and
+   * Admin's business is who may use the portal. They hold Read on sales
+   * rather than Write, which is exactly what `authorizeMove` is for — the
+   * people who move a record along rarely own its book.
+   *
+   * A decline needs a reason. An approval does not: "go ahead" is a complete
+   * answer, and demanding a sentence for a yes trains people to type "ok".
+   *
+   * There is no `spent` state, though an approval can only be used once.
+   * Accounts raises the invoice and holds nothing at all in sales, so they
+   * could not make that move — the structural test said so the moment it was
+   * written, and it was right. Using an approval is not a decision anybody
+   * takes: it is a consequence of a sale, so the sale writes the invoice's
+   * reference onto the record and the rule looks for an approval that has
+   * none.
+   */
+  discount_request: {
+    start: 'asked',
+    states: ['asked', 'approved', 'declined'],
+    moves: [
+      { from: ['asked'], to: 'approved', by: ['management', 'super_admin'] },
+      { from: ['asked'], to: 'declined', by: ['management', 'super_admin'], needs: ['reason_given'] },
+    ],
+  },
+
   lead_source: {
     start: 'live',
     states: ['live', 'revoked'],
@@ -1643,9 +1683,23 @@ export const SETTINGS = {
    */
   freight_borne_by_us_above_paise: 500000,     // ₹5,000
 
+  /**
+   * How much the Sales Programme Head may take off a sale on her own word.
+   *
+   * Decided by Gaurav on 07-12-2026, from the case he put: a channel partner
+   * orders three or four hundred aligners at once and asks for a special
+   * rate. "Namrata can give up to 7%." Anything deeper is Management's to
+   * approve, and until they do, Accounts cannot bill it.
+   *
+   * Taken off the rate that quantity would otherwise be charged — the slab,
+   * or a running offer where one beats it — not off the headline list price,
+   * because a four-hundred order is already on a better slab and 7% of the
+   * headline would quietly be a far bigger concession than she was given.
+   */
+  discount_limit_sales_head: 0.07,
+
   // Not decided — see docs/handover/11-decisions-log.md
   credit_limit_default: null,       // D01
-  discount_limit_sales_head: null,  // D02
   payment_terms_days: null,         // D03
   quality_sample_rate: null,        // D04
   overdue_grace_days: null,         // D05
@@ -1681,6 +1735,9 @@ export const REFS = {
   // A connected lead source. Short, because it is read off a screen and
   // typed into somebody else's form configuration.
   lead_source:  { prefix: 'LS',   shape: 'LS-NNN',         width: 3 },
+  // Not DR: that is a dentist, and two kinds of record answering to the
+  // same prefix is how somebody ends up reading the wrong one out on a call.
+  discount_request: { prefix: 'DSC', shape: 'DSC-YYYY-NNN', width: 3 },
   receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
   ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },

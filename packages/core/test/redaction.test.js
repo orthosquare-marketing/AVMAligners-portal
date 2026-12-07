@@ -100,7 +100,10 @@ test('an undecided setting is null, never a quiet default', () => {
   assert.deepEqual(UNDECIDED.sort(), [
     'courier_claim_window_days',
     'credit_limit_default',
-    'discount_limit_sales_head',
+    // discount_limit_sales_head was here until 07-12-2026, when Gaurav
+    // settled it at 7% from the case of a partner ordering three or four
+    // hundred aligners and asking for a special rate. A decided number
+    // leaving this list is the point of the list.
     'lot_expiry_warning_days',
     'overdue_grace_days',
     'payment_terms_days',

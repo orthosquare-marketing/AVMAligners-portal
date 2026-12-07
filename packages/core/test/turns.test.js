@@ -348,6 +348,7 @@ test('a turn sends the holder to a screen that holds that record', () => {
     payment: ['M22'],
     ticket: ['M24'],
     brand_kit: ['M05'],
+    discount_request: ['M31'],
   };
 
   const known = new Set(MODULES.map((m) => m.key));

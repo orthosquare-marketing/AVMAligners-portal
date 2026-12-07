@@ -22,8 +22,11 @@
 // explained.
 
 import { deny, allow, CODES } from './result.js';
-import { BOX_LEVELS } from '../constants.js';
+import { BOX_LEVELS, SETTINGS } from '../constants.js';
 import { bestOffer } from './offers.js';
+
+/** Paise as whole rupees, for a sentence somebody reads on a screen. */
+const rupees = (paise) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
 
 /** The product every price list must carry. One aligner, one arch. */
 export const ALIGNER = 'aligner';
@@ -140,6 +143,7 @@ export function rateFor(priceList, product, quantity) {
 export function priceBlock({
   priceList, product = ALIGNER, quantity, negotiated_paise = null, reason = null, tax_rate = 18,
   offers = [], partnerId = null, customerType = null, boxLevel = null, on = null,
+  approval = null,
 } = {}) {
   const found = rateFor(priceList, product, quantity);
   if (!found.ok) return found;
@@ -202,6 +206,37 @@ export function priceBlock({
         'A rate off the price list needs a reason, so the invoice can be explained later.',
       );
     }
+
+    // How deep the concession is allowed to go without Management.
+    //
+    // Gaurav, 07-12-2026, from the case of a partner ordering three or four
+    // hundred aligners at once and asking for a special rate: "Namrata can
+    // give up to 7%." Past that she asks Management, and until they answer
+    // it cannot be billed.
+    //
+    // Measured against the rate this quantity would otherwise be charged —
+    // the slab it has already earned, or a running offer where one beats it
+    // — and not against the headline list price. A four-hundred order is on
+    // a better slab already, so seven per cent of the headline would quietly
+    // be a far larger concession than the one she was given.
+    const against = offer ? rate : found.rate_paise;
+    const floor = Math.ceil(against * (1 - SETTINGS.discount_limit_sales_head));
+    if (negotiated_paise < floor) {
+      const covered = approval
+        && approval.state === 'approved'
+        && Number(approval.rate_paise) <= negotiated_paise
+        && Number(approval.quantity) >= quantity;
+      if (!covered) {
+        const pct = Math.round(SETTINGS.discount_limit_sales_head * 100);
+        return deny(
+          CODES.GUARD,
+          `${rupees(negotiated_paise)} a unit is more than ${pct}% off the `
+          + `${rupees(against)} this quantity is priced at. A discount this deep is `
+          + "Management's to approve, and the approval has to be in hand before it is billed.",
+        );
+      }
+    }
+
     rate = negotiated_paise;
     source = 'negotiated';
     // An offer that was not applied is not mentioned on the line: saying

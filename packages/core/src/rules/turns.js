@@ -142,6 +142,14 @@ export const TURNS = {
     checked: { holders: [role('quality')], does: 'turn.closeTheNc', days: 3, module: 'M17' },
   },
 
+  // A discount past the programme head's own limit, waiting on Management.
+  // Two days: a partner who has asked for a rate on a four-hundred order is
+  // waiting by the phone, and this is the one queue where silence costs an
+  // order rather than a day.
+  discount_request: {
+    asked: { holders: [role('management')], does: 'turn.answerTheDiscount', days: 2, module: 'M31' },
+  },
+
   lead: {
     // An unassigned lead is the head's turn to hand out; once it has an
     // owner it is theirs to ring. Both are read off the same row.
@@ -384,6 +392,11 @@ export const ESCALATES_TO = {
   box: ['factory_head'],
   nonconformance: ['factory_head'],
   lead: ['sales_program_head'],
+  // Back to the person who asked. Management is the top of this decision —
+  // there is nobody above them to approve a rate — but a request sitting
+  // unanswered is not a thing to leave unsaid, and the one person actually
+  // waiting on it is the programme head, with a partner waiting on her.
+  discount_request: ['sales_program_head'],
   invoice: ['accounts'],
   payment: ['accounts'],
   brand_kit: ['sales_program_head'],

@@ -49,7 +49,13 @@ const CLASSES = {
 
   // Terms: credit limit, discount, which price list. A partner sees its own
   // terms — scope already stops it seeing anybody else's.
-  commercial: ['super_admin', 'admin', 'management', 'accounts', 'sales_head', 'partner'],
+  //
+  // The Sales Programme Head was missing here until 07-12-2026, and the
+  // discount approvals found it: she is the one who agrees a rate with a
+  // partner, and the rate she had just asked Management for came back to her
+  // own screen masked. The sales head below her could read it all along.
+  commercial: ['super_admin', 'admin', 'management', 'accounts',
+               'sales_program_head', 'sales_head', 'partner'],
 };
 
 const FIELD_CLASS = {

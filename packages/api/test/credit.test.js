@@ -184,14 +184,17 @@ test('a negotiated rate is taken, below the slab and with a reason', async () =>
   const over = await buy(app, { rate_rupees: 690, reason: 'Agreed with the program head' });
   assert.equal(over.status, 409, 'a rate above the slab was accepted');
 
-  const ok = await buy(app, { rate_rupees: 600, reason: 'Opening order, agreed with the program head' });
+  // ₹610 against the ₹650 this quantity is priced at: inside the programme
+  // head's own 7%. ₹600 would be 7.7% and is Management's to approve — see
+  // the discount tests for that road.
+  const ok = await buy(app, { rate_rupees: 610, reason: 'Opening order, agreed with the program head' });
   assert.equal(ok.status, 201, JSON.stringify(ok.body));
-  assert.equal(ok.body.row.rate_paise, 60000);
+  assert.equal(ok.body.row.rate_paise, 61000);
   assert.equal(ok.body.invoice.priced_by, 'negotiated');
   assert.equal(ok.body.invoice.list_rate_paise, 65000, 'the list rate is kept beside the one charged');
   // GST on what changes hands, not on the list figure.
-  assert.equal(ok.body.invoice.gross_paise, 30000000);
-  assert.equal(ok.body.invoice.tax_paise, 5400000);
+  assert.equal(ok.body.invoice.gross_paise, 30500000);
+  assert.equal(ok.body.invoice.tax_paise, 5490000);
 });
 
 test('a correction moves aligners and raises no invoice', async () => {

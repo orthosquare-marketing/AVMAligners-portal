@@ -666,6 +666,11 @@ function SellAligners({ onDone, onCancel }) {
     >
       <h2>{t('ui.sellAligners')}</h2>
       <p className="sub">{t('ui.sellAlignersExplained')}</p>
+      {/* This form sells at the price list's own rate and has no rate box, on
+          purpose — it is the ordinary sale. An accountant who has just been
+          told Management approved a rate would otherwise look for somewhere
+          to type it and find nothing, so the screen says where it goes. */}
+      <p className="hint">{t('ui.negotiatedRateGoesOnTheBlock')}</p>
 
       <Refusal>{refusal ?? partners.refusal}</Refusal>
 
