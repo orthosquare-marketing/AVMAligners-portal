@@ -178,14 +178,55 @@ export function planRoutes() {
 
         const theCase = await req.db.findOne('cases', { _id: req.body.case_id });
         if (!theCase) return res.status(400).json({ error: 'No such case.' });
-        req.body.partner_id = theCase.partner_id;
-        // The treating dentist comes with the case. Without it on the plan
-        // the person who has to seal the approval cannot see the thing they
-        // are being asked to sign.
-        req.body.dentist_id = theCase.dentist_id ?? null;
-        req.body.case_ref = theCase.ref ?? null;
 
-        return create({ entity: 'plan', refKind: null, scopeField: null })(req, res, next);
+        // A case with no partner cannot carry a plan, and saying so here is
+        // the whole difference between a sentence and a mystery. Without
+        // this the refusal arrived as a mongoose validation error dressed up
+        // as "Some of that is not right", which tells a planner nothing at
+        // all about a case they cannot plan.
+        if (!theCase.partner_id) {
+          return res.status(409).json({
+            error: `Case ${theCase.ref ?? ''} has no channel partner on it, `
+              + 'so a plan cannot be raised against it. Admin has to put the '
+              + 'case on its partner first.',
+            code: 'NO_PARTNER',
+          });
+        }
+
+        // The partner, the chair and the reference go through `fixed`, not
+        // through the body — and that distinction is the bug this route had
+        // from the day it was written.
+        //
+        // `create()` deletes `partner_id` off the body on purpose, because
+        // on every other route the partner comes from the caller's own token
+        // and a partner id arriving in a request body is somebody writing
+        // into another partner's book. This route is the exception: a plan's
+        // partner comes from its case, and it was setting `req.body
+        // .partner_id` a line before the handler threw it away. The plan
+        // then reached the database with no partner and mongoose refused it.
+        //
+        // It failed every single time on the real database and never once in
+        // the tests, because the in-memory store does not enforce `required`
+        // — the exact trap CLAUDE.md warns about. Found on 07-12-2026 by
+        // Gaurav pressing Start the plan on the live portal, on two
+        // unrelated cases, during the walkthrough. No plan had ever been
+        // created through this route: all sixteen in the portal were seeded.
+        //
+        // `fixed` is applied after the body is stripped, which is where
+        // anything a route works out for itself belongs.
+        return create({
+          entity: 'plan',
+          refKind: null,
+          scopeField: null,
+          fixed: {
+            partner_id: String(theCase.partner_id),
+            // The treating dentist comes with the case. Without it on the
+            // plan the person who has to seal the approval cannot see the
+            // thing they are being asked to sign.
+            dentist_id: theCase.dentist_id ? String(theCase.dentist_id) : null,
+            case_ref: theCase.ref ?? null,
+          },
+        })(req, res, next);
       } catch (e) { next(e); }
     });
 

@@ -137,3 +137,64 @@ test('a partner cannot see or touch a set generation', async () => {
   });
   assert.ok(moved.status === 403 || moved.status === 404, `got ${moved.status}`);
 });
+
+// --- what the in-memory store cannot refuse -------------------------------
+//
+// `create()` deletes `partner_id` off the body, because on every other route
+// the partner comes from the caller's own token. The plans route is the
+// exception — a plan's partner comes from its case — and it was setting
+// `req.body.partner_id` a line before the handler threw it away.
+//
+// Every plan created through the route therefore reached the database with
+// no partner. Mongoose refuses that; the in-memory store does not, so the
+// route returned 201 in every test and 400 on the live portal, every time.
+// Gaurav found it by pressing Start the plan during the walkthrough on
+// 07-12-2026. Not one plan had ever been created through this route.
+//
+// These two tests assert the fields the real schema requires, rather than
+// trusting a 201 — which is the only way a test on this store can speak for
+// the database underneath it.
+
+test('a plan created through the route carries its case\'s partner', async () => {
+  const { app, store } = seed();
+  const made = await call(app, 'POST', '/api/plans', {
+    as: 'planner', body: { case_id: 'c-884' },
+  });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+
+  const row = store._data.plans.find((p) => p._id === made.body._id);
+  const theCase = store._data.cases.find((c) => c._id === 'c-884');
+
+  // `PARTNER_SCOPE` makes this `required: true` on the Plan model, so a plan
+  // without it is a plan the real database refuses.
+  assert.ok(row.partner_id, 'the plan has no partner_id — Atlas would refuse it');
+  assert.equal(String(row.partner_id), String(theCase.partner_id),
+    'the plan carries a different partner from its case');
+
+  // The chair travels with it too: the dentist has to be able to reach the
+  // plan they are asked to seal.
+  assert.equal(String(row.dentist_id), String(theCase.dentist_id));
+  assert.equal(row.case_ref, theCase.ref);
+});
+
+// And the refusal says which case and what is missing, rather than arriving
+// as a validation error dressed up as "Some of that is not right".
+test('a case with no partner is refused in words', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      cases: [
+        { _id: 'c-nopartner', ref: 'AVM-2026-0999', patient_id: 'pt-1',
+          dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+          state: 'in_planning', created_at: new Date(), created_by: 'u-22' },
+      ],
+    },
+  });
+  const no = await call(app, 'POST', '/api/plans', {
+    as: 'planner', body: { case_id: 'c-nopartner' },
+  });
+  assert.equal(no.status, 409, JSON.stringify(no.body));
+  assert.equal(no.body.code, 'NO_PARTNER');
+  assert.match(no.body.error, /AVM-2026-0999/);
+  assert.match(no.body.error, /no channel partner/i);
+});
