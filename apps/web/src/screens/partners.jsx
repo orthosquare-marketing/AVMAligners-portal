@@ -17,7 +17,9 @@
 import React, { useEffect, useState } from 'react';
 
 import { get, post, uploadFile } from '../api.js';
-import { isWhiteLabel, engagementsOf, engagementOf, boxLevelOf, chargesFor } from '@avm/core';
+import {
+  isWhiteLabel, engagementsOf, engagementOf, boxLevelOf, chargesFor, nextStates,
+} from '@avm/core';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, moduleName, words } from '../i18n/active.js';
 import {
@@ -161,7 +163,7 @@ function stillNeeded(kit) {
   return left;
 }
 
-function BrandKit({ partner, mayBuild, onChanged }) {
+function BrandKit({ partner, mayBuild, me, onChanged }) {
   const [kit, setKit] = useState(null);
   const [history, setHistory] = useState([]);
   const [refusal, setRefusal] = useState(null);
@@ -214,6 +216,17 @@ function BrandKit({ partner, mayBuild, onChanged }) {
   if (!isWhiteLabel(partner)) return null;
 
   const needed = stillNeeded(kit);
+  // Which moves this person may make, and which are blocked and why.
+  //
+  // 07-12-2026: these controls named their own states — draft, proof,
+  // sample — and were drawn for whoever had the screen. The lifecycle says
+  // proof → sample and sample → approved are the **partner's** or Admin's,
+  // so the programme head was given an "Approve the proof" button that
+  // answered 403 every time she pressed it. Asked of `nextStates` instead,
+  // which reads the same `by` list and the same guards the server does.
+  const may = (to) => (kit
+    ? nextStates('brand_kit', kit, me?.me ?? {}).find((x) => x.to === to)
+    : null);
   const editable = kit && !['approved', 'superseded'].includes(kit.state);
 
   return (
@@ -373,25 +386,124 @@ function BrandKit({ partner, mayBuild, onChanged }) {
             </>
           )}
 
+          {/* The back half of the kit, 07-12-2026.
+            *
+            * Walking a custom-box OEM from the sign-in screen, the kit
+            * reached "Prepress check" and stopped there for ever: there was
+            * no control for the prepress → proof move at all, nothing to
+            * write the prepress report the guard asks for, and no upload
+            * for either the digital proof or the photograph of the printed
+            * sample — both of which their own guards demand before the next
+            * move. The two buttons that did exist were drawn enabled and
+            * would have been refused.
+            *
+            * Nothing can be made for a white-label partner until the kit is
+            * approved, so a custom-box OEM could be created, taken live and
+            * sold aligners, and then wait for ever for a box. The ₹5,000
+            * template fee, which is raised on approval, was never raised
+            * either.
+            */}
+          {kit.state === 'prepress' && mayBuild && (
+            <div className="step mt">
+              <h4>{t('ui.prepressCheck')}</h4>
+              <p className="hint">{t('ui.prepressExplained')}</p>
+              <Field label={t('ui.prepressReport')} htmlFor="bk-prepress">
+                <textarea
+                  id="bk-prepress"
+                  rows={3}
+                  defaultValue={kit.prepress_note ?? ''}
+                  onBlur={(e) => e.target.value.trim() !== (kit.prepress_note ?? '')
+                    && save({ prepress_note: e.target.value.trim() })}
+                />
+              </Field>
+              {may('proof')
+                ? (
+                  <>
+                    <div className="row">
+                      <button
+                        type="button"
+                        disabled={busy || !may('proof').ok}
+                        onClick={() => moveTo('proof')}
+                      >
+                        {t('ui.prepressPassed')}
+                      </button>
+                    </div>
+                    {!may('proof').ok && <p className="hint">{may('proof').reason}</p>}
+                  </>
+                )
+                : <p className="hint">{t('ui.notYoursToMove')}</p>}
+            </div>
+          )}
+
+          {kit.state === 'proof' && (
+            <div className="step mt">
+              <h4>{t('ui.theProof')}</h4>
+              <p className="hint">{t('ui.proofExplained')}</p>
+              {kit.proof_file_id
+                ? <p className="hint">{t('ui.proofUploaded')}</p>
+                : (
+                  <Field label={t('ui.uploadTheProof')} htmlFor="bk-proof">
+                    <input id="bk-proof" type="file" onChange={send('brand_proof', 'proof_file_id')} />
+                  </Field>
+                )}
+              {may('sample')
+                ? (
+                  <>
+                    <div className="row">
+                      <button
+                        type="button"
+                        disabled={busy || !may('sample').ok}
+                        onClick={() => moveTo('sample')}
+                      >
+                        {t('ui.approveProof')}
+                      </button>
+                    </div>
+                    {!may('sample').ok && <p className="hint">{may('sample').reason}</p>}
+                  </>
+                )
+                : <p className="hint">{t('ui.partnerApprovesTheProof')}</p>}
+            </div>
+          )}
+
+          {kit.state === 'sample' && (
+            <div className="step mt">
+              <h4>{t('ui.thePrintedSample')}</h4>
+              <p className="hint">{t('ui.sampleExplained')}</p>
+              {kit.sample_photo_file_id
+                ? <p className="hint">{t('ui.sampleUploaded')}</p>
+                : (
+                  <Field label={t('ui.uploadTheSample')} htmlFor="bk-sample">
+                    <input id="bk-sample" type="file" onChange={send('brand_proof', 'sample_photo_file_id')} />
+                  </Field>
+                )}
+              {may('approved')
+                ? (
+                  <>
+                    <div className="row">
+                      <button
+                        type="button"
+                        disabled={busy || !may('approved').ok}
+                        onClick={() => moveTo('approved')}
+                      >
+                        {t('ui.approveSample')}
+                      </button>
+                    </div>
+                    {!may('approved').ok && <p className="hint">{may('approved').reason}</p>}
+                  </>
+                )
+                : <p className="hint">{t('ui.partnerApprovesTheSample')}</p>}
+            </div>
+          )}
+
           <div className="row mt">
-            {kit.state === 'draft' && (
+            {kit.state === 'draft' && may('prepress') && (
               <button
                 type="button"
-                disabled={busy || needed.length > 0}
+                disabled={busy || needed.length > 0 || !may('prepress').ok}
                 title={needed.length ? needed.join(' · ') : undefined}
                 onClick={() => moveTo('prepress')}
               >
                 {t('ui.sendForPrepress')}
-              </button>
-            )}
-            {kit.state === 'proof' && (
-              <button type="button" disabled={busy} onClick={() => moveTo('sample')}>
-                {t('ui.approveProof')}
-              </button>
-            )}
-            {kit.state === 'sample' && (
-              <button type="button" disabled={busy} onClick={() => moveTo('approved')}>
-                {t('ui.approveSample')}
               </button>
             )}
           </div>
@@ -437,8 +549,15 @@ function BrandKit({ partner, mayBuild, onChanged }) {
  * box they ship in — which is the one thing on here they are likely to have
  * a question about.
  */
-function MyAccount({ account, canSeeDentists, drill }) {
+function MyAccount({ account, canSeeDentists, me, drill, onChanged }) {
   if (!account) return <div className="empty">{t('ui.nothingHereYet')}</div>;
+  // Their brand, on their own screen.
+  //
+  // 07-12-2026, walking the three OEM box ways: the lifecycle says the
+  // **partner** approves the digital proof and the printed sample, and
+  // declares that the marks are theirs to give — and this screen, the only
+  // one they have for their account, had no brand kit on it at all. The
+  // person the rules name as the approver had nowhere to approve.
 
   const white = isWhiteLabel(account);
 
@@ -522,6 +641,16 @@ function MyAccount({ account, canSeeDentists, drill }) {
           </button>
         </div>
       )}
+
+      {/* Their brand. `BrandKit` draws nothing for a distributor, and for a
+        * white-label account it draws the stage this account has reached —
+        * including the two approvals that are the partner's own. */}
+      <BrandKit
+        partner={account}
+        mayBuild={false}
+        me={me}
+        onChanged={() => onChanged?.()}
+      />
     </>
   );
 }
@@ -533,6 +662,8 @@ export function Partners({ me, opened, drill }) {
   const browse = useBrowse('/partners', { filters: { q: undefined }, sort: 'name', dir: 'asc' });
   const { rows, total, refusal, reload } = browse;
   const [managing, setManaging] = useState(null);
+  // The account whose brand kit is open, if any.
+  const [branding, setBranding] = useState(null);
   const [editing, setEditing] = useState(null);
   const [note, setNote] = useState(null);
   const [denied, setDenied] = useState(null);
@@ -560,6 +691,10 @@ export function Partners({ me, opened, drill }) {
    * That was true of the rule and not of the portal.
    */
   const mayCorrect = ['sales_program_head', 'admin', 'super_admin'].includes(me?.me?.role) && !mine;
+  // Whoever may change a partner account may build its brand kit — the same
+  // test the onboarding panel uses, so the kit does not become reachable to
+  // a wider set of people once the account goes live.
+  const mayBrand = (me?.menu?.find((m) => m.key === 'M05')?.level ?? 0) >= 2 && !mine;
   const mayChangeWays = mayCorrect;
 
   // An account the program head has proposed has not been empanelled yet, so
@@ -580,7 +715,9 @@ export function Partners({ me, opened, drill }) {
         <MyAccount
           account={(rows ?? [])[0]}
           canSeeDentists={canSeeDentists}
+          me={me}
           drill={drill}
+          onChanged={() => reload()}
         />
       </>
     );
@@ -690,6 +827,35 @@ export function Partners({ me, opened, drill }) {
                     {managing === p.ref ? t('ui.close') : t('ui.manage')}
                   </button>
                 )}
+                {/* Their brand, on a white-label account.
+                  *
+                  * 07-12-2026, walking the three OEM box ways. The brand kit
+                  * lived only inside the onboarding panel, and the
+                  * onboarding screen lists `in_onboarding` and `proposed`
+                  * accounts only — so the moment a white-label account went
+                  * live, its kit became unreachable by everybody. Nobody
+                  * could start it, upload artwork, send it for checking or
+                  * approve it. That means the ₹5,000 template fee was never
+                  * raised, and because production is held until the kit is
+                  * approved, nothing could ever be made for a custom-box
+                  * OEM that had gone live: they could be sold aligners and
+                  * then wait for ever.
+                  *
+                  * Its own control rather than hiding inside Manage, which
+                  * is Admin's state moves and nothing a brand kit needs. */}
+                {mayBrand && isWhiteLabel(p) && !notLiveYet.includes(p.state) && (
+                  <button
+                    type="button"
+                    className="plain small"
+                    onClick={() => {
+                      setBranding(branding === p.ref ? null : p.ref);
+                      setEditing(null);
+                      setManaging(null);
+                    }}
+                  >
+                    {branding === p.ref ? t('ui.close') : t('ui.theirBrand')}
+                  </button>
+                )}
               </td>
             </tr>
           ))}
@@ -741,9 +907,30 @@ export function Partners({ me, opened, drill }) {
       {managing && (
         <ManageAccount
           partner={rows.find((p) => p.ref === managing)}
+          me={me}
           onChanged={(message) => { setNote(message); reload(); }}
           onClose={() => setManaging(null)}
         />
+      )}
+
+      {branding && (
+        <div className="panel mt">
+          <div className="panelhead">
+            <div>
+              <h2>{rows.find((p) => p.ref === branding)?.name}</h2>
+              <p className="sub">{branding} · {t('ui.theirBrand')}</p>
+            </div>
+            <button type="button" className="plain small" onClick={() => setBranding(null)}>
+              {t('ui.close')}
+            </button>
+          </div>
+          <BrandKit
+            partner={rows.find((p) => p.ref === branding)}
+            mayBuild={mayBrand}
+            me={me}
+            onChanged={() => { reload(); }}
+          />
+        </div>
       )}
     </>
   );
@@ -756,7 +943,7 @@ export function Partners({ me, opened, drill }) {
  * that the spine wants a reason for asks for one — the reason is what the
  * audit trail will have to answer with in six months.
  */
-function ManageAccount({ partner, onChanged, onClose }) {
+function ManageAccount({ partner, me, onChanged, onClose }) {
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
   // The move that is waiting for its reason, asked on the page rather than
@@ -839,6 +1026,30 @@ function ManageAccount({ partner, onChanged, onClose }) {
           onDone={(reason) => { setWants(null); move(wants, reason); }}
         />
       )}
+
+      {/* Their brand, on a white-label account.
+        *
+        * 07-12-2026, walking the three OEM box ways from the sign-in screen.
+        * This section existed only inside the onboarding panel, and the
+        * onboarding screen lists `in_onboarding` and `proposed` accounts
+        * only — so the moment a white-label account went live its brand kit
+        * became unreachable by everybody. Nobody could start it, upload the
+        * artwork, send it for checking or approve it, which means the
+        * ₹5,000 template fee was never raised and, because production is
+        * held until the kit is approved, nothing could ever be made for a
+        * custom-box OEM that had gone live. They could be sold aligners
+        * and then wait for ever.
+        *
+        * It belongs on both screens: the kit is usually built while the
+        * account is still being onboarded, and it is corrected, re-issued
+        * and re-approved long after the account is live.
+        */}
+      <BrandKit
+        partner={partner}
+        mayBuild={(me?.menu?.find((m) => m.key === 'M05')?.level ?? 0) >= 2}
+        me={me}
+        onChanged={() => onChanged(null)}
+      />
 
       <p className="hint">{t('ui.termsThroughAccounts')}</p>
     </div>
@@ -1347,7 +1558,7 @@ function OneOnboarding({ partner, me, onChanged, onClose }) {
           own screen because it is part of getting the account ready: an
           account whose boxes cannot be printed is not ready, whatever its
           papers say. */}
-      <BrandKit partner={p} mayBuild={mayEdit} onChanged={() => onChanged(null)} />
+      <BrandKit partner={p} mayBuild={mayEdit} me={me} onChanged={() => onChanged(null)} />
 
       {/* The papers, at their own stage, which is what the Add partner form
           promises when it says they are not fields. */}

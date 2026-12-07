@@ -170,6 +170,10 @@ const store = memoryStore({
     person('u-03', 'Management', 'management@avmsmiles.com', 'management'),
     person('u-07', 'Coastal Dental Supplies', 'coastal@example.com', 'partner', { partner_id: 'p-coastal' }),
     person('u-08', 'Northline Dental', 'northline@example.com', 'partner', { partner_id: 'p-northline' }),
+    // The OEM seats. One per box way, so each of the three can be walked.
+    person('u-31', 'Boxcraft Aligners', 'boxcraft@example.com', 'partner', { partner_id: 'p-boxcraft' }),
+    person('u-32', 'Pressmark Dental', 'pressmark@example.com', 'partner', { partner_id: 'p-pressmark' }),
+    person('u-33', 'Dentique', 'dentique@example.com', 'partner', { partner_id: 'p-dentique' }),
     person('u-18', 'Accounts', 'accounts@avmsmiles.com', 'accounts'),
     person('u-09', 'Dr. A', 'planninglead@avmsmiles.com', 'planning_lead'),
     // The treating dentist, who seals the approval from 03-12-2026.
@@ -256,6 +260,25 @@ const store = memoryStore({
     { _id: 'p-dentique', ref: 'CP-0002', name: 'Dentique', engagements: [{ kind: 'oem', box_level: 'custom' }], territory: 'West', city: 'Pune', state: 'in_onboarding',
       reviewed_by: 'u-05', reviewed_at: new Date('2026-11-28'), gstin: '27BBBBB0000B1Z5', esigns: signedPapers('p-dentique', ['agreement']),
       credit_limit_paise: 0, created_at: new Date('2026-11-12'), created_by: 'u-06' },
+    // The three OEM box ways, live, each with its own login below.
+    //
+    // Added 07-12-2026. Until then every live partner in the dev data was a
+    // distributor and the two OEM accounts were stuck in onboarding with no
+    // login between them, so the OEM half of this business — three box
+    // ways, three prices, a brand kit, a setup fee and a per-box charge —
+    // had never been opened by anybody from the seat that lives in it.
+    { _id: 'p-boxcraft', ref: 'CP-0009', name: 'Boxcraft Aligners',
+      engagements: [{ kind: 'oem', box_level: 'plain' }],
+      territory: 'West', city: 'Nashik', state: 'live',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-20'), gstin: '27EEEEE0000E1Z5',
+      esigns: signedPapers('p-boxcraft', ['agreement', 'nda']),
+      credit_limit_paise: 0, created_at: new Date('2026-10-05'), created_by: 'u-06' },
+    { _id: 'p-pressmark', ref: 'CP-0010', name: 'Pressmark Dental',
+      engagements: [{ kind: 'oem', box_level: 'printed' }],
+      territory: 'West', city: 'Surat', state: 'live',
+      reviewed_by: 'u-05', reviewed_at: new Date('2026-11-20'), gstin: '24FFFFF0000F1Z5',
+      esigns: signedPapers('p-pressmark', ['agreement', 'nda']),
+      credit_limit_paise: 0, created_at: new Date('2026-10-05'), created_by: 'u-06' },
     { _id: 'p-smilenest', ref: 'CP-0003', name: 'SmileNest', engagements: [{ kind: 'oem', box_level: 'custom' }], territory: 'West', city: 'Mumbai', state: 'in_onboarding',
       reviewed_by: null, gstin: '27CCCCC0000C1Z5', esigns: signedPapers('p-smilenest', ['agreement', 'nda']),
       credit_limit_paise: 0, created_at: new Date('2026-11-14'), created_by: 'u-06' },
