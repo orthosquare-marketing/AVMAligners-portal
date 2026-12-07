@@ -32,7 +32,7 @@ import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
 import {
   Done, Field, FilterChip, Opened, Pager, Parent, Refusal, Search, Table,
-  ToothChart, state, useBrowse, useRows,
+  Masked, ToothChart, hidden, listOf, state, useBrowse, useRows,
 } from '../common.jsx';
 
 /** A plan cannot be sent for approval without these. */
@@ -327,7 +327,11 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
   // The teeth the question is about, tapped on the chart rather than typed
   // into the sentence. Gaurav's whole point on 08-12-2026: a tooth number in
   // a sentence is read wrong, and a mark on a drawing is not.
-  const [teeth, setTeeth] = useState([]);
+  //
+  // `picked`, not `teeth`: the name of a classed field means "this came from
+  // the server and may be a mask", and a test holds that. This is what the
+  // planner has tapped, which is always a list.
+  const [picked, setPicked] = useState([]);
   const [answers, setAnswers] = useState({});   // ref -> what is being typed
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState(null);
@@ -360,10 +364,10 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
       await post('/clinical-queries', {
         case_id: String(caseId),
         question: question.trim(),
-        teeth,
+        teeth: picked,
         ...(planId ? { plan_id: String(planId) } : {}),
       });
-      setQuestion(''); setTeeth([]); setAsking(false);
+      setQuestion(''); setPicked([]); setAsking(false);
       load();
       onChanged?.();
     } catch (err) { setRefusal(err.message); } finally { setBusy(false); }
@@ -397,8 +401,8 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
       {open.map((r) => (
         <div key={r._id} className="panel">
           <p><b>{r.question}</b> <span className="muted">{r.ref}</span></p>
-          {(r.teeth ?? []).length > 0 && (
-            <ToothChart marks={{ teeth: Object.fromEntries(r.teeth.map((x) => [x, { badge: '\u2022' }])) }} />
+          {listOf(r.teeth).length > 0 && (
+            <ToothChart marks={{ teeth: Object.fromEntries(listOf(r.teeth).map((x) => [x, { badge: '\u2022' }])) }} />
           )}
           {mayAnswer && (
             <>
@@ -436,8 +440,8 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
       {done.map((r) => (
         <div key={r._id} className="panel">
           <p>{r.question} <span className="muted">{r.ref}</span></p>
-          {(r.teeth ?? []).length > 0 && (
-            <p className="hint">{t('ui.tooth')}: {r.teeth.join(' · ')}</p>
+          {listOf(r.teeth).length > 0 && (
+            <p className="hint">{t('ui.tooth')}: {listOf(r.teeth).join(' · ')}</p>
           )}
           <p><b>{t('ui.answered')}:</b> {r.answer}</p>
         </div>
@@ -461,10 +465,10 @@ export function ClinicalQueries({ caseId, planId, me, onChanged }) {
           </Field>
           <p className="hint">{t('ui.tapTheTeethYouMean')}</p>
           <ToothChart
-            marks={{ teeth: Object.fromEntries(teeth.map((x) => [x, { badge: '\u2022' }])) }}
-            onTooth={(x) => setTeeth(teeth.includes(x)
-              ? teeth.filter((y) => y !== x)
-              : [...teeth, x])}
+            marks={{ teeth: Object.fromEntries(picked.map((x) => [x, { badge: '\u2022' }])) }}
+            onTooth={(x) => setPicked(picked.includes(x)
+              ? picked.filter((y) => y !== x)
+              : [...picked, x])}
           />
           <div className="row mt">
             <button type="submit" disabled={busy || question.trim().length < 10}>
@@ -765,7 +769,7 @@ export function IprChart({ chart, attachments }) {
   const points = Array.isArray(rows)
     ? rows.filter((r) => r?.between && r?.mm != null && r?.stage != null)
     : [];
-  const bonds = (attachments ?? []).filter((a) => a?.tooth && a?.stage != null);
+  const bonds = listOf(attachments).filter((a) => a?.tooth && a?.stage != null);
 
   if (!points.length && !bonds.length) {
     if (!chart) return null;
@@ -1007,7 +1011,8 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
               <div>
                 <dt>{t('col.ipr')}</dt>
                 <dd>
-                  {(p?.ipr_chart ?? p?.attachments?.length)
+                  {(hidden(p?.ipr_chart) || hidden(p?.attachments)) ? <Masked />
+                    : (listOf(p?.ipr_chart).length || listOf(p?.attachments).length)
                     ? (
                       <button type="button" className="link" onClick={() => setShowIpr((x) => !x)}>
                         {showIpr ? t('ui.hideIpr') : t('ui.seeIpr')}
@@ -1017,7 +1022,10 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
                 </dd>
               </div>
               <div><dt>{t('col.staging')}</dt><dd>{p?.staging ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}</dd></div>
-              <div><dt>{t('col.attachments')}</dt><dd>{(p?.attachments ?? []).length || '—'}</dd></div>
+              <div>
+                <dt>{t('col.attachments')}</dt>
+                <dd>{hidden(p?.attachments) ? <Masked /> : (listOf(p?.attachments).length || '—')}</dd>
+              </div>
             </dl>
 
             {/* What the dentist said about particular teeth when they sent
@@ -1040,7 +1048,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
                 video was already here; the chart was a status line saying it
                 existed, which tells a dentist about to seal a plan nothing
                 about what is being cut. */}
-            {showIpr && (p?.ipr_chart || p?.attachments?.length) && (
+            {showIpr && (listOf(p?.ipr_chart).length || listOf(p?.attachments).length) && (
               <div className="step mt">
                 <h3>{t('ui.toothChart')}</h3>
                 <IprChart chart={p.ipr_chart} attachments={p.attachments} />
@@ -1081,7 +1089,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
                     {t('ui.removeTheFilm')}
                   </button>
                 )}
-                {p?.state === 'draft' && p?.ipr_chart && (
+                {p?.state === 'draft' && listOf(p?.ipr_chart).length > 0 && (
                   <button
                     type="button" className="plain" disabled={busy}
                     onClick={() => act(
@@ -1437,9 +1445,8 @@ function VersionCompare({ versions, pick, onPick }) {
   const left = versions.find((v) => String(v._id) === String(pick?.left));
   const right = versions.find((v) => String(v._id) === String(pick?.right));
 
-  const iprOf = (v) => (Array.isArray(v?.ipr_chart) ? v.ipr_chart : [])
-    .filter((x) => x?.between);
-  const attOf = (v) => (v?.attachments ?? []).filter((x) => x?.tooth);
+  const iprOf = (v) => listOf(v?.ipr_chart).filter((x) => x?.between);
+  const attOf = (v) => listOf(v?.attachments).filter((x) => x?.tooth);
 
   // One line per thing that is different. A line per thing that is the same
   // would be a table nobody reads to the end, and the end is where the
@@ -1554,7 +1561,7 @@ function VersionCompare({ versions, pick, onPick }) {
  * left; the list is how they read what it actually said.
  */
 function ToothNotes({ plan }) {
-  const notes = plan?.tooth_notes ?? [];
+  const notes = listOf(plan?.tooth_notes);
   if (!notes.length) return null;
 
   // Newest round first: that is the one being acted on. An older round stays
@@ -1780,14 +1787,10 @@ function EditPlan({ plan, busy, onSave, onCancel }) {
   // rather than shown as marks on teeth it cannot name. Nothing is lost that
   // a person could read: the old value is still on the record until saved.
   const [ipr, setIpr] = useState(
-    Array.isArray(plan?.ipr_chart)
-      ? plan.ipr_chart.filter((p) => p?.between && p?.mm != null && p?.stage != null)
-      : [],
+    listOf(plan?.ipr_chart).filter((p) => p?.between && p?.mm != null && p?.stage != null),
   );
   const [atts, setAtts] = useState(
-    Array.isArray(plan?.attachments)
-      ? plan.attachments.filter((a) => a?.tooth && a?.stage != null)
-      : [],
+    listOf(plan?.attachments).filter((a) => a?.tooth && a?.stage != null),
   );
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
@@ -2019,8 +2022,8 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
    */
   const CHECKS = [
     ['film_watched', true],
-    ['ipr_reviewed', (plan?.ipr_chart ?? []).length > 0],
-    ['attachments_reviewed', (plan?.attachments ?? []).length > 0],
+    ['ipr_reviewed', listOf(plan?.ipr_chart).length > 0],
+    ['attachments_reviewed', listOf(plan?.attachments).length > 0],
     ['patient_shown', false],
   ];
   const missing = CHECKS.filter(([k, needed]) => needed && checks[k] !== true).map(([k]) => k);
@@ -2064,7 +2067,7 @@ function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
           enamel it proposes to cut are all here now, above the signing. */}
       <PlanFilm plan={plan} />
 
-      {(plan?.ipr_chart || plan?.attachments?.length) && (
+      {(listOf(plan?.ipr_chart).length || listOf(plan?.attachments).length) && (
         <div className="step mt">
           <h3>{t('ui.toothChart')}</h3>
           <IprChart chart={plan.ipr_chart} attachments={plan.attachments} />

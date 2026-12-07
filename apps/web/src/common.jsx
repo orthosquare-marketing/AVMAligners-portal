@@ -11,7 +11,15 @@ import { heldBy, holderWords, turnOf, FDI_UPPER, FDI_LOWER, contactKey } from '@
 import { get } from './api.js';
 import { t, stateWord } from './i18n/active.js';
 
-export const MASK = '••••';
+// The mask and the two readers of it live in a plain module, so the test
+// that holds this rule can import them without a JSX loader.
+export { MASK, listOf, hidden } from './masking.js';
+import { MASK } from './masking.js';
+
+/** The mask, drawn. Says "not yours to see", never "there is none". */
+export function Masked() {
+  return <span className="masked" title={t('ui.notYoursToSee')}>{MASK}</span>;
+}
 
 /** A column heading, translated where it has a key. */
 export const col = (label) =>
@@ -597,15 +605,18 @@ const BOX = { w: arcWidth + PAD * 2, h: ROW * 2 + PAD * 2 };
  * marks, or it cannot be hit on a phone.
  */
 function Arch({
-  teeth, y, label, marks, onTooth, onContact, selected,
+  // `row`, not `teeth`: the name of a classed field means "this came from
+  // the server and may be a mask", and a test holds that. These are the
+  // chart's own sixteen, which are never anything else.
+  row, y, label, marks, onTooth, onContact, selected,
 }) {
-  const gaps = teeth.slice(0, -1).map((a, i) => [a, teeth[i + 1], i]);
+  const gaps = row.slice(0, -1).map((a, i) => [a, row[i + 1], i]);
 
   return (
     <g>
       <text x={PAD} y={y - 8} className="tc-label">{label}</text>
 
-      {teeth.map((tooth, i) => {
+      {row.map((tooth, i) => {
         const mark = marks?.teeth?.[tooth];
         const x = PAD + i * PITCH;
         const on = selected?.tooth === tooth;
@@ -706,11 +717,11 @@ export function ToothChart({
         aria-label={caption ?? t('ui.toothChart')}
       >
         <Arch
-          teeth={FDI_UPPER} y={PAD + 14} label={t('ui.upperArch')}
+          row={FDI_UPPER} y={PAD + 14} label={t('ui.upperArch')}
           marks={marks} onTooth={onTooth} onContact={onContact} selected={selected}
         />
         <Arch
-          teeth={FDI_LOWER} y={PAD + 14 + ROW} label={t('ui.lowerArch')}
+          row={FDI_LOWER} y={PAD + 14 + ROW} label={t('ui.lowerArch')}
           marks={marks} onTooth={onTooth} onContact={onContact} selected={selected}
         />
       </svg>
