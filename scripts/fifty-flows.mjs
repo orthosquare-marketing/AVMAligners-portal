@@ -577,7 +577,11 @@ def(24, 'D', 'approved plan to set generation to printing to the floor', async (
 
   // The floor cannot print a case it has no files for, so the stage files
   // are really uploaded before it is sent.
-  const files = await upload('set_files', sg.data._id ?? sg.data.ref, { as: SEAT.planner, type: 'application/zip', name: 'stages.zip' });
+  // The stage files hang off the *plan* they were generated from, not off
+  // the set generation — `PARENTS.set_files` in the files router. The
+  // walker had the set generation here and the 404 was the portal being
+  // right.
+  const files = await upload('set_files', one._id, { as: SEAT.planner, type: 'application/zip', name: 'stages.zip' });
   if (files.status >= 400) return `the stage files could not be uploaded: ${refusalReason(files)}`;
 
   const print = await call('POST', `/set-generations/${sg.data.ref}/state`, {
