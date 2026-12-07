@@ -55,39 +55,51 @@ than a flag, because a flag cannot be versioned and cannot be audited.
    capacity (guardian or self). A consent that lives as a tick on the case
    cannot survive a patient turning eighteen.
 
-**Who controls which master.** Gaurav asked this directly, and it is the
-right question: a master with no owner is edited by whoever is nearest, and a
-master owned by everybody drifts. The rule applied throughout is that the
-person who *knows* the fact owns the list, and where the fact is money,
-Management owns the part that is money.
+**Who controls which master.** Gaurav asked this twice, and then settled it:
+Admin and Super Admin have **complete control over every master**. That is now
+true in the code, and it is held by a test written against the list of masters
+rather than a copy of it, so a master added next month is theirs without
+anybody remembering.
 
-| Master | Who controls it | Who may only read it |
+Giving it to them took a change worth recording. The masters had no book of
+their own — the price list lived in money, the packaging in stock, the remake
+reasons in quality — so the only way to hand Admin all of them was to give
+Admin Full on every area, and that same row would then have been able to write
+a patient's clinical record and seal a treatment plan. The seal is the
+treating dentist's in law and is not ours to lend to an administrator. So the
+masters became a thirteenth area, appended rather than inserted, and Admin
+holds that one Full while `cases` and `approval` stay as they were. A test
+asserts both halves: Admin reaches every master, and Admin cannot approve.
+
+Beneath that, each list still has the person who answers for it:
+
+| Master | Day-to-day owner | Notes |
 |---|---|---|
-| Roles and the access grid | **Admin** (access area) — and it can never grant the access area to anybody else | everyone |
-| Logins, scopes, dentist logins | **Admin** | the partner asks, never issues |
-| Modules, phases, lifecycles, references | **nobody in the portal** — the system's skeleton, changed in code and reviewed | everyone |
-| File kinds, size caps, storage limits | **Admin** | everyone |
-| Price list and slab rates | **Accounts** proposes, **Management** approves | Namrata, partners |
-| Discount limit (the 7%) | **Management** | Namrata |
-| Credit limit per partner | **Accounts**; anything unusual to **Management** | partner sees their own |
-| Offers, including the Christmas offer | **Marketing** | Accounts bills from it |
-| Lead sources and connected forms | **Marketing** | the desks |
-| Cancellation terms *(new)* | **Management** — it decides what a partner is charged | Accounts, production |
-| Countries and currencies *(new)* | **Accounts** — billing is theirs; the residency column is fixed and not theirs to change | everyone |
-| Remake reasons *(new)* | **Quality** owns the causes; **Management** owns which of them draw the partner's credit | production, accounts |
-| Packaging, box levels, dielines | **Manthan** — what the factory can actually make | Marketing, partners |
-| Branding charges | **Management** | Manthan, Accounts |
-| Brand kits *(per partner)* | the **partner** supplies; **Marketing** checks the artwork; **Manthan** passes it as printable; the seal is **Admin's** | the dentist never sees the kit, only its result |
-| Materials, machines, stations | **Manthan** | quality, purchase |
-| Prescription vocabulary | **Planning lead** | dentists, planners |
-| Consent capacities *(new)* | **nobody** — a fixed pair, guardian and self | everyone |
-| Hostname → brand map *(new)* | **Admin** | nobody else, because it decides whose name appears before anyone has logged in |
+| Products, price lists, tax rates and HSN | **Accounts** | price lists approved by Management |
+| Credit limits | **Accounts** | anything unusual approved by Management |
+| Countries and currencies | **Accounts** | the residency column is fixed — patient records stay in India whoever the partner is |
+| Cancellation terms, branding charges, the discount limit | **Accounts** keeps them; **Management** approves | money, so Management has the say |
+| Offers, lead sources | **Marketing** | |
+| Territories, business types, lost-lead reasons | **Namrata** | |
+| Treatment packages, prescription vocabulary, plan rejection reasons | **Planning lead** | |
+| Packaging and box levels, materials, machines | **Manthan**, with Inventory on materials | what the factory can actually make |
+| Remake reasons, quality reject reasons | **Quality** | Management decides which causes draw the partner's credit |
+| Couriers and the pin codes they serve | **Dispatch and logistics** | |
+| Document types, holidays and working days, file kinds and caps, hostname-to-brand | **Admin alone** | each decides who sees what |
+| Roles, the access grid, every login | **Admin alone** | and never granted to another role, at any level |
+| Modules, phases, lifecycles, references | **nobody in the portal** | the skeleton: code, reviewed |
 
-Two rules hold across the table. A master that decides **money** is
-Management's, even where somebody else owns the list it sits on — which is why
-Quality names the remake causes but not which ones a partner pays for. And a
-master that decides **who can see what** is Admin's alone, which is why the
-hostname map is not Marketing's even though it is about branding.
+Two rules run through the table. A master that decides **money** gives
+Management the say even where somebody else keeps the list — and that say is
+an approval in the lifecycle, never a write letter, because Management reads
+everything in this portal and presses nothing. A master that decides **who can
+see what** is Admin's alone, which is why the hostname map is not Marketing's
+even though it is about branding.
+
+Writing the test found the first fault immediately: Namrata owned three lists
+she could not open, because her row read the masters area and did not write
+it. An owner who cannot reach their own screen is a list with nobody keeping
+it, and it fails silently — the screen is simply absent from the menu.
 
 **New roles — none.** I looked for one and did not need it. The gap the cases
 exposed was remakes and complaints, which in Phase 1 sit with the production

@@ -127,9 +127,33 @@ export const LOGINS = [
 
 export const ACCESS = { NONE: 0, READ: 1, WRITE: 2, FULL: 3 };
 
+/**
+ * The books of the business. One letter per area in every `ACCESS_GRID` row.
+ *
+ * `masters` was added thirteenth on 07-12-2026, and **appended** rather than
+ * slotted in beside `access` where it reads better — because the position of
+ * an area in this list is the position of its letter in every row, and
+ * inserting one would silently shift every role's permissions by a column.
+ * A new area goes on the end, always.
+ *
+ * Why it exists: Gaurav asked that Admin and Super Admin have complete
+ * control over the masters. Before this, the masters had no book of their own
+ * — the price list lived in money, the packaging in stock, the remake reasons
+ * in quality — so the only way to give Admin every master was to give Admin
+ * Full on every area, and that would have handed the same row the power to
+ * approve a treatment plan and write a patient's clinical record. The seal on
+ * a plan is the treating dentist's in law, not ours to lend to an
+ * administrator.
+ *
+ * So the masters become their own book. Admin and Super Admin hold it Full.
+ * The people who answer for a particular list keep Write on it through
+ * `MASTER_OWNERS`, and everyone else reads what they need and changes
+ * nothing.
+ */
 export const AREAS = [
   'access', 'partners', 'leads', 'sales', 'cases', 'approval',
   'production', 'quality', 'stock', 'dispatch', 'money', 'support',
+  'masters',
 ];
 
 /**
@@ -153,7 +177,11 @@ export const AREAS = [
  */
 export const JOURNEY = [
   'leads', 'sales', 'partners', 'cases', 'approval',
-  'production', 'quality', 'stock', 'dispatch', 'money', 'support', 'access',
+  'production', 'quality', 'stock', 'dispatch', 'money', 'support',
+  // Administration sits at the end because it is not part of any day's work,
+  // and the masters sit beside it for the same reason: a list is set up once
+  // and then read a thousand times.
+  'masters', 'access',
 ];
 
 /**
@@ -368,19 +396,19 @@ export const NOT_IN_MENU = {
 // scope can actually deliver, and a test in scope.test.js now fails if the
 // two ever drift apart again.
 const GRID = {
-  super_admin:     'FFFFFFFFFFFF',
-  admin:           'FFRRRRRRRRFF',
-  management:      'RRRRRRRRRRRR',
+  super_admin:     'FFFFFFFFFFFFF',
+  admin:           'FFRRRRRRRRFFF',
+  management:      'RRRRRRRRRRRRR',
   // W on partners, not F. Decided 03-12-2026: where a distributor needs no
   // visit, Business Development closes the lead themselves and raises the
   // account — so they must be able to open one and fill it in. Making it
   // live stays out of reach, which is what W means and what the partner
   // lifecycle's `by` list says in the other direction.
-  bizdev:          '-WF---------',
+  bizdev:          '-WF----------',
   // The head of the desk may do what the desk may do. What makes the role a
   // head is scope — the desk's whole board instead of one caller's list — not
   // a wider letter here.
-  bizdev_head:     '-WF---------',
+  bizdev_head:     '-WF----------',
   // A sales head's scope is their own territories, and scope reaches only
   // partners, leads and territories there. The row used to promise R on
   // cases, production, dispatch, money and support as well, and every one of
@@ -389,13 +417,13 @@ const GRID = {
   // actually deliver. Giving a regional head their territory's cases and
   // invoices means scoping those through the partner, which is a change to
   // scope.js, not to this line.
-  sales_head:      '-FFF--------',
-  sales_program_head: '-FFFRRRRRRRR',
-  sales_member:    '-WWF--------',
+  sales_head:      '-FFF---------',
+  sales_program_head: '-FFFRRRRRRRRW',
+  sales_member:    '-WWF---------',
   // Write on sales is Offers and nothing else: the area's other module is
   // taken away by name in NOT_IN_MENU. Drafting an offer is a write;
   // *running* one is a lifecycle move, and the offer lifecycle names who.
-  marketing:       '---W--------',
+  marketing:       '---W--------W',
   // Commercial, not clinical. On 03-12-2026 the case itself moved to the
   // treating dentist — they raise it, upload the records and approve the
   // plan — and the partner's part is the account, the money and the
@@ -407,34 +435,34 @@ const GRID = {
   // than a whole area, so it is in SOLE_AUTHORITY below and not expressed by
   // taking a letter away from this row. Full would be the verb that
   // approves, and that is not theirs either.
-  partner:         '-R--WR---RRW',
+  partner:         '-R--WR---RRW-',
   // The treating dentist drives the clinical side end to end: Write on cases
   // to raise one, add the patient and upload the records, and Full on
   // approval because the seal is theirs. Nothing else — a clinician, not a
   // user of the factory.
-  dentist:         '----WF------',
+  dentist:         '----WF-------',
   // The planning lead's letters are the planner's, to the letter. A lead who
   // could do something their team cannot is a lead whose work nobody else
   // can pick up; what the role adds is sight of every planner's queue, and
   // that is scope, not access.
-  planning_lead:   '----WR------',
-  planner:         '----WR------',
-  purchase:        '------R-F---',
-  inventory:       '------R-FR--',
+  planning_lead:   '----WR------W',
+  planner:         '----WR------R',
+  purchase:        '------R-F---R',
+  inventory:       '------R-FR--W',
   // Full across the four factory areas he answers for. Including quality:
   // decided 05-12-2026 by Gaurav Kudalkar, against the usual argument that
   // the inspector should be independent of the floor under delivery
   // pressure. The compensating control is R04 — every pass and every
   // rejection is a register row naming the inspector, so a head who passes
   // his own floor's work is doing it on the record.
-  factory_head:    '----RRFFFF--',
-  production_head: '----RRFRRR--',
-  operator:        '------W-R---',
-  quality:         '------RFRR--',
-  dispatch:        '----R-RRRF--',
-  logistics:       '----R-R--F--',
-  accounts:        '-R--R----RF-',
-  support:         '-R--R------F',
+  factory_head:    '----RRFFFF--W',
+  production_head: '----RRFRRR--W',
+  operator:        '------W-R---R',
+  quality:         '------RFRR--W',
+  dispatch:        '----R-RRRF--W',
+  logistics:       '----R-R--F--W',
+  accounts:        '-R--R----RF-W',
+  support:         '-R--R------FR',
 };
 
 const LETTER = { F: ACCESS.FULL, W: ACCESS.WRITE, R: ACCESS.READ, '-': ACCESS.NONE };
@@ -445,6 +473,86 @@ export const ACCESS_GRID = Object.fromEntries(
     Object.fromEntries(AREAS.map((area, i) => [area, LETTER[row[i]]])),
   ]),
 );
+
+/**
+ * Who owns each master list.
+ *
+ * Gaurav, 07-12-2026: "I want admin or super admin to have complete control
+ * over the masters." They do — both rows hold the masters area Full, and
+ * nothing below takes that away. What this table adds is the day-to-day
+ * owner: the person who *knows* the fact and is expected to keep it right.
+ *
+ * Two things decided it. Where a master decides **money**, Management has the
+ * say even if somebody else keeps the list — which is why Quality names the
+ * remake causes but does not decide which of them a partner pays for. That
+ * say is an `approved_by`, not a write letter: Management reads everything in
+ * this portal and presses nothing, and their power is in the lifecycle's own
+ * `by` lists, exactly as it is for a discount. A test holds that row to
+ * nothing but R, and giving them a letter here to express ownership would
+ * have broken it for the sake of a word.
+ *
+ * Where a master decides **who can see what**, it is Admin's alone, which is
+ * why the hostname-to-brand map is not Marketing's even though it is about
+ * branding.
+ *
+ * `owners` is who may write it. Admin and Super Admin are deliberately left
+ * out of every row: their Full letter already covers all of it, and repeating
+ * them twenty times would mean a new master could be added and quietly not
+ * be theirs.
+ */
+export const MASTERS = {
+  // Commercial
+  products:            { name: 'Products',             owners: ['accounts'] },
+  price_lists:         { name: 'Price lists',          owners: ['accounts'], approved_by: ['management'] },
+  tax_rates:           { name: 'Tax rates and HSN',    owners: ['accounts'] },
+  countries:           { name: 'Countries and currencies', owners: ['accounts'], fixed: ['residency'] },
+  credit_limits:       { name: 'Credit limits',        owners: ['accounts'], approved_by: ['management'] },
+  cancellation_terms:  { name: 'Cancellation terms',   owners: ['accounts'], approved_by: ['management'] },
+  branding_charges:    { name: 'Branding charges',     owners: ['accounts'], approved_by: ['management'] },
+  discount_limit:      { name: 'Discount limit',       owners: [], approved_by: ['management'] },
+  // Demand
+  offers:              { name: 'Offers',               owners: ['marketing'] },
+  lead_sources:        { name: 'Lead sources',         owners: ['marketing'] },
+  lost_lead_reasons:   { name: 'Lost lead reasons',    owners: ['sales_program_head'] },
+  business_types:      { name: 'Business types',       owners: ['sales_program_head'] },
+  territories:         { name: 'Territories',          owners: ['sales_program_head'] },
+  // Clinical
+  treatment_packages:  { name: 'Treatment packages',   owners: ['planning_lead'] },
+  prescription_terms:  { name: 'Prescription vocabulary', owners: ['planning_lead'] },
+  rejection_reasons:   { name: 'Plan rejection reasons', owners: ['planning_lead'] },
+  // Factory
+  packaging:           { name: 'Packaging and box levels', owners: ['factory_head', 'production_head'] },
+  materials:           { name: 'Materials',            owners: ['factory_head', 'inventory'] },
+  machines:            { name: 'Machines',             owners: ['factory_head', 'production_head'] },
+  remake_reasons:      { name: 'Remake reasons',       owners: ['quality'], money_by: ['management'] },
+  quality_reasons:     { name: 'Quality reject reasons', owners: ['quality'] },
+  // Out the door
+  couriers:            { name: 'Couriers and pin codes', owners: ['dispatch', 'logistics'] },
+  // Administration — Admin's alone, because each decides who sees what.
+  document_types:      { name: 'Document types',      owners: [] },
+  holidays:            { name: 'Holidays and working days', owners: [] },
+  hostname_brands:     { name: 'Hostname to brand',   owners: [] },
+  file_kinds:          { name: 'File kinds and caps', owners: [] },
+};
+
+export const MASTER_KEYS = Object.keys(MASTERS);
+
+/** Admin and Super Admin hold every master; everyone else holds their own. */
+export const MASTER_FULL = ['admin', 'super_admin'];
+
+/**
+ * May this role change this master?
+ *
+ * Admin and Super Admin: always. An owner: their own. Anybody else: no, and
+ * the screen says whose it is rather than only refusing — a person who is
+ * told "Accounts keep this one" goes to Accounts, and a person told only
+ * "not allowed" comes back to us.
+ */
+export const mayWriteMaster = (role, key) =>
+  MASTER_FULL.includes(role) || Boolean(MASTERS[key]?.owners?.includes(role));
+
+/** Whose list is it, for the sentence beside a disabled control. */
+export const masterOwners = (key) => MASTERS[key]?.owners ?? [];
 
 // ---------------------------------------------------------------------------
 // 3. Reserved permissions

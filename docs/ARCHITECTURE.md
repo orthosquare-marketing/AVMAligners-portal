@@ -33,10 +33,15 @@ it.
 Everything the portal refuses, it refuses from `packages/core`, which knows
 nothing about HTTP. Four things live there:
 
-**Areas** (12) — the books of the business: access, partners, leads, sales,
-cases, approval, production, quality, stock, dispatch, money, support.
+**Areas** (13) — the books of the business: access, partners, leads, sales,
+cases, approval, production, quality, stock, dispatch, money, support,
+masters. `masters` was appended thirteenth on 07-12-2026 so that Admin and
+Super Admin could hold every master list Full without also holding Full on
+cases and approval, where the seal on a treatment plan is the treating
+dentist's in law. A new area is appended, never inserted: the position of an
+area in this list is the position of its letter in every row.
 
-**Logins** (23) over 17 roles, each with one row in `ACCESS_GRID`: twelve
+**Logins** (23) over 17 roles, each with one row in `ACCESS_GRID`: thirteen
 characters, one per area, in the order above. `F` full, `W` write, `R` read,
 `-` none. A new role is a new row and no code changes.
 
@@ -487,7 +492,7 @@ people learn to click past.
 
 ## Modules a role has no use for
 
-`NOT_IN_MENU` in the spine. The grid is twelve letters and a module belongs
+`NOT_IN_MENU` in the spine. The grid is one letter per area and a module belongs
 to an area, so a role that reads production reads every production module.
 Usually right; now and then it offers somebody a screen they will never
 open, and a menu with dead entries stops being read.
