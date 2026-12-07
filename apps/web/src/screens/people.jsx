@@ -25,7 +25,7 @@ import {
   AskLine, Done, Field, FilterChip, Pager, Parent, Refusal, Search, Table,
   state, useBrowse,
 } from '../common.jsx';
-import { ageFrom } from './cases.jsx';
+import { ageFrom, BLANK_PATIENT, NewPatientFields, patientBody } from './cases.jsx';
 
 /**
  * What a screen needs to act on a row and show how it went.
@@ -327,6 +327,15 @@ export function Patients({ me, opened, drill }) {
   const mayErase = role === 'admin' || role === 'super_admin';
   const canSeeCases = Boolean(me?.menu?.find((m) => m.key === 'M10'));
 
+  // The chain Gaurav set out runs partner → dentist → patient → case, and
+  // until 07-12-2026 a patient could only be registered from inside the
+  // new-case form. The route has always taken one on its own — it even says
+  // so: "a dentist adding their own patient needs no id: their login carries
+  // the chair" — so a dentist with a patient but no case yet had nowhere to
+  // put them. Write on cases is what the route asks for.
+  const mayAdd = (me?.menu?.find((m) => m.key === 'M27')?.level ?? 0) >= 2;
+  const [adding, setAdding] = useState(null);
+
   return (
     <>
       <h1>{t('module.M27')}</h1>
@@ -353,6 +362,39 @@ export function Patients({ me, opened, drill }) {
         forgave={browse.forgave}
         hint={t('ui.searchPatientsOn')}
       />
+
+      {mayAdd && !adding && (
+        <div className="row mt">
+          <button type="button" onClick={() => setAdding({ ...BLANK_PATIENT })}>
+            {t('ui.newPatient')}
+          </button>
+        </div>
+      )}
+
+      {adding && (
+        <form
+          className="panel mt"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(async () => {
+              await post('/patients', patientBody(adding));
+              setAdding(null);
+            }, t('ui.patientAdded'));
+          }}
+        >
+          <h2>{t('ui.newPatient')}</h2>
+          <p className="sub">{t('ui.patientGoesToYourChair')}</p>
+          <NewPatientFields value={adding} lists={me?.lists} onChange={setAdding} />
+          <div className="row mt">
+            <button type="submit" disabled={busy || !adding.patient_name.trim()}>
+              {busy ? t('ui.saving') : t('ui.addThePatient')}
+            </button>
+            <button type="button" className="plain" onClick={() => setAdding(null)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </form>
+      )}
 
       <Table
         browse={browse}
