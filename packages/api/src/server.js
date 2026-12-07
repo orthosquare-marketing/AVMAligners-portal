@@ -13,6 +13,26 @@ import { createApi } from './app.js';
 import { mongoStore } from './store.js';
 import { verifyAccess } from './auth.js';
 import { bootstrapFirstUser } from './bootstrap.js';
+
+/**
+ * The name of the index Mongo is complaining about.
+ *
+ * Codes 85 and 86 are IndexOptionsConflict and IndexKeySpecsConflict, and
+ * neither carries the name as a field — it is in the sentence, quoted. So
+ * the sentence is read, and if it cannot be read the caller falls back to
+ * warning and leaving the index alone, which is what it always did.
+ *
+ * Pulled out of the boot path so it can be tested without a mongod, since
+ * none can run in the build environment.
+ */
+export function conflictingIndexName(e) {
+  const said = typeof e?.message === 'string' ? e.message : '';
+  // Both messages quote the name, in one of two shapes depending on the
+  // server version: `name: "x"` in the echoed index spec, or the older
+  // "An existing index 'x' has ...".
+  const quoted = said.match(/name:\s*"([^"]+)"/) ?? said.match(/index '([^']+)'/);
+  return quoted ? quoted[1] : null;
+}
 import { filesFromEnv } from './files.js';
 import { gatewayFromEnv } from './razorpay.js';
 import { leegalityFromEnv } from './leegality.js';
@@ -94,13 +114,49 @@ export async function start() {
   // somebody about and then drop by hand; it is not a reason to refuse to
   // start, because the portal works without that one index and a portal that
   // will not start is a portal nobody can use.
+  // An index already there under different options used to be warned about
+  // and left alone, to be "dropped by hand". It never was, and on 07-12-2026
+  // that cost a live feature: `patient_code` became optional, the model
+  // dropped `unique` from the index over it, and Atlas kept the old unique
+  // one because the name matched. Nothing failed at boot and nothing failed
+  // in any test — the in-memory store has no indexes at all — so the first
+  // sign would have been a dentist being refused their second patient with
+  // no clinic number, with a duplicate-key error about a field they left
+  // blank on purpose.
+  //
+  // So the model file is the truth and the database is made to agree with
+  // it: the conflicting index is dropped and built again as declared, with
+  // both shapes written to the log so the change is on the record. A drop
+  // that is immediately followed by the declared build is the smallest way
+  // to say "this is what the index is meant to be".
+  //
+  // Still never a reason to refuse to start. If the drop or the rebuild
+  // fails, it goes back to warning and carrying on, because a portal that
+  // will not start is a portal nobody can use.
   const buildIndexes = async (M) => {
     try {
       await M.createIndexes();
     } catch (e) {
-      if (e?.code === 85 || e?.code === 86) {
+      if (e?.code !== 85 && e?.code !== 86) throw e;
+
+      const name = conflictingIndexName(e);
+      if (!name) {
         console.warn(`index on ${M.collection.name} left as it is: ${e.message}`);
-      } else throw e;
+        return;
+      }
+      try {
+        const [existing] = (await M.collection.indexes())
+          .filter((ix) => ix.name === name);
+        console.warn(
+          `index ${name} on ${M.collection.name} disagrees with the model; `
+          + `rebuilding it. Was: ${JSON.stringify(existing ?? null)}`,
+        );
+        await M.collection.dropIndex(name);
+        await M.createIndexes();
+        console.log(`index ${name} on ${M.collection.name} rebuilt as declared`);
+      } catch (again) {
+        console.warn(`index on ${M.collection.name} left as it is: ${again.message}`);
+      }
     }
   };
   for (const M of Object.values(MODELS)) await buildIndexes(M);
