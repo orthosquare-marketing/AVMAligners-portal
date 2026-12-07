@@ -177,3 +177,61 @@ say(`\n  ${fixable.length} correctable, ${sealed.length} sealed on purpose, ${ga
 
 say('Fields that record a moment, which stay unamendable wherever they sit:');
 say(`  ${MOMENT_FIELDS.join(', ')}\n`);
+
+// --- the same question, role by role -------------------------------------
+//
+// Gaurav asked for it "in all the roles", and the walk above answers it by
+// record type. Those mostly overlap, because a role only ever acts through a
+// route — but "can dispatch fix its own typo" is the question he asked, so
+// it is worth answering in those words rather than leaving it to be inferred.
+//
+// For each role: what it can create or write, and of those, which it can put
+// right afterwards. A role that can make a thing and never correct it is
+// exactly the case he was describing.
+
+const { ACCESS_GRID, AREAS, LOGINS } = await import('@avm/core');
+
+// Which area each collection's correction route is authorised against, taken
+// from the routes above rather than from a second list that could drift.
+const areaOf = new Map();
+for (const [coll, rows] of corrections) {
+  const area = rows[0].area.split(':')[0];
+  if (area && area !== '(no') areaOf.set(coll, area);
+}
+
+// What a role may write at all, so "cannot correct" is only said about
+// things that role could have got wrong in the first place.
+// The grid returns a level, not a letter: 0 none, 1 read, 2 write, 3 full.
+const writes = (role, area) => (ACCESS_GRID[role]?.[area] ?? 0) >= 2;
+
+say('\nROLE BY ROLE\n');
+say('What each role can write, and whether it can put its own mistake right.\n');
+
+const roles = Object.keys(ACCESS_GRID).sort();
+for (const role of roles) {
+  const canFix = [];
+  const cannot = [];
+
+  for (const m of all) {
+    if (appendOnly(m.collection)) continue;
+    const area = areaOf.get(m.collection);
+    if (area) {
+      // There is a correction route; may this role reach it?
+      if (writes(role, area)) canFix.push(m.collection);
+      continue;
+    }
+    // No correction route at all. Name it only for roles that write
+    // somewhere the collection is written — otherwise every role would be
+    // listed against every gap.
+    const touched = seen.get(m.collection);
+    if (!touched) continue;
+    const anyArea = AREAS.find((a) => writes(role, a) && m.collection.includes(a.slice(0, 4)));
+    if (anyArea) cannot.push(m.collection);
+  }
+
+  const label = (LOGINS?.find?.((l) => l.key === role)?.name) ?? role;
+  say(`  ${label}`);
+  say(`      can correct: ${canFix.length ? canFix.join(', ') : '\u2014'}`);
+  if (cannot.length) say(`      cannot:      ${cannot.join(', ')}`);
+}
+say('');

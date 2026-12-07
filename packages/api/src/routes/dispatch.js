@@ -496,6 +496,77 @@ export function consignmentRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * Putting right a mistyped waybill or courier.
+   *
+   * Gaurav, 07-12-2026, walking every role for mistakes that ought to be
+   * fixable: "if that mistake is not causing any harm then you should give
+   * edit access to rectify that mistake."
+   *
+   * Dispatch could correct nothing at all, and this is the one that bites.
+   * A waybill is typed off a courier's label, one digit wrong, and there was
+   * no way back: the dentist is handed a tracking number that follows
+   * somebody else's parcel or nothing at all, and the portal goes on
+   * insisting it is right. That is worse than a blank, because a wrong
+   * number is believed.
+   *
+   * It is also the one correction with a privacy edge, which is why the
+   * clash check from the handover is applied again here: a waybill that
+   * belongs to another consignment would show one partner the movements of
+   * another's parcel.
+   *
+   * The handover register row is **not** touched. It is the evidence of what
+   * was declared to the courier at that moment, and 21 CFR 11.10(e) is the
+   * rule the whole portal follows here — a correction must not obscure what
+   * was recorded before it. So the register keeps the original, the
+   * consignment carries the corrected number, and the audit event holds both.
+   *
+   * Only before delivery. Once a parcel has arrived against a waybill, that
+   * waybill is part of how it was proved to have arrived.
+   */
+  r.post('/:ref/waybill', authorize('dispatch', 'update'),
+    validate(z.object({
+      waybill: z.string().min(3),
+      courier: z.string().min(2).optional(),
+      reason: z.string().min(5),
+    })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('consignments', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        if (found.delivered_at) {
+          return res.status(409).json({
+            code: 'WRONG_STATE',
+            error: 'This parcel has been delivered against that waybill, so the waybill '
+              + 'is part of the proof it arrived. Raise what went wrong on the case instead.',
+          });
+        }
+
+        const clash = await req.db.findOne('consignments', { waybill: req.body.waybill });
+        if (clash && String(clash._id) !== String(found._id)) {
+          return res.status(409).json({
+            error: 'That waybill is already on another consignment.',
+            code: 'GUARD',
+          });
+        }
+
+        const updated = await req.db.update('consignments', { _id: found._id }, {
+          waybill: req.body.waybill,
+          ...(req.body.courier ? { courier: req.body.courier } : {}),
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+
+        await req.audit('consignment.waybill', 'consignment', found.ref, {
+          before: { waybill: found.waybill, courier: found.courier },
+          after: { waybill: updated.waybill, courier: updated.courier },
+          reason: req.body.reason,
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
   /** A courier scan. Appended to R08 and never replaced, because the next
    *  scan does not make the last one untrue. */
   r.post('/:ref/event', authorize('dispatch', 'update'),

@@ -134,3 +134,75 @@ test('somebody else cannot withdraw your upload', async () => {
   });
   assert.notEqual(r.status, 200, 'somebody else withdrew an upload that was not theirs');
 });
+
+// --- a mistyped waybill ---------------------------------------------------
+//
+// Walking every role for mistakes that ought to be fixable turned up that
+// Dispatch could correct nothing at all. This is the one that bites: a
+// waybill typed off a courier's label, one digit wrong, and no way back. The
+// dentist is handed a number that follows somebody else's parcel, and the
+// portal goes on insisting it is right — which is worse than a blank,
+// because a wrong number is believed.
+
+const shipped = {
+  _id: 'cn-1', ref: 'CN-000009', partner_id: 'p-coastal', case_id: 'c-884',
+  box_id: 'bx-9', courier: 'Shiprocket', waybill: 'SR12345678',
+  picked_up_at: new Date('2026-12-05'), delivered_at: null,
+  created_at: new Date('2026-12-05'), created_by: 'u-20',
+};
+
+test('dispatch corrects a mistyped waybill, and the trail keeps the wrong one', async () => {
+  const { app, store } = portal({ seed: { ...SEED, consignments: [shipped] } });
+
+  // A reason is required. "Changed the waybill" with nothing beside it is
+  // the kind of edit that makes a trail worth less than no trail.
+  const silent = await call(app, 'POST', '/api/consignments/CN-000009/waybill', {
+    as: 'dispatch', body: { waybill: 'SR12345679' },
+  });
+  assert.equal(silent.status, 400, JSON.stringify(silent.body));
+
+  const r = await call(app, 'POST', '/api/consignments/CN-000009/waybill', {
+    as: 'dispatch',
+    body: { waybill: 'SR12345679', reason: 'Last digit typed wrong off the label.' },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+
+  const row = store._data.consignments.find((c) => c.ref === 'CN-000009');
+  assert.equal(row.waybill, 'SR12345679');
+
+  // 11.10(e): the correction must not obscure what was recorded before it.
+  const event = (store._data.audit_events ?? []).find((e) => e.action === 'consignment.waybill');
+  assert.ok(event, 'a waybill was corrected with nothing in the trail');
+  assert.equal(event.before.waybill, 'SR12345678');
+  assert.equal(event.after.waybill, 'SR12345679');
+});
+
+test('a waybill that belongs to another parcel is refused', async () => {
+  // The one correction with a privacy edge: a waybill on somebody else's
+  // consignment would show one partner the movements of another's parcel.
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      consignments: [shipped, { ...shipped, _id: 'cn-2', ref: 'CN-000010', waybill: 'SR99999999' }],
+    },
+  });
+  const r = await call(app, 'POST', '/api/consignments/CN-000009/waybill', {
+    as: 'dispatch', body: { waybill: 'SR99999999', reason: 'Typed the wrong one.' },
+  });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.match(r.body.error, /another consignment/i);
+});
+
+test('a delivered parcel keeps the waybill it was delivered against', async () => {
+  const { app } = portal({
+    seed: {
+      ...SEED,
+      consignments: [{ ...shipped, delivered_at: new Date('2026-12-06') }],
+    },
+  });
+  const r = await call(app, 'POST', '/api/consignments/CN-000009/waybill', {
+    as: 'dispatch', body: { waybill: 'SR12345679', reason: 'Tidying up.' },
+  });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'WRONG_STATE');
+});
