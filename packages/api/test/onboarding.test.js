@@ -1103,3 +1103,123 @@ test('and consent is a record, not a tick', async () => {
   assert.equal(none.status, 400);
   assert.match(none.body.error, /consent/i);
 });
+
+// --- patients: correcting what was typed ----------------------------------
+//
+// Gaurav, 07-12-2026: "why there is no edit option available once the
+// patient record is created?" There was no reason — a patient had a create,
+// a read and a state move, and nothing in between. So a misspelt name or a
+// date of birth typed a year out was permanent, and the only way round it
+// was a second record for the same person. Two records for one patient is
+// worse than any typo: the cases split across them and neither shows the
+// whole treatment.
+
+test('a patient record can be corrected', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-1', patient_code: 'CO-040', patient_name: 'Sampel Patient H',
+      date_of_birth: yearsAgo(32), consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+
+  const fixed = await call(app, 'POST', `/api/patients/${made.body.ref}`, {
+    as: 'partnerA',
+    body: { patient_name: 'Sample Patient H' },
+  });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+  assert.equal(fixed.body.patient_name, 'Sample Patient H');
+});
+
+// The chair is not a typo. Moving a patient to another dentist takes their
+// cases with them, so the correction route does not carry a dentist_id at
+// all — and says so rather than quietly dropping it, because a silently
+// ignored field is a correction somebody believes they made.
+test('a correction cannot move a patient to another chair', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-1', patient_code: 'CO-041', patient_name: 'Sample Patient I',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(made.status, 201);
+
+  const moved = await call(app, 'POST', `/api/patients/${made.body.ref}`, {
+    as: 'partnerA',
+    body: { dentist_id: 'd-2' },
+  });
+  assert.equal(moved.status, 400, 'the chair was accepted as a correction');
+});
+
+// Consent is not amendable. It was given on a day by a method, and a
+// correction months later must not be able to supply it.
+test('a correction cannot record consent', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-1', patient_code: 'CO-042', patient_name: 'Sample Patient J',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(made.status, 201);
+
+  const tried = await call(app, 'POST', `/api/patients/${made.body.ref}`, {
+    as: 'partnerA',
+    body: { consent: true, consent_method: 'phone' },
+  });
+  assert.equal(tried.status, 400, 'consent was accepted as a correction');
+});
+
+// Correcting a date of birth can turn an adult into a minor. It would be a
+// strange rule that could be walked around by typing the wrong year first.
+test('a correction re-runs the guardian rule', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-1', patient_code: 'CO-043', patient_name: 'Sample Patient K',
+      date_of_birth: yearsAgo(40), consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(made.status, 201);
+
+  const no = await call(app, 'POST', `/api/patients/${made.body.ref}`, {
+    as: 'partnerA',
+    body: { date_of_birth: yearsAgo(12) },
+  });
+  assert.equal(no.status, 400, 'a patient was corrected into being a minor with no guardian');
+  assert.match(no.body.error, /under eighteen needs a guardian/);
+
+  const yes = await call(app, 'POST', `/api/patients/${made.body.ref}`, {
+    as: 'partnerA',
+    body: {
+      date_of_birth: yearsAgo(12),
+      guardian_name: 'Sample Guardian', guardian_contact: '+91 90000 77778',
+    },
+  });
+  assert.equal(yes.status, 200, JSON.stringify(yes.body));
+});
+
+// The "another user cannot see this" check, which every new route gets.
+test('another partner cannot correct this patient', async () => {
+  const { app } = seed();
+  const made = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-1', patient_code: 'CO-044', patient_name: 'Sample Patient L',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(made.status, 201);
+
+  const theirs = await call(app, 'POST', `/api/patients/${made.body.ref}`, {
+    as: 'partnerB',
+    body: { patient_name: 'Changed By A Stranger' },
+  });
+  assert.equal(theirs.status, 404, 'out of scope must be 404, never 403');
+});

@@ -650,7 +650,46 @@ export const patientBody = (v) => ({
   ...(v.consent_method ? { consent_method: v.consent_method } : {}),
 });
 
-export function NewPatientFields({ value, lists, onChange }) {
+/**
+ * What a correction is allowed to carry.
+ *
+ * Narrower than `patientBody` on purpose, and it matches the route, which
+ * refuses anything else outright: the chair is not here, because moving a
+ * patient to another dentist is a transfer and takes their cases with it;
+ * and consent is not here, because consent happened at a moment by a method
+ * and cannot be amended into existence afterwards.
+ */
+export const patientCorrection = (v) => ({
+  patient_code: v.patient_code.trim(),
+  patient_name: v.patient_name.trim(),
+  date_of_birth: v.date_of_birth || null,
+  sex: v.sex || undefined,
+  guardian_name: v.guardian_name?.trim() || null,
+  guardian_relationship: v.guardian_relationship?.trim() || null,
+  guardian_contact: v.guardian_contact?.trim() || null,
+});
+
+/** The date input wants YYYY-MM-DD; the record holds a date. */
+export const forDateInput = (d) => {
+  if (!d) return '';
+  const when = new Date(d);
+  return Number.isNaN(when.getTime()) ? '' : when.toISOString().slice(0, 10);
+};
+
+/** A patient's details, loaded into the form for correction. */
+export const patientToForm = (p) => ({
+  patient_code: p.patient_code ?? '',
+  patient_name: p.patient_name ?? '',
+  date_of_birth: forDateInput(p.date_of_birth),
+  sex: p.sex ?? '',
+  guardian_name: p.guardian_name ?? '',
+  guardian_relationship: p.guardian_relationship ?? '',
+  guardian_contact: p.guardian_contact ?? '',
+  consent: Boolean(p.consent_at),
+  consent_method: p.consent_method ?? '',
+});
+
+export function NewPatientFields({ value, lists, onChange, correcting = false }) {
   // From the birthday, not from a number somebody typed. Treatment runs
   // eighteen months: an age typed on the first day is wrong for most of it.
   const age = ageFrom(value.date_of_birth);
@@ -702,15 +741,25 @@ export function NewPatientFields({ value, lists, onChange }) {
         </div>
       )}
 
-      <div className="field check">
-        <label htmlFor="c-consent">
-          <input id="c-consent" type="checkbox" checked={value.consent} onChange={set('consent')} />
-          {' '}{t('ui.consentRecorded')}
-        </label>
-        <p className="hint">{t('ui.consentExplained')}</p>
-      </div>
+      {/* Consent is not part of a correction.
+          It was given on a day, by a method, and both are already on the
+          record. A tick box offered again months later invites somebody to
+          supply the consent rather than record it, which is the one thing
+          this field must never be able to do. Correcting a misspelt name
+          should not reopen the question of whether the patient agreed. */}
+      {correcting ? (
+        <p className="hint">{t('ui.consentNotCorrectedHere')}</p>
+      ) : (
+        <div className="field check">
+          <label htmlFor="c-consent">
+            <input id="c-consent" type="checkbox" checked={value.consent} onChange={set('consent')} />
+            {' '}{t('ui.consentRecorded')}
+          </label>
+          <p className="hint">{t('ui.consentExplained')}</p>
+        </div>
+      )}
 
-      {value.consent && (
+      {!correcting && value.consent && (
         <Field label={t('ui.howConsentGiven')} htmlFor="c-consentmethod">
           <select id="c-consentmethod" value={value.consent_method} onChange={set('consent_method')}>
             <option value="">{t('ui.chooseOne')}</option>

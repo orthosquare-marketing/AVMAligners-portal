@@ -25,7 +25,10 @@ import {
   AskLine, Done, Field, FilterChip, Pager, Parent, Refusal, Search, Table,
   state, useBrowse,
 } from '../common.jsx';
-import { ageFrom, BLANK_PATIENT, NewPatientFields, patientBody } from './cases.jsx';
+import {
+  ageFrom, BLANK_PATIENT, NewPatientFields, patientBody,
+  patientCorrection, patientToForm,
+} from './cases.jsx';
 
 /**
  * What a screen needs to act on a row and show how it went.
@@ -336,6 +339,17 @@ export function Patients({ me, opened, drill }) {
   const mayAdd = (me?.menu?.find((m) => m.key === 'M27')?.level ?? 0) >= 2;
   const [adding, setAdding] = useState(null);
 
+  // Correcting what was typed. Gaurav, 07-12-2026: "why there is no edit
+  // option available once the patient record is created?" There was no
+  // reason — nobody had built one, so a misspelt name or a date of birth a
+  // year out was permanent, and the way round it was a second record for the
+  // same person, which is worse than the typo: the cases split across the
+  // two and neither shows the whole treatment.
+  //
+  // Same permission as adding, because it is the same act — writing a
+  // patient's details — and the same fields, minus the chair and consent.
+  const [editing, setEditing] = useState(null);
+
   return (
     <>
       <h1>{t('module.M27')}</h1>
@@ -396,6 +410,36 @@ export function Patients({ me, opened, drill }) {
         </form>
       )}
 
+      {editing && (
+        <form
+          className="panel mt"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(async () => {
+              await post(`/patients/${editing.ref}`, patientCorrection(editing.form));
+              setEditing(null);
+            }, t('ui.patientCorrected'));
+          }}
+        >
+          <h2>{t('ui.correctPatient')}</h2>
+          <p className="sub">{t('ui.correctPatientHint')}</p>
+          <NewPatientFields
+            value={editing.form}
+            lists={me?.lists}
+            correcting
+            onChange={(form) => setEditing({ ...editing, form })}
+          />
+          <div className="row mt">
+            <button type="submit" disabled={busy || !editing.form.patient_name.trim()}>
+              {busy ? t('ui.saving') : t('ui.saveTheCorrection')}
+            </button>
+            <button type="button" className="plain" onClick={() => setEditing(null)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </form>
+      )}
+
       <Table
         browse={browse}
         empty={browse.rows && browse.rows.length === 0
@@ -445,6 +489,19 @@ export function Patients({ me, opened, drill }) {
               {/* The erasure is Admin's and is deliberate: it answers a
                   request under the DPDP Act, and the register keeps the fact
                   that it happened without keeping what was erased. */}
+              {/* An erased patient has no details left to correct, so the
+                  control is not offered rather than offered and refused. */}
+              {mayAdd && p.state !== 'erased' && (
+                <button
+                  type="button" className="plain small" disabled={busy}
+                  onClick={() => {
+                    setAdding(null);
+                    setEditing({ ref: p.ref, form: patientToForm(p) });
+                  }}
+                >
+                  {t('ui.correct')}
+                </button>
+              )}
               {mayErase && p.state !== 'erased' && (
                 <button
                   type="button" className="plain small" disabled={busy}

@@ -377,6 +377,20 @@ const newPatient = z.object({
   consent_version: z.string().max(100).optional(),
 });
 
+// Correcting what was typed. Deliberately narrower than the create: no
+// `dentist_id`, because moving a patient to another chair is a transfer and
+// carries their cases with it; and no consent fields, because consent was
+// given at a moment by a method and cannot be amended into existence later.
+const editPatient = z.object({
+  patient_code: z.string().min(1).optional(),
+  patient_name: z.string().min(2).optional(),
+  date_of_birth: z.coerce.date().nullish(),
+  sex: z.enum(['female', 'male', 'other']).optional(),
+  guardian_name: z.string().nullish(),
+  guardian_relationship: z.string().max(60).nullish(),
+  guardian_contact: z.string().max(60).nullish(),
+}).strict();
+
 /**
  * How old they are today, from the date of birth.
  *
@@ -498,6 +512,80 @@ export function patientRoutes() {
         scopeField: null,
         fixed: { dentist_id: String(chair._id), partner_id: chair.partner_id },
       })(req, res, next);
+    });
+
+  /**
+   * Correcting a patient record.
+   *
+   * Gaurav, 07-12-2026: "why there is no edit option available once the
+   * patient record is created?" There was no reason. It was never built —
+   * the patient had a create, a read and a state move, and nothing in
+   * between — so a misspelt name or a date of birth typed a year out was
+   * permanent, and the only way round it was a second record for the same
+   * person. Two records for one patient is worse than any typo: the cases
+   * split across them and neither says the whole treatment.
+   *
+   * What it will not do. It will not move the patient to another chair:
+   * `dentist_id` is absent from the schema, so admitting them to the wrong
+   * dentist is not corrected here. That is a transfer, not a typo, and it
+   * carries the cases with it. Nor does it touch consent — consent was
+   * given at a moment, by a method, and re-ticking a box later is not
+   * evidence of anything. If consent needs recording again it is recorded
+   * again, as its own act.
+   *
+   * The guardian rule is re-run rather than assumed. Correcting a date of
+   * birth can turn an adult into a minor, and a minor without a named
+   * guardian is exactly the record the create route refuses to make. It
+   * would be a strange rule that could be walked around by typing the
+   * wrong year first.
+   */
+  r.post('/:ref',
+    authorize('cases', 'update'),
+    validate(editPatient),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('patients', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        // An erased patient has no details left to correct. Answering
+        // "not yours" would be a lie and 404 would invite a retry, so it
+        // says what is true: the data is gone on purpose.
+        if (found.state === 'erased') {
+          return res.status(409).json({
+            error: 'This patient record has been erased. There is nothing left to correct.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const after = { ...found, ...req.body };
+        const age = ageOn(after.date_of_birth);
+        if (age !== null && age < 18) {
+          if (!after.guardian_name) {
+            return res.status(400).json({
+              error: 'A patient under eighteen needs a guardian named on the record.',
+            });
+          }
+          if (!after.guardian_contact) {
+            return res.status(400).json({
+              error: 'A guardian needs a way to be reached. A name on its own is not one.',
+            });
+          }
+        }
+
+        const patch = { ...req.body, updated_at: new Date(), updated_by: req.user.id };
+        const updated = await req.db.update('patients', { _id: found._id }, patch);
+        // The audit carries what changed, field by field. A correction to a
+        // patient's name or date of birth is the kind of thing somebody asks
+        // about months later, and "patient.update" on its own answers
+        // nothing.
+        await req.audit('patient.update', 'patient', found.ref, {
+          before: Object.fromEntries(
+            Object.keys(req.body).map((k) => [k, found[k] ?? null]),
+          ),
+          after: { ...req.body },
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
     });
 
   // An erasure is not a clinical edit, so it is not authorised as one.
