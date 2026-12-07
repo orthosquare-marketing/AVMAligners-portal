@@ -25,6 +25,7 @@ import { t } from '../i18n/active.js';
 import {
   OCCLUSAL_CLASSES, MIDLINE_INTENTS,
   VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES, runGuards, LIFECYCLES,
+  ARCHES_TREATED, TREATMENT_GOALS, CROWDING_PLANS, PASSIVE_ARCHES,
 } from '@avm/core';
 import {
   AskLine, Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
@@ -292,6 +293,9 @@ function NewCase({ me, onDone, onCancel }) {
     overbite: '', overjet: '',
     arch_form_upper: '', arch_form_lower: '',
     crossbite: [], do_not_move: '', extractions: '',
+    // The five of 08-12-2026. Blank by default like the rest of the sheet:
+    // an answer the dentist has not given must not look like one they have.
+    arches: '', goal: '', crowding_plan: '', passive_arch: '', pontics: '',
   });
   const setRxField = (k) => (e) => setRx({ ...rx, [k]: e.target.value });
 
@@ -326,11 +330,12 @@ function NewCase({ me, onDone, onCancel }) {
         rx: {
           ...Object.fromEntries(
             Object.entries(rx).filter(([k, v]) => typeof v === 'string' && v !== ''
-              && k !== 'do_not_move' && k !== 'extractions'),
+              && k !== 'do_not_move' && k !== 'extractions' && k !== 'pontics'),
           ),
           crossbite: rx.crossbite,
           do_not_move: teeth(rx.do_not_move),
           extractions: teeth(rx.extractions),
+          pontics: teeth(rx.pontics),
           // A number, not the string the input gives back. The route takes an
           // integer and a quoted "24" is refused as a field error, which
           // reads to a dentist like a typo in their own entry.
@@ -539,6 +544,46 @@ function NewCase({ me, onDone, onCancel }) {
           </Field>
           <Field label={t('col.extractions')} htmlFor="rx-ext" hint={t('ui.fdiHint')}>
             <input id="rx-ext" value={rx.extractions} onChange={setRxField('extractions')} placeholder="14, 24" />
+          </Field>
+        </div>
+
+        {/* The five Gaurav added on 08-12-2026, after asking what the major
+            systems ask that this form did not. All optional, like the rest
+            of the sheet, and blank by default — an answer the dentist has
+            not given must not look like one they have. */}
+        <div className="formrow">
+          <Field label={t('col.arches')} htmlFor="rx-arch" hint={t('ui.archesHint')}>
+            <select id="rx-arch" value={rx.arches} onChange={setRxField('arches')}>
+              <option value="">{t('ui.choose')}</option>
+              {ARCHES_TREATED.map((c) => <option key={c} value={c}>{t(`ui.arches_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.goal')} htmlFor="rx-goal" hint={t('ui.goalHint')}>
+            <select id="rx-goal" value={rx.goal} onChange={setRxField('goal')}>
+              <option value="">{t('ui.choose')}</option>
+              {TREATMENT_GOALS.map((c) => <option key={c} value={c}>{t(`ui.goal_${c}`)}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <div className="formrow">
+          <Field label={t('col.crowdingPlan')} htmlFor="rx-crowd" hint={t('ui.crowdingPlanHint')}>
+            <select id="rx-crowd" value={rx.crowding_plan} onChange={setRxField('crowding_plan')}>
+              <option value="">{t('ui.choose')}</option>
+              {CROWDING_PLANS.map((c) => <option key={c} value={c}>{t(`ui.crowding_${c}`)}</option>)}
+            </select>
+          </Field>
+          <Field label={t('col.passiveArch')} htmlFor="rx-pass" hint={t('ui.passiveArchHint')}>
+            <select id="rx-pass" value={rx.passive_arch} onChange={setRxField('passive_arch')}>
+              <option value="">{t('ui.choose')}</option>
+              {PASSIVE_ARCHES.map((c) => <option key={c} value={c}>{t(`ui.passive_${c}`)}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <div className="formrow">
+          <Field label={t('col.pontics')} htmlFor="rx-pon" hint={t('ui.ponticsHint')}>
+            <input id="rx-pon" value={rx.pontics} onChange={setRxField('pontics')} placeholder="36, 46" />
           </Field>
         </div>
 

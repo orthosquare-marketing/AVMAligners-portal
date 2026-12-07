@@ -17,6 +17,7 @@ import {
   timelineOf, standingOf,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   CROSSBITE_SITES, IPR_INTENTS, ATTACHMENT_INTENTS,
+  ARCHES_TREATED, TREATMENT_GOALS, CROWDING_PLANS, PASSIVE_ARCHES,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create, changeState } from '../handlers.js';
@@ -64,6 +65,12 @@ const newCase = z.object({
     // FDI notation: two digits, quadrant then tooth.
     do_not_move: z.array(z.string().regex(/^[1-8][1-8]$/)).max(32).optional(),
     extractions: z.array(z.string().regex(/^[1-8][1-8]$/)).max(32).optional(),
+    // The five of 08-12-2026, checked against what the major systems ask.
+    arches: z.enum(ARCHES_TREATED).nullish(),
+    goal: z.enum(TREATMENT_GOALS).nullish(),
+    crowding_plan: z.enum(CROWDING_PLANS).nullish(),
+    passive_arch: z.enum(PASSIVE_ARCHES).nullish(),
+    pontics: z.array(z.string().regex(/^[1-8][1-8]$/)).max(32).optional(),
   }).optional(),
   needed_by: z.coerce.date().nullish(),
   // Where this patient was actually seen. A visiting consultant treats at

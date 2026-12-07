@@ -16,6 +16,7 @@ import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
+  ARCHES_TREATED, TREATMENT_GOALS, CROWDING_PLANS, PASSIVE_ARCHES,
   ENGAGEMENT_KINDS, BOX_LEVELS, OFFER_KINDS, RECORD_WANTS,
 } from '@avm/core';
 import {
@@ -608,6 +609,27 @@ export const Case = model('Case', 'cases', {
     // to find out late, which is why it is a field and not a sentence.
     do_not_move: { type: [String], default: [] },
     extractions: { type: [String], default: [] },
+    // The five Gaurav added on 08-12-2026, checked against what the major
+    // systems ask rather than invented. See the lists in the spine.
+    //
+    // Which arches are being treated. The commonest first question on any
+    // prescription form, and there was no field for it: a planner could not
+    // tell a single-arch case from a both-arch one except by inference from
+    // the tray counts, which are their own output.
+    arches: { type: String, enum: [...ARCHES_TREATED, null], default: null },
+    // Full correction, or the front teeth and one complaint. A different
+    // job and a different number of trays.
+    goal: { type: String, enum: [...TREATMENT_GOALS, null], default: null },
+    // How room is made: enamel between the teeth, a wider arch, or a tooth
+    // out. The dentist's call, because each has a cost the patient agreed
+    // to or did not.
+    crowding_plan: { type: String, enum: [...CROWDING_PLANS, null], default: null },
+    // Which arch is held still while the other is treated.
+    passive_arch: { type: String, enum: [...PASSIVE_ARCHES, null], default: null },
+    // Where a false tooth goes in the tray, in FDI notation. Same shape as
+    // `do_not_move` and for the same reason: a list of teeth is a field, not
+    // a sentence in the notes box that a planner may or may not read.
+    pontics: { type: [String], default: [] },
   },
   // Where the patient was actually seen, and the dentist's affirmation that
   // what is on this case is correct. Both added 03-12-2026. The declaration

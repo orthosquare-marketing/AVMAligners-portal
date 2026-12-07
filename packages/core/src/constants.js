@@ -862,6 +862,45 @@ export const ATTACHMENT_INTENTS = ['as_needed', 'minimal', 'none'];
 // Where a crossbite is, if there is one. More than one may be true.
 export const CROSSBITE_SITES = ['anterior', 'posterior_left', 'posterior_right'];
 
+// --- the five Gaurav added on 08-12-2026 ----------------------------------
+//
+// Checked against what the major systems actually ask rather than invented.
+// Align's own prescription guidance prompts for whether there is enough
+// overjet to treat one arch only, whether the posterior occlusion is to be
+// maintained as it is, and whether crowding is to be resolved by expansion,
+// by IPR or by extraction. Its glossary defines the last two outright: a
+// pontic is "a temporary false tooth that the Provider creates in an
+// aligner", and a passive aligner is "an aligner that prevents the teeth on
+// one arch from moving while the opposite arch receives active treatment".
+//
+// All five optional, like the rest of the sheet. What "enough to plan from"
+// means is the `prescription_present` guard's job, because it is a clinical
+// judgement and it will change.
+
+// Which arches are being treated. The commonest first question on any
+// prescription form, and the portal had no field for it at all: a planner
+// reading a case could not tell a single-arch case from a both-arch one
+// except by inference from the counts, which are the planner's own output.
+export const ARCHES_TREATED = ['both', 'upper_only', 'lower_only'];
+
+// How far the treatment is meant to go. 'full' is everything; 'limited' is
+// the front teeth or one specific complaint, which is a different job and a
+// different number of trays, and a planner who assumes the wrong one plans
+// the wrong case.
+export const TREATMENT_GOALS = ['full', 'limited'];
+
+// How room is to be made. The dentist's call and not the planner's, because
+// each answer has a cost the patient agreed to or did not: enamel taken
+// between the teeth, an arch widened, or a tooth out.
+//
+// 'planner_to_decide' is a real answer and belongs on the list — many
+// dentists do leave it to us — but it has to be said rather than left blank,
+// because a blank is indistinguishable from not having thought about it.
+export const CROWDING_PLANS = ['expansion', 'ipr', 'extraction', 'planner_to_decide'];
+
+// Which arch, if either, is to be held still while the other is treated.
+export const PASSIVE_ARCHES = ['none', 'upper', 'lower'];
+
 /**
  * What planning can ask a treating dentist for.
  *
