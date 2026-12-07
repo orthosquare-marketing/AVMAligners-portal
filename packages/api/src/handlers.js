@@ -192,7 +192,19 @@ export const get = (opts = {}) => async (req, res, next) => {
     // The same hook the list takes, and the same reason: one counted figure,
     // worked out in one place, whichever route the reader came through.
     if (opts.enrich) await opts.enrich(req, [found]);
-    res.json(req.redact(found));
+
+    const shown = req.redact(found);
+    // And the same parents as the list.
+    //
+    // Gaurav, 07-12-2026: "I can't see patient's name, dentist's name when we
+    // see cases and records and treatment plans." He was right, and this was
+    // half of why: the list attached the patient and the dentist, and opening
+    // one record attached nothing at all — so the table had the names and the
+    // panel you opened from it did not. The reader goes from seeing a name to
+    // seeing a code by clicking on it, which reads as the portal losing
+    // track of what it just showed them.
+    await attachParents(req, [shown], opts.with);
+    res.json(shown);
   } catch (e) { next(e); }
 };
 

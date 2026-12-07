@@ -149,6 +149,26 @@ export function scopeFor(user, collection) {
     case 'planning_queue':
       if (!user.id) return MATCH_NOTHING;
       if (!PLANNING_VISIBLE.includes(collection)) return MATCH_NOTHING;
+      // The people a case is about, rather than the work itself.
+      //
+      // This filter is case-shaped — a planner's own queue, plus anything
+      // unclaimed in a planning state — and until 07-12-2026 it was handed
+      // to every collection a planner can see, `patients` and `dentists`
+      // among them. Neither has a `planner_id` or those states, so the
+      // database was asked about fields that are not there and honestly
+      // answered that nothing matched.
+      //
+      // Nothing failed. The planner's case list simply showed an empty
+      // Dentist column, and a planner who cannot see which dentist to send a
+      // plan to has to go and ask somebody. That is the same shape of fault
+      // as the machine search that looked for a `name` no machine has: a
+      // query that works, finds nothing, and looks like an empty table.
+      //
+      // So the people are not narrowed. The planning lead above them already
+      // returns everything for exactly these collections, and the lead's
+      // letters are deliberately the planner's to the letter — what makes
+      // one a lead is seeing the team's queue, not seeing more patients.
+      if (collection === 'patients' || collection === 'dentists') return {};
       return {
         $or: [
           { planner_id: user.id },

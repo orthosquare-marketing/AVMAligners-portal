@@ -162,7 +162,18 @@ export function caseRoutes() {
 
   r.get('/:ref',
     authorize('cases', 'read'),
-    get({ enrich: withAligners }));
+    get({
+      enrich: withAligners,
+      // The same three the list hangs on a row. Whoever opens a case is
+      // reading about a person, and a panel headed by a code is a panel
+      // nobody can check they are in the right place on.
+      with: ['patient', 'dentist', 'partner'],
+      byRef: {
+        patient: { from: 'patients', key: 'patient_id' },
+        dentist: { from: 'dentists', key: 'dentist_id' },
+        partner: { from: 'partners', key: 'partner_id' },
+      },
+    }));
 
   /**
    * The history of this case, as the treating dentist reads it.

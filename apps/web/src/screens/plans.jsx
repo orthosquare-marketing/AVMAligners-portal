@@ -120,6 +120,11 @@ export function Plans({ me, opened, drill }) {
           head={[
             { label: 'Case', key: 'case_ref' },
             { label: 'Patient' },
+            // The treating dentist, added 07-12-2026. A plan goes to one
+            // named clinician for the seal, and this screen is where a
+            // planner picks the next one up: without the name they have to
+            // open the case to find out whose it is.
+            { label: 'Dentist' },
             { label: 'Version', num: true, key: 'version' },
             { label: 'State', key: 'state' },
             { label: 'Trays' },
@@ -143,6 +148,9 @@ export function Plans({ me, opened, drill }) {
                   of={p.patient}
                   onOpen={(pt) => drill?.('M27', { patient: pt })}
                 />
+              </td>
+              <td>
+                <Parent of={p.dentist} />
               </td>
               <td className="num">{p.version ?? 1}</td>
               <td>{state(p.state)}</td>

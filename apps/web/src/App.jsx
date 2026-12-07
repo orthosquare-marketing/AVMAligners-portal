@@ -102,6 +102,48 @@ export default function App() {
   // and coming back does not bring an old filter with it.
   const [opened, setOpened] = useState(null);
 
+  /**
+   * Where you came from, so there is a way back.
+   *
+   * Gaurav, 07-12-2026: "When we drill down then going back is a problem."
+   * He was right, and it was worse than it sounds. A drill-down replaced the
+   * screen outright and kept no history at all — so going from a partner to
+   * its dentists, or from a case to its plans, left the person with the
+   * sidebar as their only way out, and the sidebar does not know what they
+   * had been looking at. Any filter the drill carried was gone too: they
+   * landed on the whole list again and had to find their row a second time.
+   *
+   * A stack rather than a single previous screen, because drills chain —
+   * partner, its dentists, that dentist's patients, that patient's cases —
+   * and one step back from the fourth should be the third, not the first.
+   * Six deep is plenty; past that the oldest falls off, since nobody
+   * retraces more than a few steps and an unbounded stack is a slow leak.
+   */
+  const [trail, setTrail] = useState([]);
+
+  const goTo = useCallback((m, args = null, { remember = true } = {}) => {
+    setScreen((was) => {
+      if (remember && was && was.key !== m?.key) {
+        setTrail((t) => [...t, { screen: was, opened }].slice(-6));
+      }
+      // Choosing the same screen again from the menu is not a drill: it
+      // clears the trail rather than piling the screen onto itself.
+      if (!remember) setTrail([]);
+      return m;
+    });
+    setOpened(args);
+  }, [opened]);
+
+  const goBack = useCallback(() => {
+    setTrail((t) => {
+      if (!t.length) return t;
+      const last = t[t.length - 1];
+      setScreen(last.screen);
+      setOpened(last.opened);
+      return t.slice(0, -1);
+    });
+  }, []);
+
   // Language and appearance are chosen before anybody signs in, because the
   // sign-in screen is the first thing a person reads and it should already
   // be in their language.
@@ -208,7 +250,9 @@ export default function App() {
       me={me}
       screen={screen}
       opened={opened}
-      onScreen={(m, args = null) => { setScreen(m); setOpened(args); }}
+      onScreen={goTo}
+      back={trail.length ? trail[trail.length - 1] : null}
+      onBack={goBack}
       onSignOut={signOut}
       onViewAs={viewAsRole}
       onSeat={takeSeat}
@@ -535,7 +579,7 @@ function ViewAsPicker({ onViewAs }) {
   );
 }
 
-function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, onSeat, settings }) {
+function Shell({ me, screen, opened, onScreen, back, onBack, onSignOut, onViewAs, onSeat, settings }) {
   // On a phone the menu is a drawer. Twenty-five modules in a column is a
   // fine way to find things on a desk and a wall of text on a handset, where
   // the screen has to belong to the work and not to the list of work.
@@ -576,7 +620,7 @@ function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, onSeat, sett
   const current = screen;
 
   // Picking something is the end of using the menu, so it closes itself.
-  const go = (m) => { onScreen(m); setMenuOpen(false); };
+  const go = (m) => { onScreen(m, null, { remember: false }); setMenuOpen(false); };
 
   /**
    * The way from one table into another: the dentists of this partner, the
@@ -614,6 +658,20 @@ function Shell({ me, screen, opened, onScreen, onSignOut, onViewAs, onSeat, sett
         {/* Where you are. The drawer stops showing it the moment it closes,
             and on a desk the sidebar is a list of everything rather than a
             statement about this screen. */}
+        {/* The way back from a drill-down, beside where you are.
+            Added 07-12-2026: a drill replaced the screen and kept no
+            history, so the only way out of "this partner's dentists" was the
+            sidebar, which does not know what you had been looking at — and
+            it dropped the filter you drilled with, landing you on the whole
+            list to find your row again. It names the screen it goes to, so
+            it is a decision rather than a guess. */}
+        {back && (
+          <button className="plain back" type="button" onClick={onBack}>
+            <span aria-hidden="true">←</span>
+            <span className="backTo">{moduleName(back.screen)}</span>
+          </button>
+        )}
+
         {current && (
           <div className="where">
             <span className="area">{areaName(current.area)}</span>

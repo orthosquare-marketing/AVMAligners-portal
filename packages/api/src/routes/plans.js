@@ -71,16 +71,69 @@ export function planRoutes() {
 
   r.use(needsModule('M11'), withScope('plans'));
 
+  /**
+   * Whose plan is this?
+   *
+   * A plan names its case and nothing else: the patient and the treating
+   * dentist hang off the case, one hop further out. So the list asked for
+   * `patient` and `dentist` and got neither — `byRef` had no patient at all,
+   * and a plan has no `patient_id` for it to key on. Every row showed a dash
+   * where the person's name belongs, for every single reader including
+   * Management.
+   *
+   * Gaurav, 07-12-2026: "I can't see patient's name, dentist's name when we
+   * see cases and records and treatment plans."
+   *
+   * Two hops, done once for the whole page rather than per row. Both go
+   * through scope and redaction like any other read, so a reader who may not
+   * see a patient's name still does not see it — they see the line left out,
+   * which is the rule, rather than a database key.
+   */
+  const withPeople = async (req, plans) => {
+    if (!plans.length) return;
+    const caseIds = [...new Set(plans.map((x) => String(x.case_id)).filter(Boolean))];
+    if (!caseIds.length) return;
+
+    const { rows: cases } = await req.db.find(
+      'cases', req.scopedFor('cases', { _id: { $in: caseIds } }), { limit: caseIds.length });
+    const caseById = new Map(cases.map((c) => [String(c._id), c]));
+
+    const patientIds = [...new Set(cases.map((c) => String(c.patient_id)).filter(Boolean))];
+    const dentistIds = [...new Set(cases.map((c) => String(c.dentist_id)).filter(Boolean))];
+
+    const { rows: patients } = patientIds.length
+      ? await req.db.find('patients', req.scopedFor('patients', { _id: { $in: patientIds } }),
+        { limit: patientIds.length })
+      : { rows: [] };
+    const { rows: dentists } = dentistIds.length
+      ? await req.db.find('dentists', req.scopedFor('dentists', { _id: { $in: dentistIds } }),
+        { limit: dentistIds.length })
+      : { rows: [] };
+
+    const patientById = new Map(patients.map((x) => [String(x._id), req.redact(x)]));
+    const dentistById = new Map(dentists.map((x) => [String(x._id), req.redact(x)]));
+
+    for (const plan of plans) {
+      const c = caseById.get(String(plan.case_id));
+      if (!c) continue;
+      const pt = patientById.get(String(c.patient_id));
+      const dr = dentistById.get(String(c.dentist_id));
+      // A name the reader may not have is left out, never shown as a key.
+      if (pt) plan.patient = { ref: pt.ref ?? null, name: pt.patient_name ?? pt.patient_code ?? null };
+      if (dr) plan.dentist = { ref: dr.ref ?? null, name: dr.name ?? null };
+    }
+  };
+
   r.get('/',
     authorize('cases', 'read'),
     list({
       filterable: ['state', 'case_id'],
-      with: ['case', 'patient', 'dentist'],
+      with: ['case'],
       byRef: {
         case: { from: 'cases', key: 'case_id' },
-        dentist: { from: 'dentists', key: 'dentist_id' },
       },
       sort: { updated_at: 1 },
+      enrich: withPeople,
     }));
 
   r.get('/:ref',

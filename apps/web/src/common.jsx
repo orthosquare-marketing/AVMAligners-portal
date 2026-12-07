@@ -324,7 +324,18 @@ const formatCount = (n) => new Intl.NumberFormat('en-IN').format(n ?? 0);
  */
 export function Parent({ of, onOpen }) {
   if (!of?.name && !of?.ref) return <span className="muted">—</span>;
-  const shown = of.name ?? of.ref;
+  // A name this reader may not have comes back masked. Showing the mask
+  // paints a column of dots, which reads as a broken screen rather than as a
+  // rule being kept — Gaurav, 07-12-2026, looking at exactly that: "I can't
+  // see patient's name, dentist's name."
+  //
+  // So the reference stands in its place. It is what the portal shows a
+  // person everywhere else, it can be read aloud down a telephone, and it
+  // says nothing the reader was not already entitled to. Dots where a name
+  // belongs say only that something is being kept from you.
+  const masked = typeof of.name === 'string' && /^[•·*]+$/.test(of.name.trim());
+  const shown = (masked ? of.ref : of.name) ?? of.ref;
+  if (!shown) return <span className="muted">—</span>;
   if (!onOpen) return <span>{shown}</span>;
   return (
     <button type="button" className="link" onClick={() => onOpen(of)} title={of.ref ?? undefined}>

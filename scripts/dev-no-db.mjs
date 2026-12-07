@@ -233,7 +233,7 @@ const store = memoryStore({
       prescription: null, patient_name: 'Sample Patient B',
       cost_paise: 1850000, created_at: new Date('2026-11-21'), created_by: 'u-07' },
     { _id: 'c-869', ref: 'AVM-2026-0869', partner_id: 'p-coastal', state: 'approved',
-      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'phased', product: 'aligner',
+      patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'phased', product: 'aligner',
       prescription: 'rx-869',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient D', cost_paise: 2240000,
@@ -242,13 +242,13 @@ const store = memoryStore({
     // on the factory with the partner's sets already paid for, one that
     // reached the clinic but is not on a patient yet.
     { _id: 'c-870', ref: 'AVM-2026-0870', partner_id: 'p-coastal', state: 'released',
-      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      patient_id: 'pt-2', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       prescription: 'rx-870',
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient E', cost_paise: 2100000,
       created_at: new Date('2026-11-17'), created_by: 'u-07' },
     { _id: 'c-872', ref: 'AVM-2026-0872', partner_id: 'p-coastal', state: 'in_production',
-      patient_id: 'pt-4', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
+      patient_id: 'pt-1', dentist_id: 'd-1', supply_type: 'full', product: 'aligner',
       prescription: 'rx-872', needed_by: new Date('2026-12-14'),
       rx: { chief_concern: 'Crowding, upper anteriors', canine_right: 'class_1', canine_left: 'class_2', molar_right: 'class_1', molar_left: 'class_1', overbite: 'decrease', overjet: 'maintain', midline_upper: 'maintain', midline_lower: 'maintain', arch_form_upper: 'expand', arch_form_lower: 'maintain', crossbite: [], ipr: 'anterior_only', attachments: 'as_needed', do_not_move: ['16'], extractions: [] },
       patient_name: 'Sample Patient E', cost_paise: 2170000,
@@ -354,6 +354,11 @@ const store = memoryStore({
       patient_name: 'Sample Patient B', date_of_birth: new Date('2012-06-20'), guardian_name: 'Sample Guardian',
       guardian_relationship: 'Mother', guardian_contact: '+91 90000 77777',
       consent: true, state: 'active', created_at: new Date(), created_by: 'u-07' },
+    // One erased patient, on purpose: the DPDP right to erasure leaves the
+    // case standing and takes the person out of it, and the screens have to
+    // be legible when that has happened. Only one case hangs off her, from
+    // 07-12-2026 — four of six did, which made every list look like the
+    // portal had lost its patients when it was in fact obeying the law.
     { _id: 'pt-4', ref: 'PT-000004', partner_id: 'p-coastal', dentist_id: 'd-1', patient_code: 'PT-000004',
       patient_name: null, date_of_birth: null, guardian_name: null,
       consent: true, state: 'erased', erased_at: new Date('2026-11-28'),
