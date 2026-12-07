@@ -27,6 +27,7 @@ const MODELS = {
   dentists: ALL_RECORDS.Dentist,
   patients: ALL_RECORDS.Patient,
   leads: ALL_RECORDS.Lead,
+  lead_sources: ALL_RECORDS.LeadSource,
   cases: ALL_RECORDS.Case,
   plans: ALL_RECORDS.Plan,
   files: ALL_RECORDS.FileRecord,

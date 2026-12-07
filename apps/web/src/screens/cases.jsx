@@ -200,6 +200,22 @@ export function Cases({ me, opened, drill }) {
                 >
                   {open === c._id ? t('ui.close') : t('ui.open')}
                 </button>
+                {/* The last hop of the chain, 07-12-2026. Gaurav walked it
+                  * out loud: a channel partner opens its dentists, a dentist
+                  * its patients, a patient its cases — and then it stopped.
+                  * Every other step had its control and this one did not,
+                  * though the plans screen has filtered by case since it was
+                  * written and the reverse hop, plan back to case, was
+                  * already there. */}
+                {canReach(me, 'M11') && (
+                  <button
+                    type="button"
+                    className="plain small"
+                    onClick={() => drill?.('M11', { case: { ref: c.ref, name: c.ref } })}
+                  >
+                    {t('ui.seeThePlans')}
+                  </button>
+                )}
               </td>
             </tr>
           ))}

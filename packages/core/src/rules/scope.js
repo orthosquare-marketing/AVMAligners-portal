@@ -72,7 +72,7 @@ export function scopeFor(user, collection) {
       // would ask for `territory: { $in: [...] }` on a record that has no
       // such field, and every offer would be invisible to the very roles
       // that draft and run them.
-      if (collection === 'offers') return {};
+      if (collection === 'offers' || collection === 'lead_sources') return {};
       // A territory record is named by the territory, not tagged with one.
       if (collection === 'territories') return { name: { $in: user.territories } };
       return { territory: { $in: user.territories } };
@@ -87,7 +87,7 @@ export function scopeFor(user, collection) {
       if (!SALES_VISIBLE.includes(collection)) return MATCH_NOTHING;
       // Nobody owns an offer, so a sales member sees all of them — and may
       // draft one that only the program head can run.
-      if (collection === 'offers') return {};
+      if (collection === 'offers' || collection === 'lead_sources') return {};
       if (collection === 'leads') {
         return { $or: [{ owner_id: user.id }, { sourced_by: user.id }] };
       }
@@ -266,7 +266,11 @@ const MONEY_VISIBLE = [
 // one partner's record, so the sales roles see all of them — and the
 // territory and own-records scopes below return {} for it rather than a
 // fragment, because there is nothing to narrow it by.
-const SALES_VISIBLE = ['territories', 'leads', 'partners', 'offers'];
+// `lead_sources` added 07-12-2026 with the lead intake. Like an offer, a
+// source belongs to nobody in particular — it is one connected channel, and
+// the question "which key brought this lead in" has one answer for everybody
+// — so the fragments below return {} for it rather than narrowing by owner.
+const SALES_VISIBLE = ['territories', 'leads', 'partners', 'offers', 'lead_sources'];
 
 // What the Business Development desk reaches. Leads, and the partner
 // accounts that came out of them — not territories, which are the sales

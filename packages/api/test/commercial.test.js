@@ -870,15 +870,16 @@ test('the program head can still stop a running offer', async () => {
   assert.equal(r.body.state, 'ended');
 });
 
-test('Marketing has one screen, and the territories beside it are refused', async () => {
-  // The sales area holds two modules. Marketing holds Write on the area for
-  // the first and is refused the second by name — off the menu *and* off the
-  // routes, because a hidden screen whose routes still answer is not hidden.
+test('Marketing has its two screens, and the territories beside them are refused', async () => {
+  // The sales area holds three modules. Marketing holds Write on the area
+  // for the offers it runs and the lead sources it connects, and is refused
+  // the third — the targets — by name: off the menu *and* off the routes,
+  // because a hidden screen whose routes still answer is not hidden.
   const { app } = seed();
   const me = await call(app, 'GET', '/api/me', { as: 'marketing' });
   assert.equal(me.status, 200);
-  const keys = (me.body.menu ?? []).map((m) => m.key);
-  assert.deepEqual(keys, ['M28'], `Marketing's menu is ${keys.join(', ')}`);
+  const keys = (me.body.menu ?? []).map((m) => m.key).sort();
+  assert.deepEqual(keys, ['M28', 'M29'], `Marketing's menu is ${keys.join(', ')}`);
 
   const offers = await call(app, 'GET', '/api/offers', { as: 'marketing' });
   assert.equal(offers.status, 200);

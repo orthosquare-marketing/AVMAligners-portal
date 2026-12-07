@@ -15,14 +15,14 @@
 
 import React, { useState } from 'react';
 
-import { nextStates } from '@avm/core';
+import { nextStates, LEAD_SOURCES } from '@avm/core';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
 
 /** Whole numbers, grouped the Indian way. */
 const grouped = (n) => new Intl.NumberFormat('en-IN').format(n ?? 0);
-import { FilterChip, Pager, Search, useBrowse, canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
+import { AskLine, FilterChip, Pager, Search, useBrowse, canReach, Done, Field, Opened, Refusal, Table, state, useRows } from '../common.jsx';
 
 const OUTCOMES = [
   { key: 'no_answer', word: 'ui.outcome_no_answer' },
@@ -131,7 +131,14 @@ const TICKET_MOVES = {
 // ---------------------------------------------------------------------------
 
 export function Leads({ me }) {
-  const browse = useBrowse('/leads', { sort: 'created_at', dir: 'desc' });
+  // Which source to show, if any.
+  //
+  // 07-12-2026. Gaurav: "Namrata's team should be able to get these by the
+  // source type." The route has filtered on source since it was written;
+  // the screen never offered it, so the column told you where a lead came
+  // from and gave you no way to ask for all of them.
+  const [source, setSource] = useState('');
+  const browse = useBrowse('/leads', { sort: 'created_at', dir: 'desc', filters: { source } });
   const { rows, total, refusal, reload } = browse;
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(null);
@@ -163,6 +170,28 @@ export function Leads({ me }) {
         forgave={browse.forgave}
         hint={t('ui.searchLeadsOn')}
       />
+
+      {/* By source. The desks work one channel at a time — the Meta leads
+        * this morning, the website forms this afternoon — and a column that
+        * says where each one came from without letting you ask for all of
+        * them is half an answer. */}
+      <div className="row mt">
+        <Field label={t('ui.byChannel')} htmlFor="lead-source">
+          <select id="lead-source" value={source} onChange={(e) => setSource(e.target.value)}>
+            <option value="">{t('ui.everySource')}</option>
+            {LEAD_SOURCES.map((x) => (
+              <option key={x} value={x}>{t(`source.${x}`, x)}</option>
+            ))}
+          </select>
+        </Field>
+        {source && (
+          <FilterChip
+            label={t('ui.byChannel')}
+            value={t(`source.${source}`, source)}
+            onClear={() => setSource('')}
+          />
+        )}
+      </div>
 
       {due.length > 0 && (
         <p className="sub"><b>{due.length}</b> {t('ui.dueToCall')}</p>
@@ -1593,6 +1622,198 @@ function AddOffer({ onDone, onCancel }) {
 
       <div className="row">
         <button type="submit" disabled={busy || !ready}>{t('ui.saveTheDraft')}</button>
+        <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
+      </div>
+    </form>
+  );
+}
+
+
+// ---------------------------------------------------------------------------
+// M29 · Lead sources
+// ---------------------------------------------------------------------------
+
+/**
+ * Where leads come in from, and the keys that let them in.
+ *
+ * 07-12-2026. Gaurav: "marketing has to connect the sources to the portal —
+ * Facebook or Meta, then Google, then websites — then Namrata should get all
+ * the leads from these sources and she should be able to see from which
+ * source the lead is coming."
+ *
+ * The key is shown once, here, and never again: it is not stored, only its
+ * hash and its last four characters, so this screen cannot show it a second
+ * time however often somebody asks. That is said plainly on the screen
+ * rather than discovered later.
+ */
+export function LeadSources({ me }) {
+  const { rows, total, refusal, reload } = useRows('/lead-sources?limit=100');
+  const [adding, setAdding] = useState(false);
+  const [issued, setIssued] = useState(null);   // the key, once
+  const [note, setNote] = useState(null);
+  const [denied, setDenied] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(null);
+
+  const held = me?.menu?.find((m) => m.key === 'M29')?.level ?? 0;
+  const mayConnect = held >= 2;
+
+  const act = async (fn, message) => {
+    setBusy(true);
+    setDenied(null);
+    try { const out = await fn(); setNote(message); reload(); return out; }
+    catch (e) { setDenied(e.message); return null; }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <h1>{t('module.M29')}</h1>
+      <p className="sub">
+        {total} {total === 1 ? t('ui.leadSource') : t('ui.leadSources')} {t('ui.leadSourcesExplained')}
+      </p>
+
+      <Refusal>{refusal || denied}</Refusal>
+      <Done>{note}</Done>
+
+      {issued && (
+        <div className="panel mt">
+          <h2>{t('ui.theKey')}</h2>
+          <p className="hint">{t('ui.theKeyShownOnce')}</p>
+          <p className="ref" style={{ fontSize: '1.2em', wordBreak: 'break-all' }}>{issued.key}</p>
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => navigator.clipboard?.writeText(issued.key).catch(() => {})}
+            >
+              {t('ui.copy')}
+            </button>
+            <button type="button" className="plain" onClick={() => setIssued(null)}>
+              {t('ui.done')}
+            </button>
+          </div>
+          <p className="hint">{t('ui.whereToPasteTheKey').replace('{ref}', issued.ref)}</p>
+        </div>
+      )}
+
+      {mayConnect && !adding && (
+        <div className="row mt">
+          <button type="button" onClick={() => { setAdding(true); setNote(null); }}>
+            {t('ui.connectASource')}
+          </button>
+        </div>
+      )}
+
+      {adding && (
+        <ConnectSource
+          busy={busy}
+          onCancel={() => setAdding(false)}
+          onSave={async (body) => {
+            const out = await act(() => post('/lead-sources', body), t('ui.sourceConnected'));
+            if (out?.key) { setIssued(out); setAdding(false); }
+          }}
+        />
+      )}
+
+      <div className="mt">
+        <Table head={[
+          { label: 'Source' }, { label: 'Channel' }, { label: 'Desk' },
+          { label: 'Territory' }, { label: 'Key' }, { label: 'Last used' },
+          { label: 'State' }, { label: 'Action' },
+        ]}>
+          {rows?.map((x) => (
+            <tr key={x._id}>
+              <td><b>{x.name}</b> <span className="ref">{x.ref}</span></td>
+              <td>{t(`source.${x.source}`, x.source)}</td>
+              <td>{t(`desk.${x.desk}`, x.desk)}</td>
+              <td>{words(x.territory) || '—'}</td>
+              {/* The last four characters, which is all that is kept. */}
+              <td className="ref">····{x.key_last4}</td>
+              <td>{x.last_used_at ? formatDate(x.last_used_at) : <span className="muted">{t('ui.notYet')}</span>}</td>
+              <td>{state(x.state)}</td>
+              <td>
+                {mayConnect && x.state === 'live' && (
+                  <button
+                    type="button" className="plain small" disabled={busy}
+                    onClick={() => setStopping(x.ref)}
+                  >
+                    {t('ui.revokeTheKey')}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+
+      {stopping && (
+        <AskLine
+          label={t('ui.reasonPrompt')}
+          hint={t('ui.revokeHint')}
+          cta={t('ui.revokeTheKey')}
+          busy={busy}
+          onCancel={() => setStopping(null)}
+          onDone={(reason) => {
+            if (reason.length < 5) return;
+            const ref = stopping;
+            setStopping(null);
+            act(() => post(`/lead-sources/${ref}/state`, { to: 'revoked', reason }), t('ui.keyRevoked'));
+          }}
+        />
+      )}
+
+      {rows && rows.length === 0 && !refusal && <div className="empty">{t('ui.noSourcesYet')}</div>}
+      <p className="hint mt">{t('ui.leadSourcesFootnote')}</p>
+    </>
+  );
+}
+
+function ConnectSource({ busy, onSave, onCancel }) {
+  const [form, setForm] = useState({ name: '', source: 'meta_paid', desk: 'bizdev', territory: '' });
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const ready = form.name.trim().length >= 2;
+
+  return (
+    <form
+      className="panel mt"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ready) return;
+        onSave({
+          name: form.name.trim(),
+          source: form.source,
+          desk: form.desk,
+          territory: form.territory.trim() || null,
+        });
+      }}
+    >
+      <h2>{t('ui.connectASource')}</h2>
+      <p className="sub">{t('ui.connectExplained')}</p>
+
+      <div className="formrow">
+        <Field label={t('col.name')} htmlFor="ls-name" hint={t('ui.sourceNameHint')}>
+          <input id="ls-name" required value={form.name} onChange={set('name')} />
+        </Field>
+        <Field label={t('ui.channel')} htmlFor="ls-source">
+          <select id="ls-source" value={form.source} onChange={set('source')}>
+            {LEAD_SOURCES.map((x) => (
+              <option key={x} value={x}>{t(`source.${x}`, x)}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label={t('ui.desk')} htmlFor="ls-desk" hint={t('ui.deskHint')}>
+          <select id="ls-desk" value={form.desk} onChange={set('desk')}>
+            <option value="bizdev">{t('desk.bizdev', 'Business Development')}</option>
+            <option value="sales">{t('desk.sales', 'Sales')}</option>
+          </select>
+        </Field>
+        <Field label={t('col.territory')} htmlFor="ls-territory" hint={t('ui.sourceTerritoryHint')}>
+          <input id="ls-territory" value={form.territory} onChange={set('territory')} />
+        </Field>
+      </div>
+
+      <div className="row">
+        <button type="submit" disabled={busy || !ready}>{t('ui.connectIt')}</button>
         <button type="button" className="plain" onClick={onCancel}>{t('ui.cancel')}</button>
       </div>
     </form>

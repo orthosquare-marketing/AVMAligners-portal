@@ -24,6 +24,7 @@ import { caseRoutes } from './cases.js';
 import { fileRoutes } from './files.js';
 import { planRoutes } from './plans.js';
 import { priceListRoutes, offerRoutes, leadRoutes, territoryRoutes } from './commercial.js';
+import { leadSourceRoutes, intakeRoutes } from './intake.js';
 import { printOrderRoutes, batchRoutes, machineRoutes } from './production.js';
 import { qualityRoutes, nonConformanceRoutes, traceRoutes } from './quality.js';
 import { lotRoutes, stockItemRoutes, purchaseRoutes } from './stock.js';
@@ -60,6 +61,11 @@ export function mountRoutes(app, { session = {} } = {}) {
   app.use('/api/price-lists', priceListRoutes());
   app.use('/api/offers', offerRoutes());
   app.use('/api/leads', leadRoutes());
+  app.use('/api/lead-sources', leadSourceRoutes());
+  // The one address an outsider calls. Mounted beside the rest rather than
+  // inside them: it carries no session, no menu and no scope, and the less
+  // it shares with the authenticated routes the less there is to get wrong.
+  app.use('/api/intake', intakeRoutes());
   app.use('/api/territories', territoryRoutes());
   app.use('/api/print-orders', printOrderRoutes());
   app.use('/api/batches', batchRoutes());
@@ -85,7 +91,8 @@ export function mountRoutes(app, { session = {} } = {}) {
 export const MOUNTED = [
   '/api/session', '/api/users', '/api/home', '/api/notices', '/api/roles', '/api/audit',
   '/api/partners', '/api/dentists', '/api/patients', '/api/cases', '/api/files',
-  '/api/plans', '/api/price-lists', '/api/offers', '/api/leads', '/api/territories',
+  '/api/plans', '/api/price-lists', '/api/offers', '/api/leads', '/api/lead-sources',
+  '/api/intake', '/api/territories',
   '/api/print-orders', '/api/batches', '/api/machines', '/api/quality',
   '/api/nonconformances', '/api/trace', '/api/lots', '/api/stock',
   '/api/purchase-orders', '/api/boxes', '/api/consignments', '/api/invoices',

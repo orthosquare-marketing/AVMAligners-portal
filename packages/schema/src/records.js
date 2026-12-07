@@ -431,6 +431,13 @@ export const Lead = model('Lead', 'leads', {
   // Only when source is 'other'. The whole point of 'other' is that it says
   // what it was instead of swallowing it.
   source_note: { type: String, default: null },
+  // The key this lead arrived on, where it came from outside (07-12-2026).
+  // Null on a lead somebody typed in, which is how the two are told apart
+  // long after the campaign is over.
+  from_source_ref: { type: String, default: null, index: true },
+  // What the person wrote in the form, kept as they wrote it. A form's
+  // message box is often the only thing that says what they actually want.
+  intake_note: { type: String, default: null },
   campaign_tag: { type: String, index: true },
   // The campaign's own words for itself. Stored as given: a UTM is evidence
   // of where somebody came from, and a tidied-up UTM is no longer evidence.
@@ -1122,6 +1129,46 @@ export const FileRecord = model('FileRecord', 'files', {
 ]);
 
 
+/**
+ * Where leads come from, and the key that lets them in.
+ *
+ * 07-12-2026. Until today the portal could not receive a lead from outside
+ * at all: every one had to be typed in by the call centre, so a Meta lead
+ * form, a Google form and the website had nowhere to post, and the source
+ * on a lead was whatever the person typing it remembered. Gaurav: "marketing
+ * has to connect the sources to the portal, then Namrata should get all the
+ * leads from these sources and she should be able to see from which source
+ * the lead is coming."
+ *
+ * One row per connected source. The key is never stored: only its SHA-256
+ * and its last four characters, which is what the screen shows so somebody
+ * can tell two keys apart. The key itself is returned once when the source
+ * is made, exactly like a temporary password — and for the same reason,
+ * which is that a secret a system can read back is a secret that leaks.
+ */
+export const LeadSource = model('LeadSource', 'lead_sources', {
+  ...softState('lead_source'),
+  ref: { type: String, required: true, unique: true },
+  // What Marketing calls it: "Meta — aligner partners, Dec", "Website
+  // enquiry form". Theirs to name, because theirs to recognise.
+  name: { type: String, required: true },
+  // Which of the portal's own sources a lead from this key is recorded as.
+  // Named here rather than taken from the request, so a key cannot claim to
+  // be a different channel than the one it was issued for.
+  source: { type: String, enum: LEAD_SOURCES, required: true },
+  // The desk a lead from this key lands on. Marketing's leads go to the
+  // call centre unless somebody says otherwise.
+  desk: { type: String, enum: ['bizdev', 'sales'], default: 'bizdev' },
+  territory: { type: String, default: null },
+  key_sha256: { type: String, required: true },
+  key_last4: { type: String, required: true },
+  last_used_at: { type: Date, default: null },
+  ...TRACE,
+}, [
+  [{ key_sha256: 1 }],          // the intake, finding its source
+  [{ state: 1, source: 1 }],
+]);
+
 // Declared after the models it names, which now includes FileRecord — and
 // that is the point of it being one list: a model that exists but is not in
 // here is a model no route can reach, and it fails as "No model for files"
@@ -1130,5 +1177,5 @@ export const ALL_RECORDS = {
   User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
-  Territory, RefreshToken, Sequence, FileRecord, Notice,
+  Territory, RefreshToken, Sequence, FileRecord, Notice, LeadSource,
 };
