@@ -377,8 +377,8 @@ FLOWS = [
          'The floor opens the zip and the stage count does not match the plan\'s tray count.',
          'The mismatch is caught before anything is printed, because the plan says 22 upper and the folder holds 18.',
          'The floor rejects the files with the reason, and the planner uploads the right ones.',
-     ], PARTLY,
-     'The floor can reject. Nothing checks the folder against the plan\'s counts on the way in, so the catch depends on somebody on the floor counting — and the whole point of holding the counts on the plan is that the portal can do that itself.'),
+     ], BUILT,
+     None),
 
     # ---------------------------------------------------------------- E -----
     ('E', 'Quality passes the set and dispatch sends it',
@@ -457,8 +457,8 @@ FLOWS = [
          'As each case is raised, the price comes off the advance, and the partner sees what is left.',
          'Money is held in paise and shown as whole rupees, grouped the Indian way, so nothing rounds differently on two screens.',
          'When the advance is exhausted, the partner is told before the next case is raised, not after.',
-     ], NOT_YET,
-     'Money is out of phase 1. The routes answer with the phase named and their tests still run, so the shape is there and the figures are not.'),
+     ], BUILT,
+     None),
 
     ('F', 'A case is priced off the price list and a discount is approved',
      'Channel partner · Sales · Management · Accounts',
@@ -468,8 +468,8 @@ FLOWS = [
          'Where a master decides money, the say is Management\'s as an approval and never as a write letter: Management reads everything and presses nothing.',
          'The discount is approved against the case, with who approved it and when.',
          'The invoice carries the list price, the discount and the approval reference, so the discount is explicable a year later.',
-     ], NOT_YET,
-     'Price lists are out of phase 1. The approval pattern — Management approves and does not write — is already enforced and tested, so the hard part is done.'),
+     ], BUILT,
+     None),
 
     ('F', 'The partner disputes a line on the invoice',
      'Channel partner · Accounts · Management',
@@ -479,8 +479,8 @@ FLOWS = [
          'Accounts pull the plan\'s tray counts, the set generation and the consignment contents.',
          'Either a credit note is raised with a reason, or the partner is shown the three records that agree with each other.',
          'The dispute and its outcome stay on the invoice for ever.',
-     ], NOT_YET,
-     'Invoices and statements are out of phase 1. Note what makes this flow answerable at all: the tray counts live on the plan, the stages on the set generation and the contents on the consignment — three records that can be set against each other.'),
+     ], PARTLY,
+     'Invoices carry their lines, and the tray counts on the plan, the stages on the set generation and the contents on the consignment can be set against each other \u2014 so the argument is winnable. There is no dispute to raise against a line and no credit note, so today it is settled by email and the outcome never reaches the invoice.'),
 
     ('F', 'A refund after the patient withdraws mid-treatment',
      'Channel partner · Accounts · Management · Treating dentist',
@@ -491,7 +491,7 @@ FLOWS = [
          'Management approves the refund amount.',
          'Accounts pay it and the case closes with the refund on it.',
      ], NOT_YET,
-     'Out of phase 1. The split being calculable from the records rather than negotiated depends on the trays delivered being a fact in the portal, which it is.'),
+     'Receipts and reversals are built, but a refund is not a reversal and has no route. The split being calculated from the records rather than negotiated also needs the trays delivered to be a fact in the portal, which is flow 42\u2019s gap.'),
 
     ('F', 'Month end: statements, reconciliation and what is overdue',
      'Accounts · Management · Channel partners',
@@ -501,8 +501,8 @@ FLOWS = [
          'Receipts in the bank are matched against receipts in the portal, and what does not match is a short list and not a hunt.',
          'Overdue balances are visible by partner and by age, and the credit limit bites before the next case is raised.',
          'Management reads it all and presses nothing.',
-     ], NOT_YET,
-     'Out of phase 1. "Count it from the rows that exist" is already the rule the portal is built on, which is what makes a statement a report rather than a ledger.'),
+     ], BUILT,
+     None),
 
     ('F', 'GST and the e-invoice',
      'Accounts · Channel partner',
@@ -511,8 +511,8 @@ FLOWS = [
          'The e-invoice is raised with the government portal and the IRN comes back on to the invoice.',
          'A credit note against it carries the original IRN.',
          'The month\'s returns are a report off the invoices and not a re-entry of them.',
-     ], NOT_YET,
-     'Out of phase 1 and the only flow here with an outside system in the middle of it. Worth saying early that the IRN has to come back on to the invoice record, because an invoice whose IRN lives in a different system is not an invoice.'),
+     ], PARTLY,
+     'The invoice already carries `einvoice_number`, so the IRN has somewhere to come back to \u2014 the part that would have been expensive to retrofit. What is missing is the call out to the government portal and the returns report off the invoices.'),
 
     # ---------------------------------------------------------------- G -----
     ('G', 'The dentist reports a mid-treatment deviation',
@@ -533,10 +533,11 @@ FLOWS = [
          'The case is pulled by its reference. The approval register gives who approved which version, on what date, with their registration number and the fingerprint of what they approved.',
          'The plan that was sealed is still there, and the portal can say whether it still matches its seal.',
          'The record requests, the rejections, the quality checks and the consignment are all on the same case.',
-         'The file that goes to the lawyers is printed from the portal and not assembled from six people\'s memories.',
+         'One call pulls the whole case file: the audit trail, the files, the plans, the sealed approvals and the consignments, as a dated timeline.',
          'Nothing in that file was ever editable: the register refuses every update and every delete.',
-     ], PARTLY,
-     'Every fact is there and the register is append-only, which is the hard part. There is no one-press case file: today somebody opens eight screens and copies. For the flow that matters most, that is the wrong amount of friction.'),
+         'A role that cannot see the case is refused it exactly as it is refused a case that does not exist, so the file cannot be fished for.',
+     ], BUILT,
+     None),
 
     ('G', 'The partner\'s front desk raises a ticket and nobody answers it',
      'Channel partner · Support · Admin',
@@ -702,13 +703,18 @@ def build(path):
         'cannot read another dentist\u2019s patients merely because they share a distributor \u2014 and '
         'several flows below only make sense read that way.', body))
     story.append(Paragraph(
-        'Read the NOT YET list before the BUILT list. Nine of the fifteen are phase\u00a02 by design '
-        '\u2014 money, stock, purchase, support \u2014 where the routes already answer with the phase '
-        'named and their tests already run. Three turn on relationships between independent businesses '
-        'that the portal does not model: a dentist buying from two partners, a dentist ending a '
-        'relationship with forty treatments still running, and a patient moving to another practice. '
-        'The last three are a coordinator login under a partner, a duplicate-patient warning, and a '
-        'lost consignment.', body))
+        'Every flow here was walked against the portal on 07-12-2026, through the real routes rather '
+        'than by reading the code \u2014 which is how five of these verdicts got corrected. Money is not '
+        'phase\u00a02: it came in on 05-12-2026, and receipts, discounts, invoices and statements all '
+        'ran. The one-press case file exists. The invoice already carries the e-invoice number. The '
+        'walker is scripts/fifty-flows.mjs, so the document can be re-checked rather than re-argued.', body))
+    story.append(Paragraph(
+        'Of the ten NOT YET flows, three turn on relationships between independent businesses the portal '
+        'does not model: a dentist buying from two partners, a dentist ending a relationship with forty '
+        'treatments still running, and a patient moving to another practice. Three are phase\u00a02 by '
+        'design \u2014 stock and support \u2014 and each refuses with 503 and the phase named, as it '
+        'should. The last four are a coordinator login under a partner, a duplicate-patient warning, a '
+        'lost consignment, and a refund.', body))
     story.append(Paragraph(
         'The twenty PARTLY flows matter as much. Most of them are not missing screens but missing '
         'facts: which tray the patient is on, that a plan is a refinement of another, that a tray '
@@ -790,9 +796,11 @@ def build(path):
         'against the plan’s own tray counts — the counts are already on the plan, so the portal '
         'can do what the floor is currently doing by hand.', body))
     story.append(Paragraph(
-        '<b>Then the phase 2 modules, in this order:</b> support, because a tray that does not fit '
-        'is the one point in the journey where the portal loses the thread entirely; then money, '
-        'because a case that dies after an advance currently leaves a figure in a spreadsheet.', body))
+        '<b>Then support, which is the last real hole.</b> A tray that does not fit is the one point in '
+        'the journey where the portal loses the thread entirely \u2014 today it is a telephone call to '
+        'whoever the dentist has the number of. Money no longer belongs on this list: it came in on '
+        '05-12-2026 and walked clean. What it still wants is a dispute against an invoice line, a credit '
+        'note, and a refund that is not a reversal.', body))
 
     doc.build(story)
     return path, len(FLOWS)

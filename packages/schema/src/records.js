@@ -289,7 +289,23 @@ export const Patient = model('Patient', 'patients', {
   ...softState('patient'),
   ...PARTNER_SCOPE,
   ref: { type: String, required: true, unique: true },
-  patient_code: { type: String, required: true },
+  // The clinic's own number for this patient — their file or registration
+  // number, in whatever shape that clinic uses.
+  //
+  // Optional since 07-12-2026. Gaurav, going through the form with Dr.
+  // Kanchan: "portal should generate its own code, and this code, that is
+  // Dr. Meera's code, should be optional, not mandatory."
+  //
+  // Right, and the portal was already generating one — `ref`, PT-000001 —
+  // which nothing on the screen showed. So the compulsory field was the one
+  // the portal could not guarantee: nothing stopped two clinics using the
+  // same number, and any shape was accepted. A reference that has to be
+  // unique on a tray cannot depend on every clinic picking differently.
+  //
+  // So `ref` is the code that travels, and this is the dentist's own
+  // number, kept beside it so she can find her patient by what she already
+  // calls them.
+  patient_code: { type: String, default: null },
   // Required right up until a DPDP erasure, which is the one thing allowed to
   // take it away. A flat `required: true` says the name is always there, and
   // the law says it must be possible to remove — so the rule names the
@@ -348,7 +364,10 @@ export const Patient = model('Patient', 'patients', {
   // treatment and billing record stays, as the law requires.
   erased_at: { type: Date, default: null },
 }, [
-  [{ partner_id: 1, patient_code: 1 }, { unique: true }],
+  // No longer unique: the clinic's own number is optional now, and a unique
+  // index over a field that is usually null refuses the second patient
+  // without one. `ref` carries the uniqueness, as it always did.
+  [{ partner_id: 1, patient_code: 1 }],
 ]);
 
 /**

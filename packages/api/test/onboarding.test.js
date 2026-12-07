@@ -687,24 +687,73 @@ test('the age is worked out from the birthday, not kept', async () => {
     'an age was stored beside the birthday, and the two will disagree');
 });
 
-test('a patient consent says how it was given', async () => {
-  const { app } = seed();
-  const tickOnly = await call(app, 'POST', '/api/patients', {
+// Consent is recorded, not demanded — changed 07-12-2026.
+//
+// It blocked the record until then. Gaurav decided otherwise with Dr.
+// Kanchan, on the grounds that the dentist holds the consent form and the
+// portal should not stand between them and their own patient record. These
+// two tests used to assert the refusals; they now assert that the record is
+// made and that the fact is still told truthfully, which is the whole of
+// what was traded away.
+
+test('a patient can be created with no consent recorded', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { dentist_id: 'd-1', patient_code: 'CO-013', patient_name: 'Sample Patient G', consent: true },
+    body: { dentist_id: 'd-1', patient_name: 'Sample Patient F', consent: false },
   });
-  assert.equal(tickOnly.status, 400);
-  assert.match(tickOnly.body.error, /how consent was given/i);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+
+  // And the gap is visible rather than papered over: no date is invented.
+  const row = store._data.patients.find((p) => p._id === r.body._id);
+  assert.ok(!row.consent_at, 'a consent date was stamped on a patient who gave none');
+  assert.equal(row.consent, false);
 });
 
-test('a patient record is not created without consent recorded', async () => {
+// `consent_at` must mean the day consent was given, so it is stamped only
+// when consent is actually ticked.
+test('consent ticked is dated, and the method is kept', async () => {
+  const { app, store } = seed();
+  const r = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA',
+    body: {
+      dentist_id: 'd-1', patient_name: 'Sample Patient G',
+      consent: true, consent_method: 'in_person',
+    },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const row = store._data.patients.find((p) => p._id === r.body._id);
+  assert.ok(row.consent_at, 'consent was ticked and no date was kept');
+  assert.equal(row.consent_method, 'in_person');
+});
+
+// The clinic's own number is optional, and the portal's own code is what
+// travels. Gaurav, 07-12-2026: "portal should generate its own code, and
+// this code, that is Dr. Meera's code, should be optional."
+test('a patient needs only a name, and the portal gives it a code', async () => {
   const { app } = seed();
   const r = await call(app, 'POST', '/api/patients', {
     as: 'partnerA',
-    body: { dentist_id: 'd-1', patient_code: 'CO-011', patient_name: 'Sample Patient F', patient_age: 40, consent: false },
+    body: { dentist_id: 'd-1', patient_name: 'Sample Patient N' },
   });
-  assert.equal(r.status, 400);
-  assert.match(r.body.error, /consent recorded/);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.match(r.body.ref, /^PT-\d{6}$/, `the portal did not give it a code: ${r.body.ref}`);
+  assert.ok(!r.body.patient_code, 'a clinic number was invented');
+});
+
+// Two patients with no clinic number of their own must both be creatable —
+// the unique index over that field would have refused the second.
+test('two patients can both have no clinic number', async () => {
+  const { app } = seed();
+  const a = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA', body: { dentist_id: 'd-1', patient_name: 'Sample Patient O' },
+  });
+  const b = await call(app, 'POST', '/api/patients', {
+    as: 'partnerA', body: { dentist_id: 'd-1', patient_name: 'Sample Patient P' },
+  });
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 201, JSON.stringify(b.body));
+  assert.notEqual(a.body.ref, b.body.ref);
 });
 
 test('an erasure removes who they are and keeps what was made', async () => {
@@ -1087,21 +1136,30 @@ test('a dentist registers a patient on their own chair, naming no dentist', asyn
   assert.ok(made.consent_at, 'consent was not recorded on a patient that was created');
 });
 
-test('and consent is a record, not a tick', async () => {
-  const { app } = seed();
-  const noMethod = await call(app, 'POST', '/api/patients', {
+// Consent ticked with no method used to be refused, on the reasoning that a
+// tick is not a record of consent. With consent itself optional from
+// 07-12-2026 that refusal has nowhere to stand: it would mean a dentist who
+// ticks the box is worse off than one who leaves it alone. So the record is
+// made either way, and what the portal promises is narrower and still true —
+// it never invents a consent date, and it never keeps a method for a consent
+// that was not given.
+test('and consent is recorded as given, or not at all', async () => {
+  const { app, store } = seed();
+  const ticked = await call(app, 'POST', '/api/patients', {
     as: 'dentist',
-    body: { patient_code: 'CO-022', patient_name: 'Sample Patient L', consent: true },
+    body: { patient_name: 'Sample Patient L', consent: true, consent_method: 'in_person' },
   });
-  assert.equal(noMethod.status, 400);
-  assert.match(noMethod.body.error, /how consent was given/i);
+  assert.equal(ticked.status, 201, JSON.stringify(ticked.body));
 
   const none = await call(app, 'POST', '/api/patients', {
     as: 'dentist',
-    body: { patient_code: 'CO-023', patient_name: 'Sample Patient M' },
+    body: { patient_name: 'Sample Patient M' },
   });
-  assert.equal(none.status, 400);
-  assert.match(none.body.error, /consent/i);
+  assert.equal(none.status, 201, JSON.stringify(none.body));
+
+  const row = store._data.patients.find((p) => p._id === none.body._id);
+  assert.ok(!row.consent_at, 'a consent date was invented');
+  assert.ok(!row.consent_method, 'a consent method was kept for a consent nobody gave');
 });
 
 // --- patients: correcting what was typed ----------------------------------

@@ -312,10 +312,30 @@ export function fileRoutes() {
         res.status(status).json(body);
       };
 
-      const bb = busboy({
-        headers: req.headers,
-        limits: { files: 1, fileSize: cap, fields: 4 },
-      });
+      // An upload arrives as multipart. Anything else — a raw body, a JSON
+      // post, a client that forgot the boundary — makes busboy throw from
+      // its constructor, which became a 500 and the word "Something went
+      // wrong". Found on 07-12-2026 walking the fifty flows, where a script
+      // posting raw bytes crashed the route six times and said nothing
+      // about why.
+      //
+      // A 500 for a malformed request is wrong twice over: it reads as the
+      // portal being broken when it is the caller that is, and it tells the
+      // caller nothing they can act on. Every other refusal in this file
+      // carries a reason; this one now does too.
+      let bb;
+      try {
+        bb = busboy({
+          headers: req.headers,
+          limits: { files: 1, fileSize: cap, fields: 4 },
+        });
+      } catch {
+        return res.status(400).json({
+          error: 'An upload has to be sent as a form with the file in it '
+            + `(multipart/form-data). This arrived as ${req.headers['content-type'] || 'nothing'}.`,
+          code: 'NOT_MULTIPART',
+        });
+      }
 
       let fileSeen = false;
       let note = null;

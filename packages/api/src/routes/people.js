@@ -365,7 +365,7 @@ const newPatient = z.object({
   // already answers it and a clinician should not be able to file a patient
   // against somebody else's chair by typing an id.
   dentist_id: z.string().min(1).optional(),
-  patient_code: z.string().min(1),
+  patient_code: z.string().max(60).nullish(),
   patient_name: z.string().min(2),
   date_of_birth: z.coerce.date().optional(),
   sex: z.enum(['female', 'male', 'other']).optional(),
@@ -454,17 +454,27 @@ export function patientRoutes() {
           });
         }
       }
-      if (!req.body.consent) {
-        return res.status(400).json({
-          error: 'A patient record needs consent recorded before it is created.',
-        });
+      // Consent is recorded, not demanded.
+      //
+      // It blocked the record until 07-12-2026, on the reasoning that a tray
+      // gets made from it. Gaurav decided otherwise, with Dr. Kanchan, on
+      // the grounds that the dentist is the one holding the consent form and
+      // the portal should not stand between them and their own patient
+      // record: "only patient name keep it mandatory, rest other leave."
+      //
+      // So the refusal is gone and the fact is not. A patient with no
+      // consent recorded shows "No consent" in red on the patients list, the
+      // dentist still has to make the declaration before a case can be
+      // raised on them, and `consent_at` is stamped only when consent is
+      // actually ticked — never backfilled, so the date continues to mean
+      // the day it was given. What was a locked door is now a gap you can
+      // see, which is the right trade only as long as it stays visible.
+      if (req.body.consent) {
+        req.body.consent_at = new Date();
+      } else {
+        req.body.consent = false;
+        delete req.body.consent_method;
       }
-      if (!req.body.consent_method) {
-        return res.status(400).json({
-          error: 'Say how consent was given — a tick on its own is not a record of consent.',
-        });
-      }
-      req.body.consent_at = new Date();
 
       // Whose chair this patient is admitted to.
       //

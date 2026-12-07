@@ -371,7 +371,9 @@ function NewCase({ me, onDone, onCancel }) {
             <option value="">{t('ui.choosePatient')}</option>
             <option value="new">{t('ui.aNewPatient')}</option>
             {patients.rows?.map((p) => (
-              <option key={p._id} value={p._id}>{p.patient_code} — {p.patient_name}</option>
+              <option key={p._id} value={p._id}>
+                {p.ref}{p.patient_code ? ` · ${p.patient_code}` : ''} — {p.patient_name}
+              </option>
             ))}
           </select>
         </Field>
@@ -639,7 +641,7 @@ export const BLANK_PATIENT = {
  * for one of those to be dropped.
  */
 export const patientBody = (v) => ({
-  patient_code: v.patient_code.trim(),
+  patient_code: v.patient_code.trim() || null,
   patient_name: v.patient_name.trim(),
   ...(v.date_of_birth ? { date_of_birth: v.date_of_birth } : {}),
   ...(v.sex ? { sex: v.sex } : {}),
@@ -660,7 +662,7 @@ export const patientBody = (v) => ({
  * and cannot be amended into existence afterwards.
  */
 export const patientCorrection = (v) => ({
-  patient_code: v.patient_code.trim(),
+  patient_code: v.patient_code.trim() || null,
   patient_name: v.patient_name.trim(),
   date_of_birth: v.date_of_birth || null,
   sex: v.sex || undefined,
@@ -701,8 +703,14 @@ export function NewPatientFields({ value, lists, onChange, correcting = false })
   return (
     <>
       <div className="formrow">
+        {/* The clinic's own number, and not required.
+            Gaurav with Dr. Kanchan, 07-12-2026: "portal should generate its
+            own code, and this code, that is Dr. Meera's code, should be
+            optional, not mandatory." The portal's own PT-000001 is the code
+            that travels on the tray; this is what the dentist calls the
+            patient in her own records, kept so she can find them by it. */}
         <Field label={t('col.patient_code')} htmlFor="c-pcode" hint={t('ui.patientCodeHint')}>
-          <input id="c-pcode" required value={value.patient_code} onChange={set('patient_code')} />
+          <input id="c-pcode" value={value.patient_code} onChange={set('patient_code')} />
         </Field>
         <Field label={t('col.patient_name')} htmlFor="c-pname">
           <input id="c-pname" required minLength={2} value={value.patient_name} onChange={set('patient_name')} />

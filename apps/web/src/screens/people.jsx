@@ -446,7 +446,11 @@ export function Patients({ me, opened, drill }) {
           ? (browse.q ? t('ui.nothingFound') : t('ui.nothingHereYet'))
           : null}
         head={[
-          { label: 'Code', key: 'patient_code' },
+          // The portal's own code first, because that is the one on the
+          // tray and the one that is unique. The clinic's number sits beside
+          // it, for the dentist who knows the patient by it.
+          { label: 'Code', key: 'ref' },
+          { label: "Clinic's number", key: 'patient_code' },
           { label: 'Name', key: 'patient_name' },
           { label: 'Dentist' },
           { label: 'Age', num: true },
@@ -458,7 +462,8 @@ export function Patients({ me, opened, drill }) {
       >
         {browse.rows?.map((p) => (
           <tr key={p._id}>
-            <td className="ref">{p.patient_code}</td>
+            <td className="ref">{p.ref}</td>
+            <td>{p.patient_code || <span className="muted">—</span>}</td>
             <td>{p.patient_name}</td>
             <td>
               <Parent

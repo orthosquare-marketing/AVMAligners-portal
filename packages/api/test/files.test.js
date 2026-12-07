@@ -436,3 +436,43 @@ test('and the bytes behind a row the planner can see are not refused', async () 
   const no = await call(app, 'GET', '/api/files/f-rec-4/content', { as: 'planner', raw: true });
   assert.equal(no.status, 404, 'a planner reached a file on a case that is not theirs');
 });
+
+// --- an upload that is not an upload --------------------------------------
+//
+// Found on 07-12-2026 walking the fifty flows: a script posting raw bytes
+// instead of a form made busboy throw from its own constructor, which came
+// back as a 500 and the words "Something went wrong" — six times in a row,
+// with nothing in the answer to say what was wrong with the request.
+//
+// A 500 for a malformed request is wrong twice over. It reads as the portal
+// being broken when it is the caller that is, and it gives the caller
+// nothing to act on. Every other refusal in this file carries a reason.
+
+test('an upload that is not a form is refused, and says so', async () => {
+  const { app } = seed();
+  const { createServer } = await import('node:http');
+  const server = createServer(app);
+  await new Promise((r) => server.listen(0, r));
+  const { port } = server.address();
+
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${port}/api/files?kind=record&of=c-884`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/pdf', authorization: 'Bearer partnerA' },
+        body: Buffer.alloc(64, 7),
+      },
+    );
+    const body = await res.json().catch(() => ({}));
+
+    assert.equal(res.status, 400, `answered ${res.status}: ${JSON.stringify(body)}`);
+    assert.equal(body.code, 'NOT_MULTIPART');
+    // The reason names what was wanted and what arrived, so the caller can
+    // fix it without reading this file.
+    assert.match(body.error, /multipart/i);
+    assert.match(body.error, /application\/pdf/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
