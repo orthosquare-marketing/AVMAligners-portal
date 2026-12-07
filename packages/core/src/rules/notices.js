@@ -132,6 +132,20 @@ export const NOTICES = {
     { to: role('planning_lead'), say: 'notice.planSentBack', module: 'M11', urgency: 'news' },
   ],
 
+  // --- the floor's file handover ------------------------------------------
+  // "The production team will get the notification that particular case has
+  // sent for the printing." Urgent rather than news: the floor cannot start
+  // until it has the files, and a planner who has sent them is waiting.
+  'set_generation.sent_for_printing': [
+    { to: role('production_head'), say: 'notice.setsSentForPrinting', module: 'M13', urgency: 'action' },
+    { to: role('factory_head'), say: 'notice.setsSentForPrinting', module: 'M13', urgency: 'news' },
+  ],
+  // And back the other way, which is the half nobody could see before: the
+  // floor saying it has them, so the planner stops wondering.
+  'set_generation.received': [
+    { to: rel('opened_by'), say: 'notice.setsReceived', module: 'M11', urgency: 'news' },
+  ],
+
   // --- the roster --------------------------------------------------------
   'dentist.proposed': [
     { to: role('admin'), say: 'notice.dentistProposed', module: 'M04', urgency: 'action' },

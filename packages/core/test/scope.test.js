@@ -209,7 +209,7 @@ test('every lifecycle move can be made by the roles it names', () => {
   // dentist answers it on their own case panel. It has no module of its own
   // for the same reason a scan file has none — it is part of the case book.
   const ALSO = {
-    dentist: 'cases', scan_file: 'cases', payment: 'money', record_request: 'cases',
+    dentist: 'cases', scan_file: 'cases', payment: 'money', record_request: 'cases', set_generation: 'cases',
     set: 'production', brand_kit: 'partners', controlled_document: 'quality',
   };
   const areaOfCollection = (collection) => {

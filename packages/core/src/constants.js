@@ -1251,6 +1251,62 @@ export const LIFECYCLES = {
    * a request it no longer needs — the usual case being that the record was
    * there all along, under a name nobody looked under.
    */
+  /**
+   * Set generation: the planner turning an approved plan into printable
+   * stage files, and handing them to the floor.
+   *
+   * Gaurav, 07-12-2026: "once the plan is approved by the treating dentist
+   * the notification will be received by the planner that the plan is
+   * approved. Once the approved plan, then it will be sent for set
+   * generation. In set generation, they will be preparing the sets as per
+   * the plan... we will upload that as a folder or a zip file... then send
+   * for printing, and the production team will get the notification that
+   * particular case has sent for the printing. And after receiving file
+   * from the production, they should mention that they have received the
+   * file."
+   *
+   * Three states because there are three facts, and the middle one is the
+   * one the portal could not previously hold: the files have been sent and
+   * the floor has not said they have them. That gap is where a case goes
+   * quiet — the planner believes it is with production, production has not
+   * looked, and nobody is wrong. `received` is the floor saying so in their
+   * own words, which is why it is their move and not a timer.
+   *
+   * It is deliberately not the print order. A print order is scheduling and
+   * material on the floor; this is a file handover, and it happens before
+   * the partner has released anything. Folding the two together would make
+   * the handover wait on the money.
+   */
+  set_generation: {
+    start: 'generating',
+    states: ['generating', 'sent_for_printing', 'received', 'cancelled'],
+    moves: [
+      {
+        from: ['generating'],
+        to: 'sent_for_printing',
+        by: ['planner', 'planning_lead', 'admin', 'super_admin'],
+        needs: ['set_files_present'],
+      },
+      {
+        from: ['sent_for_printing'],
+        to: 'received',
+        // Not the operator. An operator has no read on cases at all — by
+        // design, because a station sees the tray and not the patient — so
+        // they could never have made this move, and the test that holds
+        // every `by` list against the grid said so the first time it ran.
+        // Receiving a file handover is a supervisor's act anyway, and in
+        // phase 1 the operator login is not even issued.
+        by: ['production_head', 'factory_head', 'admin', 'super_admin'],
+      },
+      {
+        from: ['generating', 'sent_for_printing'],
+        to: 'cancelled',
+        by: ['planner', 'planning_lead', 'admin', 'super_admin'],
+        needs: ['reason_given'],
+      },
+    ],
+  },
+
   record_request: {
     start: 'open',
     states: ['open', 'provided', 'withdrawn'],
@@ -2147,6 +2203,26 @@ export const FILE_KINDS = {
            'application/zip', 'application/pdf'],
     note: 'What the dentist watches, and shows the patient. Video, or the 3D model itself.',
   },
+  /**
+   * The generated sets, as the planner hands them to the floor.
+   *
+   * Gaurav, 07-12-2026: "we will upload that as a folder or a zip file for
+   * the next step in the set generation section." A folder is not a thing a
+   * browser can upload, so it is a zip — which is what everybody already
+   * makes of a folder of STLs anyway, and it keeps the stage files for one
+   * case in one object rather than forty loose uploads nobody can tell apart.
+   *
+   * It hangs off the plan, like the setup film, because that is what it was
+   * generated from: a case can have two approved plans in its history and
+   * the floor must never be in doubt which one the trays came off.
+   */
+  set_files: {
+    name: 'Generated sets',
+    of: 'plan',
+    max_bytes: 250 * 1024 * 1024,
+    mime: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+    note: 'One zip of the stage files, upper and lower. A folder has to be zipped first.',
+  },
   pack_photo: {
     name: 'Pack photograph',
     of: 'box',
@@ -2490,6 +2566,7 @@ export const REFS = {
   // same prefix is how somebody ends up reading the wrong one out on a call.
   discount_request: { prefix: 'DSC', shape: 'DSC-YYYY-NNN', width: 3 },
   record_request: { prefix: 'RR', shape: 'RR-YYYY-NNNN', width: 4 },
+  set_generation: { prefix: 'SG', shape: 'SG-YYYY-NNNN', width: 4 },
   receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
   ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },

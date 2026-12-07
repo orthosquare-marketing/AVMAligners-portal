@@ -132,6 +132,11 @@ test('a router asks for the module of the screen it serves', async () => {
     // scope — the same arrangement as a file, and for the same reason: the
     // thing has no area of its own and should not be given one.
     'record-requests.js: needsModule(M11) guards record_requests, but M11 is plans',
+    // Set generation is the planner's page — M11 — and the record hangs off
+    // the plan for its scope. The floor reads and closes it from its own
+    // screens, which the lifecycle's `by` list allows without a second
+    // module guard here.
+    'set-generation.js: needsModule(M11) guards set_generations, but M11 is plans',
   ]);
 
   const wrong = [];

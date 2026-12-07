@@ -222,6 +222,21 @@ export const GUARDS = {
       ? allow()
       : g('A plan cannot go for approval until the 3D plan is uploaded. The dentist approves what they can watch.'),
 
+  /**
+   * The zip of stage files is on the record before it goes to the floor.
+   *
+   * Counted from the files that exist, like every other record count in this
+   * portal — the set generation does not keep a list of file names and nor
+   * does the case. `ctx.setFiles` is the count, fetched by the route that
+   * knows how.
+   */
+  set_files_present: (rec, ctx) => (
+    (ctx?.setFiles ?? 0) > 0
+      ? allow()
+      : g('Upload the generated sets before sending them for printing. '
+        + 'The floor cannot print a case it has no files for.')
+  ),
+
   counts_present: (rec) =>
     Number.isInteger(rec?.upper_count) && Number.isInteger(rec?.lower_count)
       ? allow()

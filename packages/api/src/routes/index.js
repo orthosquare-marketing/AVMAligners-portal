@@ -24,6 +24,7 @@ import { caseRoutes } from './cases.js';
 import { fileRoutes } from './files.js';
 import { planRoutes } from './plans.js';
 import { recordRequestRoutes } from './record-requests.js';
+import { setGenerationRoutes } from './set-generation.js';
 import { priceListRoutes, offerRoutes, leadRoutes, territoryRoutes } from './commercial.js';
 import { leadSourceRoutes, intakeRoutes } from './intake.js';
 import { factoryFloorRoutes } from './factory.js';
@@ -62,6 +63,7 @@ export function mountRoutes(app, { session = {} } = {}) {
   app.use('/api/files', fileRoutes());
   app.use('/api/plans', planRoutes());
   app.use('/api/record-requests', recordRequestRoutes());
+  app.use('/api/set-generations', setGenerationRoutes());
   app.use('/api/price-lists', priceListRoutes());
   app.use('/api/offers', offerRoutes());
   app.use('/api/leads', leadRoutes());
@@ -96,6 +98,7 @@ export function mountRoutes(app, { session = {} } = {}) {
 /** Every path mounted above, for the test that holds the three callers together. */
 export const MOUNTED = [
   '/api/record-requests',
+  '/api/set-generations',
   '/api/session', '/api/users', '/api/home', '/api/notices', '/api/roles', '/api/audit',
   '/api/partners', '/api/dentists', '/api/patients', '/api/cases', '/api/files',
   '/api/plans', '/api/price-lists', '/api/offers', '/api/leads', '/api/lead-sources',

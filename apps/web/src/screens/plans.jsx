@@ -27,7 +27,7 @@ import React, { useEffect, useState } from 'react';
 
 import { RECORD_WANTS } from '@avm/core';
 
-import { get, post, downloadFile, fileObjectUrl } from '../api.js';
+import { get, post, uploadFile, downloadFile, fileObjectUrl } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
 import {
@@ -861,6 +861,199 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
           </div>
         )}
       </div>
+
+      {/* 4 · set generation, once the dentist has sealed it */}
+      <SetGeneration plan={p} me={me} onChanged={onChanged} />
+    </div>
+  );
+}
+
+/**
+ * Set generation: the approved plan turned into printable stage files, and
+ * handed to the floor.
+ *
+ * Gaurav, 07-12-2026, laying out the step that was missing between an
+ * approval and the factory: "once the plan is approved... then it will be
+ * sent for set generation. In set generation they will be preparing the sets
+ * as per the plan, that is the number of upper arches and the lower arches
+ * required for that particular treatment, and we will upload that as a
+ * folder or a zip file... then send for printing, and the production team
+ * will get the notification. And after receiving file from the production,
+ * they should mention that they have received the file."
+ *
+ * It lives on the plan rather than on a page of its own, because every
+ * number it needs is on the plan and a planner who has to leave the record
+ * to do the next step loses the thread of it — the same reasoning that keeps
+ * the thirteen designed planning pages as one panel.
+ *
+ * The last state is the one worth having. "Sent for printing" and "the floor
+ * has the files" are different facts, and the gap between them is where a
+ * case used to go quiet: the planner believed it was with production,
+ * production had not looked, and neither of them was wrong.
+ */
+function SetGeneration({ plan, me, onChanged }) {
+  const [rows, setRows] = useState(null);
+  const [files, setFiles] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+  const [note, setNote] = useState('');
+
+  const role = me?.me?.role;
+  const mayGenerate = ['planner', 'planning_lead', 'admin', 'super_admin'].includes(role);
+  const mayReceive = ['production_head', 'factory_head', 'admin', 'super_admin'].includes(role);
+
+  const planId = plan?._id ? String(plan._id) : null;
+
+  const load = async () => {
+    if (!planId) return;
+    try {
+      const [gens, got] = await Promise.all([
+        get(`/set-generations?plan_id=${encodeURIComponent(planId)}`),
+        get(`/files?plan_id=${encodeURIComponent(planId)}&kind=set_files&limit=50`),
+      ]);
+      setRows(gens.rows ?? []);
+      setFiles(got.rows ?? []);
+    } catch { setRows([]); setFiles([]); }
+  };
+  useEffect(() => { load(); }, [planId]);
+
+  // Only on a sealed plan. Generating sets from a plan the dentist has not
+  // approved is the one thing the whole approval exists to prevent, and the
+  // server refuses it — so the panel is not drawn rather than drawn and
+  // refused.
+  if (plan?.state !== 'approved') return null;
+  if (!rows) return null;
+
+  const live = rows.find((g) => g.state === 'generating' || g.state === 'sent_for_printing');
+  const done = rows.filter((g) => g.state === 'received');
+
+  async function run(fn, word) {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await fn();
+      await load();
+      onChanged?.(word);
+    } catch (e) { setRefusal(e.message); } finally { setBusy(false); }
+  }
+
+  const sendZip = async (file) => {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await uploadFile(`/files?kind=set_files&of=${encodeURIComponent(planId)}`, file);
+      await load();
+    } catch (e) { setRefusal(e.message); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.setGeneration')}</h3>
+      <p className="hint">{t('ui.setGenerationHint')}</p>
+      <Refusal>{refusal}</Refusal>
+
+      {!live && mayGenerate && (
+        <div className="row">
+          <button
+            type="button" disabled={busy}
+            onClick={() => run(
+              () => post('/set-generations', { plan_id: planId, note: note.trim() || null }),
+              t('ui.setGeneration'),
+            )}
+          >
+            {t('ui.openSetGeneration')}
+          </button>
+        </div>
+      )}
+
+      {live && (
+        <>
+          <dl className="facts">
+            <div><dt>{t('col.ref')}</dt><dd className="ref">{live.ref}</dd></div>
+            <div><dt>{t('col.state')}</dt><dd>{state(live.state)}</dd></div>
+            <div>
+              <dt>{t('ui.trayCounts')}</dt>
+              <dd>{`${live.upper_count ?? '—'} upper · ${live.lower_count ?? '—'} lower`}</dd>
+            </div>
+          </dl>
+          {live.note && <p className="hint">{live.note}</p>}
+
+          <h4>{t('ui.theGeneratedSets')}</h4>
+          {(files ?? []).length === 0
+            ? <p className="hint">{t('ui.nothingHereYet')}</p>
+            : (
+              <ul className="plain">
+                {(files ?? []).map((f) => (
+                  <li key={f._id}>
+                    {f.filename}
+                    {' · '}
+                    {Math.max(1, Math.round(f.size_bytes / 1024))} KB
+                    {' · '}
+                    <button
+                      type="button" className="link"
+                      onClick={() => downloadFile(`/files/${f._id}/content`, f.filename)
+                        .catch((e) => setRefusal(e.message))}
+                    >
+                      {t('ui.download')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+          {/* A folder is not something a browser can upload, so it is a zip,
+              and the hint says so before anybody tries to drag a folder in. */}
+          {mayGenerate && live.state === 'generating' && (
+            <Field label={t('ui.kindSetFiles')} htmlFor="sg-file" hint={t('ui.zipAFolderFirst')}>
+              <input
+                id="sg-file" type="file" disabled={busy}
+                accept=".zip,application/zip,application/x-zip-compressed"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) sendZip(f); e.target.value = ''; }}
+              />
+            </Field>
+          )}
+
+          <div className="row">
+            {mayGenerate && live.state === 'generating' && (
+              <button
+                type="button"
+                // The server refuses it with no files, so the control says
+                // why rather than being left to be pressed.
+                disabled={busy || (files ?? []).length === 0}
+                onClick={() => run(
+                  () => post(`/set-generations/${live.ref}/state`, { to: 'sent_for_printing' }),
+                  t('ui.sentForPrinting'),
+                )}
+              >
+                {t('ui.sendForPrinting')}
+              </button>
+            )}
+            {mayReceive && live.state === 'sent_for_printing' && (
+              <button
+                type="button" disabled={busy}
+                onClick={() => run(
+                  () => post(`/set-generations/${live.ref}/state`, { to: 'received' }),
+                  t('ui.filesReceived'),
+                )}
+              >
+                {t('ui.weHaveTheFiles')}
+              </button>
+            )}
+          </div>
+          {(files ?? []).length === 0 && mayGenerate && live.state === 'generating' && (
+            <p className="hint">{t('ui.uploadBeforeSending')}</p>
+          )}
+        </>
+      )}
+
+      {done.map((g) => (
+        <p key={g._id} className="hint">
+          {g.ref}
+          {' · '}
+          {state(g.state)}
+          {g.state_changed_at ? ` · ${formatDate(g.state_changed_at)}` : ''}
+        </p>
+      ))}
     </div>
   );
 }

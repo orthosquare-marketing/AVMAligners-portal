@@ -168,7 +168,43 @@ export function scopeFor(user, collection) {
       // returns everything for exactly these collections, and the lead's
       // letters are deliberately the planner's to the letter — what makes
       // one a lead is seeing the team's queue, not seeing more patients.
-      if (collection === 'patients' || collection === 'dentists') return {};
+      // `plans` and the two records that hang off one are not narrowed
+      // either, and that was a real hole rather than an oversight.
+      //
+      // The filter below is case-shaped: own queue, plus anything unclaimed
+      // in `records_complete` or `in_planning`. A **plan** is never in either
+      // of those states — its own are draft, waiting_approval, approved and
+      // superseded — so for plans the whole `$or` collapsed to
+      // `planner_id === me`, and a planner could not see an approved plan at
+      // all. Which is the one they need most: sets are generated from a
+      // sealed plan, so set generation was unreachable for the very seat
+      // that does it, and the plan a colleague had built was invisible to
+      // everybody but its author.
+      //
+      // Found on 07-12-2026 by the set-generation tests failing with "not
+      // found" on a plan sitting right there in the fixtures. It had been
+      // true since the planner's scope was written, and it failed the usual
+      // way: a query that works, matches nothing, and reads as an empty
+      // table.
+      //
+      // `files` is deliberately NOT in that list, though it looks like it
+      // belongs there. A file's scope being narrow to the point of matching
+      // nothing is what makes the files router fall through to checking the
+      // parent, which is the real gate — widen it and `findFile` stops
+      // falling through, and a planner reaches the bytes of a file on
+      // somebody else's case. Tried on 07-12-2026 and the files tests said
+      // so immediately, which is exactly what they are for.
+      //
+      // Not narrowed, for the same reason as the people above: the planning
+      // lead returns everything for exactly these collections, and what
+      // makes somebody a lead is seeing the team's queue, not seeing more
+      // plans. A planning team of two in which neither can see the other's
+      // work is not a team. The real gate on a file is its parent, which
+      // the files router checks on every request — a file has never been
+      // reachable by knowing its id.
+      if (collection === 'patients' || collection === 'dentists'
+        || collection === 'plans' || collection === 'approvals'
+        || collection === 'record_requests' || collection === 'set_generations') return {};
       return {
         $or: [
           { planner_id: user.id },
@@ -251,6 +287,7 @@ const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files', 'rec
 
 const PARTNER_VISIBLE = [
   'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes', 'files', 'record_requests',
+  'set_generations',
   'consignments', 'invoices', 'payments', 'tickets',
   // `price_lists` was here until 07-12-2026 and had never worked. Every
   // other collection a partner owns carries `partner_id`, which is the
@@ -277,13 +314,17 @@ const PARTNER_VISIBLE = [
 ];
 
 const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files',
-  'record_requests'];
+  'record_requests', 'set_generations'];
 
 const FACTORY_VISIBLE = [
   'cases', 'plans', 'print_orders', 'batches', 'sets', 'machines',
   'material_lots', 'stock_items', 'purchase_orders', 'goods_receipts',
   'requisitions', 'boxes', 'consignments', 'quality_results',
   'nonconformances', 'documents', 'files',
+  // The planner's file handover. The floor does not own it and cannot open
+  // one, but the move that says "we have the files" is theirs, so they have
+  // to be able to read it.
+  'set_generations',
   // The registers the factory writes and reads back. They carry no partner
   // commercials, so a station can see them without seeing anybody's money.
   'station_scans', 'material_issues', 'goods_receipts',

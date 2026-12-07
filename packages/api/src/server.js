@@ -32,6 +32,7 @@ const MODELS = {
   cases: ALL_RECORDS.Case,
   plans: ALL_RECORDS.Plan,
   record_requests: ALL_RECORDS.RecordRequest,
+  set_generations: ALL_RECORDS.SetGeneration,
   files: ALL_RECORDS.FileRecord,
   print_orders: ALL_RECORDS.PrintOrder,
   batches: ALL_RECORDS.Batch,

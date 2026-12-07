@@ -46,6 +46,13 @@ const COLLECTION = {
   payment: 'payments',
   ticket: 'tickets',
   brand_kit: 'brand_kits',
+  // The planner's file handover to the floor, and the planner's ask to the
+  // dentist. Both were added on 07-12-2026 and both were left out of this
+  // map at first, which silently cost them their notices: the hook looks the
+  // moved record up by entity, found no collection, and told nobody. The
+  // move still worked, so nothing anywhere said the message had not gone.
+  set_generation: 'set_generations',
+  record_request: 'record_requests',
 };
 
 /**

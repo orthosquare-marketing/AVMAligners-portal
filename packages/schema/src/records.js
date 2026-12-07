@@ -1313,6 +1313,44 @@ export const DiscountRequest = model('DiscountRequest', 'discount_requests', {
 ]);
 
 /**
+ * Set generation: an approved plan turned into printable stage files and
+ * handed to the floor.
+ *
+ * It hangs off the plan, and off the case through it. The counts are copied
+ * from the plan when the generation is opened rather than read through it
+ * every time, because this is the one place the two can legitimately differ:
+ * a planner generating sets from an approved plan works to the counts the
+ * dentist sealed, and if a later plan supersedes it the trays already
+ * generated were still made to the old ones. A copy that is allowed to
+ * differ is not a copy that can drift — it is the record of what was made.
+ */
+export const SetGeneration = model('SetGeneration', 'set_generations', {
+  ...softState('set_generation'),
+  ref: { type: String, required: true, unique: true },
+  case_id: { type: String, required: true, index: true },
+  plan_id: { type: String, required: true },
+  case_ref: { type: String, default: null },
+  upper_count: { type: Number, default: null, min: 0, max: 120 },
+  lower_count: { type: Number, default: null, min: 0, max: 120 },
+  // What the planner wants the floor to know. Not required: most handovers
+  // have nothing to say beyond the files.
+  note: { type: String, default: null },
+  opened_by: { type: String, required: true },
+  // Who on the floor said they had the files, and when. These are not the
+  // state trace: `state_changed_by` is whoever made the last move, which is
+  // the same person only until somebody cancels after receipt.
+  received_by: { type: String, default: null },
+  received_at: { type: Date, default: null },
+  ...TRACE,
+}, [
+  // `plan_id` on its own is not listed: the model helper already indexes
+  // every `*_id` field, and declaring it again is a duplicate the database
+  // refuses at start-up. Only the compound ones belong here.
+  [{ case_id: 1, state: 1 }],
+  [{ state: 1, created_at: -1 }],
+]);
+
+/**
  * Planning asking the treating dentist for a record it has not got.
  *
  * It hangs off the case, and that is where its scope comes from: whoever can
@@ -1386,5 +1424,5 @@ export const ALL_RECORDS = {
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord, Notice, Outbox, LeadSource, DiscountRequest,
-  RecordRequest,
+  RecordRequest, SetGeneration,
 };

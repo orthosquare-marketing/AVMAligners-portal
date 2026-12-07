@@ -36,6 +36,8 @@ const PARENTS = {
   scan:        { collection: 'cases',     field: 'case_id',     area: 'cases' },
   video:       { collection: 'cases',     field: 'case_id',     area: 'cases' },
   setup:       { collection: 'plans',     field: 'plan_id',     area: 'cases' },
+  // The generated stage files, off the plan they were generated from.
+  set_files:   { collection: 'plans',     field: 'plan_id',     area: 'cases' },
   pack_photo:  { collection: 'boxes',     field: 'box_id',      area: 'dispatch' },
   document:    { collection: 'documents', field: 'document_id', area: 'quality' },
   partner_doc: { collection: 'partners',  field: 'partner_id',  area: 'partners' },
@@ -261,7 +263,27 @@ export function fileRoutes() {
 
       // The uploader must be able to reach the parent in their own scope.
       // This is what makes a file private: not the id, the parent.
-      const owner = await req.db.findOne(parent.collection, req.scoped({ _id: parentId }));
+      //
+      // `scopedFor(parent.collection, ...)` and not `scoped(...)`. It was
+      // `scoped` until 07-12-2026, which applied the **files** scope filter
+      // to the parent's collection — so a planner uploading against a plan
+      // was matched with the case-shaped filter their files scope returns,
+      // against a collection that has no `planner_id` and none of those
+      // states, and the upload came back "not found" on a plan sitting right
+      // in front of them.
+      //
+      // It went unnoticed because for a dentist and a partner the two
+      // filters happen to coincide: their file scope narrows on `dentist_id`
+      // and `partner_id`, and a case and a plan both carry those. The one
+      // seat whose scope is shaped differently was the one that could not
+      // upload, and that is the seat set generation belongs to.
+      //
+      // Same fault as the planner's patients and dentists on the same day,
+      // and the machine search before it: a filter handed to a collection
+      // that does not have the fields it names. The query works, matches
+      // nothing, and reads as "no such thing".
+      const owner = await req.db.findOne(
+        parent.collection, req.scopedFor(parent.collection, { _id: parentId }));
       if (!owner) return notYours(res);
 
       // Refuse on the declared length before reading anything.
