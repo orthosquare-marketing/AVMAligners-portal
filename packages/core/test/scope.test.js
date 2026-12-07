@@ -62,17 +62,25 @@ test('a sales head sees their territories, a member sees only their own', () => 
   assert.deepEqual(scopeFor(USERS.salesMember, 'partners'), { owner_id: 'u-06' });
 });
 
-test('Business Development loses sight of a lead once it is with sales', () => {
+test('a caller keeps sight of what they brought in, wherever it goes', () => {
+  // Decided by Gaurav on 07-12-2026, after walking the desks found the two
+  // halves of the repo disagreeing: CLAUDE.md said whoever sourced a lead
+  // keeps seeing it wherever it goes, and this test said the opposite — that
+  // a lead crossing to sales leaves the caller's board. His answer: the
+  // caller keeps seeing it.
   const q = scopeFor(USERS.bizdev, 'leads');
-  assert.equal(q.desk, 'bizdev');
 
-  // Two ways a lead is on this caller's screen: it is still being worked on
-  // their desk, or it is theirs. Nothing else, so a lead that has gone to
-  // sales is out of sight unless they are the one who was given it.
-  const states = q.$or.find((c) => c.state)?.state.$in;
-  assert.deepEqual(states, ['new', 'contacted', 'qualified']);
-  assert.ok(!states.includes('with_sales'));
-  assert.ok(q.$or.some((c) => c.owner_id === USERS.bizdev.id));
+  // The desk still pins the open board, so the call centre's screen is not
+  // filled with the field's outbound list.
+  const board = q.$or.find((c) => c.desk === 'bizdev');
+  assert.deepEqual(board?.state?.$in, ['new', 'contacted', 'qualified']);
+
+  // And two clauses with no desk on them at all: what is mine to work, and
+  // what I brought in. Either reaches a lead now sitting with sales.
+  assert.ok(q.$or.some((c) => c.owner_id === USERS.bizdev.id && !c.desk),
+    'a caller cannot see a lead of their own once it crosses');
+  assert.ok(q.$or.some((c) => c.sourced_by === USERS.bizdev.id && !c.desk),
+    'a caller cannot see a lead they sourced once it crosses');
 
   assert.ok(isDenied(scopeFor(USERS.bizdev, 'cases')));
 });

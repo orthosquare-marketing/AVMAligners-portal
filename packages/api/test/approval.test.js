@@ -424,3 +424,37 @@ test('an approved plan is not re-filmed', async () => {
   assert.equal(r.status, 409);
   assert.match(r.body.error, /Supersede it and plan again/);
 });
+
+// The reason a plan came back.
+//
+// The pair walk on 07-12-2026: the dentist sent a plan back saying the lower
+// midline was wrong, and from the planner's seat the plan had simply become a
+// draft again with nothing saying why. The lifecycle had stored it on the
+// record the whole time — this holds that it keeps doing so, because the
+// screen now prints it and a screen printing an empty field is the same
+// silence wearing a different coat.
+test('a plan sent back carries what the dentist asked to be changed', async () => {
+  const { app } = seed();
+  const why = 'The lower midline is not where I asked. Please revise.';
+
+  // A reason is not optional on this move: a plan that comes back saying
+  // nothing is the fault this test exists for, so it is asked first.
+  const silent = await call(app, 'POST', '/api/plans/pl-1/state', {
+    as: 'dentist', body: { to: 'draft' },
+  });
+  assert.equal(silent.status, 409, JSON.stringify(silent.body));
+
+  const back = await call(app, 'POST', '/api/plans/pl-1/state', {
+    as: 'dentist', body: { to: 'draft', reason: why },
+  });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.equal(back.body.state, 'draft');
+  assert.equal(back.body.state_reason, why,
+    'the plan came back with no record of what to change');
+
+  // And the planner reads it off the plan itself, in their own seat.
+  const theirs = await call(app, 'GET', '/api/plans/pl-1', { as: 'planner' });
+  assert.equal(theirs.status, 200);
+  assert.equal(theirs.body.state_reason, why,
+    'the planner cannot read, on the plan itself, why it came back');
+});

@@ -314,6 +314,24 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
 
       {sealed && <p className="hint">{t('ui.approvedNeverEdited')}</p>}
 
+      {/* Why it came back.
+          The treating dentist types what should change when she sends a plan
+          back, the lifecycle stores it on the plan as `state_reason`, and
+          until 07-12-2026 no screen showed it: the planner saw a plan that
+          had quietly become a draft again and had to go and ask. Found by
+          walking the two of them as a pair — she sent one back and the
+          reason reached nobody. It is the whole content of the handover, so
+          it goes at the top, not in the history. */}
+      {p?.state === 'draft' && p?.state_reason && (
+        <div className="step mt">
+          <h3>{t('ui.sentBackBy')}</h3>
+          <p>{p.state_reason}</p>
+          {p.state_changed_at && (
+            <p className="hint">{formatDate(p.state_changed_at)}</p>
+          )}
+        </div>
+      )}
+
       {/* 1 · the records and the setup */}
       {editing
         ? (

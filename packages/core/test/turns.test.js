@@ -417,3 +417,38 @@ test('anything with a reference of its own still uses it', () => {
   assert.ok(turn);
   assert.equal(turn.ref, 'AVM-2026-0884');
 });
+
+// A lead nobody owns.
+//
+// The lead table said in a comment that an unassigned lead is the head's
+// turn to hand out and an assigned one is its owner's to ring. The code did
+// not do that: `heldBy` answers true for a `role:` holder whatever the
+// relationship says, so both desk heads were told about every new lead,
+// owned or not — and a lead that reached `contacted` without an owner was
+// told to nobody at all. Walking the four desks on 07-12-2026 found one
+// sitting past its follow-up date on nobody's list.
+test('an unowned lead is the desk head\'s, and an owned one is not', () => {
+  const unowned = { _id: 'l-1', state: 'contacted', desk: 'bizdev', owner_id: null };
+  const owned = { _id: 'l-2', state: 'contacted', desk: 'bizdev', owner_id: 'u-05' };
+  const turn = (row) => turnOf('lead', row);
+
+  const bdHead = { _id: 'u-06', role: 'bizdev_head' };
+  const member = { _id: 'u-05', role: 'bizdev' };
+  const salesHead = { _id: 'u-20', role: 'sales_head' };
+
+  assert.equal(heldBy(turn(unowned), bdHead, unowned), true,
+    'nobody is chasing a contacted lead that belongs to no one');
+  assert.equal(heldBy(turn(owned), bdHead, owned), false,
+    'the head is still told about a lead already handed out');
+  assert.equal(heldBy(turn(owned), member, owned), true,
+    'the person holding the lead is not told it is theirs');
+
+  // And the desk decides which head: the sales head has no business handing
+  // out the call centre's leads.
+  assert.equal(heldBy(turn(unowned), salesHead, unowned), false,
+    'the other desk\'s head was offered this lead');
+
+  const onSales = { _id: 'l-3', state: 'contacted', desk: 'sales', owner_id: null };
+  assert.equal(heldBy(turn(onSales), salesHead, onSales), true);
+  assert.equal(heldBy(turn(onSales), bdHead, onSales), false);
+});

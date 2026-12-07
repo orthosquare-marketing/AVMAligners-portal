@@ -15,7 +15,7 @@
 
 import React, { useState } from 'react';
 
-import { nextStates, LEAD_SOURCES } from '@avm/core';
+import { nextStates, LEAD_SOURCES, LIFECYCLES, runGuards } from '@avm/core';
 import { get, post } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t, words } from '../i18n/active.js';
@@ -87,10 +87,36 @@ const credit = (l) => {
     : `${sourced} (${t('ui.sourced')})`;
 };
 
+/**
+ * Why this move would be refused, in the server's own words, or null.
+ *
+ * Read off the lifecycle and answered by the server's own guards. It used to
+ * be two hand-written flags on the table below — `needsCall` and
+ * `needsOwner` — and the second of them tested the wrong field: the screen
+ * looked at `owner_id` while the guard looks at `accepted_by`. A lead with an
+ * owner who had not yet accepted it therefore showed "Send for a visit" live,
+ * and the server refused the press. Found on 07-12-2026 by walking the four
+ * desks and pressing it.
+ *
+ * Both guards on this lifecycle read nothing but the lead itself, which this
+ * panel holds, so there is nothing to pass and nothing to guess.
+ */
+const blocking = (lead, to) => {
+  const needs = (LIFECYCLES.lead?.moves ?? [])
+    .filter((m) => m.to === to && (m.from ?? []).includes(lead?.state))
+    .flatMap((m) => m.needs ?? [])
+    // `reason_given` is asked for on the page by the control itself, so it
+    // is not a reason to disable anything.
+    .filter((n) => n !== 'reason_given');
+  if (!needs.length) return null;
+  const r = runGuards(needs, lead, {});
+  return r.ok ? null : r.reason;
+};
+
 /** Moves the lead lifecycle allows, by role. Both desks work leads. */
 const LEAD_MOVES = {
   new: [{ to: 'contacted', word: 'ui.markContacted', roles: WORKERS }],
-  contacted: [{ to: 'qualified', word: 'ui.markQualified', roles: WORKERS, needsCall: true }],
+  contacted: [{ to: 'qualified', word: 'ui.markQualified', roles: WORKERS }],
   // Two roads out of qualified, decided 03-12-2026. The distributor wants a
   // visit, so the program head sends it across and sales works it; or no
   // visit is needed and Business Development closes it themselves.
@@ -103,11 +129,11 @@ const LEAD_MOVES = {
       // lead, this one is the road out of `qualified` that exists because the
       // distributor wants somebody to come and see them.
       to: 'with_sales', word: 'ui.sendToSales',
-      roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'], needsOwner: true,
+      roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'],
     },
     {
       to: 'won', word: 'ui.markWon',
-      roles: [...BIZDEV_DESK, PROGRAM_HEAD, 'super_admin'], needsCall: true,
+      roles: [...BIZDEV_DESK, PROGRAM_HEAD, 'super_admin'],
     },
   ],
   with_sales: [{ to: 'won', word: 'ui.markWon', roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'] }],
@@ -842,20 +868,21 @@ function OneLead({ lead, role, lists, onChanged, onClose }) {
             </button>
           )}
           {moves.map((m) => {
-            const blocked = (m.needsCall && calls.length === 0)
-              || (m.needsOwner && !l?.owner_id);
+            const why = blocking(l, m.to);
             return (
-              <button
-                key={m.to}
-                type="button"
-                disabled={busy || blocked}
-                onClick={() => act(
-                  () => post(`/leads/${l._id}/state`, { to: m.to }),
-                  t('ui.leadMoved'),
-                )}
-              >
-                {t(m.word)}
-              </button>
+              <React.Fragment key={m.to}>
+                <button
+                  type="button"
+                  disabled={busy || Boolean(why)}
+                  onClick={() => act(
+                    () => post(`/leads/${l._id}/state`, { to: m.to }),
+                    t('ui.leadMoved'),
+                  )}
+                >
+                  {t(m.word)}
+                </button>
+                {why && <span className="hint">{why}</span>}
+              </React.Fragment>
             );
           })}
           {mayLose && reason === null && (
@@ -864,12 +891,6 @@ function OneLead({ lead, role, lists, onChanged, onClose }) {
             </button>
           )}
         </div>
-        {moves.some((m) => m.needsCall) && calls.length === 0 && (
-          <p className="hint">{t('ui.noCallNoQualify')}</p>
-        )}
-        {moves.some((m) => m.needsOwner) && !l?.owner_id && (
-          <p className="hint">{t('ui.needsAcceptingFirst')}</p>
-        )}
 
         {reason !== null && (
           <div className="mt">

@@ -89,7 +89,47 @@ export function fileRoutes() {
     next();
   };
 
-  r.get('/', readsSomeFiles,
+  /**
+   * A file is authorised in the area of the thing it hangs off.
+   *
+   * CLAUDE.md has said so all along; the file scope did not do it. Every
+   * collection a role can reach gets that role's one scope query, and for a
+   * planner that query asks a *case*-shaped question — "assigned to me, or in
+   * a planning state" — which no file has ever answered. So the planner, the
+   * one person whose whole job is to look at what the dentist uploaded, got
+   * an empty drawer. The case panel beside it counted the records correctly
+   * from the same rows, which is how it went unseen: the timeline said "1
+   * records" and the list under it was blank.
+   *
+   * Found on 07-12-2026 walking the dentist and the planner as a pair.
+   *
+   * So when a request names its parent, the parent is checked in the parent's
+   * own book, under the reader's own scope for it. Visible parent, visible
+   * files — and only that parent's files. It cannot widen anything: a parent
+   * the reader may not see is not found, and the ordinary file scope still
+   * applies to every request that names no parent.
+   */
+  const throughTheParent = async (req, res, next) => {
+    try {
+      const named = [
+        ['case_id', 'cases'],
+        ['plan_id', 'plans'],
+        ['box_id', 'boxes'],
+        ['document_id', 'documents'],
+      ].filter(([q]) => req.query[q]);
+      if (named.length !== 1) return next();
+
+      const [field, collection] = named[0];
+      const id = String(req.query[field]);
+      const parent = await req.db.findOne(collection, req.scopedFor(collection, { _id: id }));
+      if (!parent) return notYours(res);
+
+      req.scoped = (filter = {}) => ({ ...filter, [field]: id });
+      next();
+    } catch (e) { next(e); }
+  };
+
+  r.get('/', readsSomeFiles, throughTheParent,
     list({ filterable: ['kind', 'case_id', 'plan_id', 'box_id', 'state'], sort: { created_at: -1 } }));
 
   /**
@@ -118,9 +158,44 @@ export function fileRoutes() {
    * req.scoped first, and a file outside it is a 404 exactly as the record
    * would be. Nobody reaches a patient's photograph by guessing an id.
    */
+  /**
+   * One file, found the same way the list finds them.
+   *
+   * `req.scoped` asks the reader's own scope for the files collection, and
+   * for a planner that question is case-shaped and matches nothing — so a
+   * planner could be shown a row in the list (which now reads through the
+   * parent) and then be refused the bytes behind it. Two doors into the same
+   * drawer have to agree.
+   *
+   * The parent is checked in the parent's own book under the reader's own
+   * scope, so this widens nothing: a file hanging off a case they may not
+   * see is still not found.
+   *
+   * Reads only. Putting a file on hold, below, keeps the strict file scope:
+   * that is Admin's act, Admin's scope reaches the record directly, and a
+   * write should not become reachable by owning its parent.
+   */
+  const findFile = async (req, id) => {
+    const mine = await req.db.findOne('files', req.scoped({ _id: id }));
+    if (mine) return mine;
+
+    const any = await req.db.findOne('files', { _id: id });
+    if (!any) return null;
+    for (const [field, collection] of [
+      ['case_id', 'cases'], ['plan_id', 'plans'],
+      ['box_id', 'boxes'], ['document_id', 'documents'],
+    ]) {
+      if (!any[field]) continue;
+      const parent = await req.db.findOne(
+        collection, req.scopedFor(collection, { _id: String(any[field]) }));
+      if (parent) return any;
+    }
+    return null;
+  };
+
   r.get('/:id/content', readsSomeFiles, async (req, res, next) => {
     try {
-      const found = await req.db.findOne('files', req.scoped({ _id: req.params.id }));
+      const found = await findFile(req, req.params.id);
       if (!found) return notYours(res);
 
       // Read in the area this file's kind belongs to. Scope has already said
