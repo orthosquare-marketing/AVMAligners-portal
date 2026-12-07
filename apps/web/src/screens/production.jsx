@@ -367,7 +367,7 @@ export function Batches({ me }) {
         <Table
           browse={browse}
           head={[
-          { label: 'Batch', key: 'ref' }, { label: 'Station' }, { label: 'Machine' },
+          { label: 'Batch', key: 'ref' }, { label: 'Case' }, { label: 'Station' }, { label: 'Machine' },
           { label: 'Models', num: true }, { label: 'Rejects', num: true },
           { label: 'State', key: 'state' }, { label: 'Action' },
         ]}
@@ -375,6 +375,14 @@ export function Batches({ me }) {
           {mine?.map((b) => (
             <tr key={b._id}>
               <td className="ref">{b.ref}</td>
+              {/* Which case this batch is for: the question a production head
+                  is asked all day, and the one thing this list did not
+                  answer until 07-12-2026 — the panel behind it always did,
+                  and the print orders list beside it always did. `caseRef`
+                  is empty for a role whose scope reaches no case, so Quality
+                  and the Operator see a dash rather than a reference they may
+                  not read. */}
+              <td className="ref">{caseRef(b.case_id) ?? '—'}</td>
               <td>{b.station}</td>
               <td>{machineRef(b.machine_id) ?? '—'}</td>
               <td className="num">{b.models_count ?? '—'}</td>

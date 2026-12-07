@@ -1781,3 +1781,21 @@ button.link:hover { text-decoration: underline; background: var(--indigo-pale); 
    left to be worked out from it. Red on its own is not a word, and somebody
    reading a list of twenty rows should not have to compare dates. */
 .late { color: var(--red); }
+
+/* The one place this portal shows code to a person: the shape of the form a
+   web developer has to build against an intake key. It scrolls sideways
+   inside its own box rather than widening the page, which is the rule
+   everywhere else here too — a page that scrolls sideways on a phone is a
+   page with something loose in it. */
+pre.code {
+  background: var(--sunken, var(--bg-soft, #f6f6f9));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0 0 8px;
+  white-space: pre;
+}

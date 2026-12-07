@@ -96,6 +96,12 @@ const LEAD_MOVES = {
   // visit is needed and Business Development closes it themselves.
   qualified: [
     {
+      // "Send for a visit", not "send to sales": the desk transfer beside it
+      // is called "Send to the sales team", and from the programme head's
+      // seat both appeared, both disabled, saying what read as the same
+      // thing. They are not the same thing — one moves which desk works the
+      // lead, this one is the road out of `qualified` that exists because the
+      // distributor wants somebody to come and see them.
       to: 'with_sales', word: 'ui.sendToSales',
       roles: [...SALES_DESK, PROGRAM_HEAD, 'super_admin'], needsOwner: true,
     },
@@ -1703,6 +1709,37 @@ export function LeadSources({ me }) {
             </button>
           </div>
           <p className="hint">{t('ui.whereToPasteTheKey').replace('{ref}', issued.ref)}</p>
+
+          {/* What the form has to send, for the person who will build it.
+              Marketing takes this key to a web developer, and without this
+              they take the key alone: the developer posts, is told "some of
+              that is not right", and comes back. Four lines here saves that
+              round trip. The channel, the desk and the territory are left
+              out on purpose — those come from the key, never from the form,
+              so that a cold list cannot arrive dressed as Meta. */}
+          <div className="step mt">
+            <h3>{t('ui.whatTheFormSends')}</h3>
+            <pre className="code">{`POST ${window.location.origin}/api/intake/leads
+x-intake-key: <the key above>
+content-type: application/json
+
+{
+  "name": "Sample Dental Depot",
+  "contact_consent": true,
+  "consent_method": "web_form",
+  "phone": "+91 90000 11111",
+  "email": "enquiry@example.com",
+  "city": "Nashik",
+  "pin_code": "422001",
+  "firm_name": "Sample Dental Depot LLP",
+  "note": "Asked about white label boxes.",
+  "campaign_tag": "diwali-2026",
+  "utm": { "source": "google", "medium": "cpc", "campaign": "aligner-partners" },
+  "gclid": null,
+  "fbclid": null
+}`}</pre>
+            <p className="hint">{t('ui.formFieldsExplained')}</p>
+          </div>
         </div>
       )}
 

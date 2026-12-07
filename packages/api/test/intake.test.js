@@ -134,3 +134,42 @@ test('the desks cannot reach the keys at all', async () => {
   const hers = await call(app, 'GET', '/api/lead-sources', { as: 'programHead' });
   assert.equal(hers.status, 200);
 });
+
+test('a caller with no key learns nothing about the form', async () => {
+  // The body was validated before the key was checked when this route was
+  // first written, so anyone could post an empty object and be handed the
+  // field list back — required fields and all. The three refusals below have
+  // to be the same refusal.
+  const { app } = portal();
+
+  const nothing = await call(app, 'POST', '/api/intake/leads', { body: {} });
+  const wrongKey = await call(app, 'POST', '/api/intake/leads', {
+    body: { name: 'Sample Dental Depot', contact_consent: true, consent_method: 'web_form' },
+    headers: { 'x-intake-key': 'not-a-key' },
+  });
+  const noKeyGoodBody = await call(app, 'POST', '/api/intake/leads', {
+    body: { name: 'Sample Dental Depot', contact_consent: true, consent_method: 'web_form' },
+  });
+
+  for (const r of [nothing, wrongKey, noKeyGoodBody]) {
+    assert.equal(r.status, 401, JSON.stringify(r.body));
+    assert.deepEqual(r.body, { error: 'Refused.' });
+  }
+  // And nothing in any of them names a field.
+  assert.ok(!JSON.stringify(nothing.body).includes('consent'),
+    'the refusal tells a caller with no key which fields the form needs');
+});
+
+test('and a caller holding a live key is told exactly what the form got wrong', async () => {
+  // The other half of the test above: this is what the ordering costs
+  // nothing. Whoever holds a live key is the person building the form, and
+  // for them a refusal that names the field is the whole point.
+  const { app } = portal();
+  const made = await connect(app);
+  const key = made.body.key;
+
+  const bad = await post(app, key, { contact_consent: false });
+  assert.equal(bad.status, 400);
+  assert.match(JSON.stringify(bad.body), /contact_consent/,
+    'a form holding a live key is not told which field it got wrong');
+});

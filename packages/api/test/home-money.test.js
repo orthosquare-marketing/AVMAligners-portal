@@ -90,3 +90,47 @@ test('a partner sees its own money and nobody else\'s', async () => {
     'both partners were shown the same money',
   );
 });
+
+// "Waiting on you" means on you.
+//
+// Walking the whole chain on 07-12-2026 the programme head's home listed four
+// things waiting on her and three were somebody else's: a payment with no
+// invoice, a box with no pack photograph, a case past seven days in the
+// factory. She can read all three areas, which is how they reached her, and
+// reading an area is not holding the work. A list like that stops being read.
+test('a hand-written waiting line goes to the people whose work it is', async () => {
+  const { app, store } = portal();
+
+  // Both records have to exist, or the half of this test that proves the
+  // right people are still told would pass against an empty portal — which
+  // is the kind of test that cannot fail and so says nothing.
+  store._data.payments.push({
+    _id: 'pay-x', receipt_ref: 'RCP-2026-0099', partner_id: 'p-coastal',
+    amount_paise: 1000000, invoice_id: null, matched_to: [], state: 'received',
+    received_at: new Date(), created_at: new Date(), created_by: 'u-19',
+  });
+  store._data.boxes.push({
+    _id: 'box-x', ref: 'BOX-2026-0099', case_id: 'c-884', partner_id: 'p-coastal',
+    state: 'building', pack_photo: null,
+    created_at: new Date(), created_by: 'u-16',
+  });
+
+  const keys = async (as) => {
+    const r = await call(app, 'GET', '/api/home', { as });
+    assert.equal(r.status, 200, `${as}: ${JSON.stringify(r.body)}`);
+    return (r.body.waiting ?? []).map((w) => w.key);
+  };
+
+  const hers = await keys('programHead');
+  for (const notHers of ['paymentsUnmatched', 'boxesNoPhoto', 'casesPastFactoryDays']) {
+    assert.ok(!hers.includes(notHers),
+      `${notHers} is on the programme head's "waiting on you" list, and it is not hers to do`);
+  }
+
+  // And the people whose work it is still get told. A test that only proves
+  // the line is gone would pass just as well if the line were deleted.
+  assert.ok((await keys('accounts')).includes('paymentsUnmatched'),
+    'the accountant is no longer told about a payment with no invoice');
+  assert.ok((await keys('dispatch')).includes('boxesNoPhoto'),
+    'the dispatcher is no longer told about a box with no pack photograph');
+});

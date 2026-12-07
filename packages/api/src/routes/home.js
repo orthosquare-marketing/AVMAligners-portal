@@ -198,6 +198,20 @@ export function homeRoutes() {
       // is the same redundancy one step earlier.
       const hasScreen = (key) => levelFor(u, key).level > 0;
 
+      // "Waiting on you" means on you.
+      //
+      // Found on 07-12-2026 by walking the whole chain: the programme head's
+      // home listed four things waiting on her and three were other
+      // people's — a payment with no invoice (the accountant's), a box with
+      // no pack photograph (the dispatcher's), a case past seven days in the
+      // factory (Manthan's). She can read all three areas, which is why they
+      // reached her, and reading an area is not holding the work.
+      //
+      // The lifecycle turns below already answer this properly, through
+      // `waitingFor`. These hand-written lines have no turn to ask, so each
+      // one names its own people, the way the escalation line already did.
+      const isFor = (...roles) => [...roles, 'super_admin'].includes(u.role);
+
       const range = rangeFrom(req.query);
       const inRange = { $gte: range.from, $lte: range.to };
 
@@ -499,7 +513,7 @@ export function homeRoutes() {
         // A payment that reached the bank and found no invoice is the one
         // thing in the money that nobody is told about by any other screen.
         const unmatched = receipts.filter((p) => !p.invoice_id && p.state !== 'reversed');
-        if (unmatched.length) {
+        if (unmatched.length && isFor('accounts', 'admin')) {
           waiting.push({ key: 'paymentsUnmatched', count: unmatched.length, module: 'M22', tone: 'warn' });
         }
       }
@@ -524,7 +538,7 @@ export function homeRoutes() {
         // the dispatcher finds that out by pressing a disabled button. Here
         // it is before they go looking.
         const noPhoto = boxes.filter((b) => b.state === 'building' && !b.pack_photo);
-        if (noPhoto.length) {
+        if (noPhoto.length && isFor('dispatch', 'factory_head', 'admin')) {
           waiting.push({ key: 'boxesNoPhoto', count: noPhoto.length, module: 'M20' });
         }
       }
@@ -576,7 +590,7 @@ export function homeRoutes() {
           return Math.floor((Date.now() - new Date(took)) / day) > SETTINGS.factory_days;
         });
         now.push({ key: 'casesPastFactoryDays', value: overdue.length, tone: 'warn' });
-        if (overdue.length) {
+        if (overdue.length && isFor('factory_head', 'production_head', 'admin')) {
           waiting.push({ key: 'casesPastFactoryDays', count: overdue.length, module: 'M30' });
         }
       }

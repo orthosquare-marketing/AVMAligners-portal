@@ -168,7 +168,14 @@ const posted = z.object({
 export function intakeRoutes() {
   const r = Router();
 
-  r.post('/leads', validate(posted), async (req, res, next) => {
+  // The key is checked before the body, and that order is the point. With
+  // `validate(posted)` mounted as middleware ahead of this handler — which is
+  // how it was first written — anybody could post an empty object with no key
+  // at all and be handed the whole field list back, complete with which ones
+  // are required. The care taken three lines below, to answer the same way
+  // for a missing key, a wrong one and a revoked one, was undone by the line
+  // above it.
+  r.post('/leads', async (req, res, next) => {
     try {
       const given = req.get('x-intake-key') ?? '';
       // Deliberately one message for a missing key, a wrong key and a
@@ -177,6 +184,13 @@ export function intakeRoutes() {
         ? await req.db.findOne('lead_sources', { key_sha256: sha256(given), state: 'live' })
         : null;
       if (!source) return res.status(401).json({ error: 'Refused.' });
+
+      // Now that the caller has been let in, the form's own mistakes are
+      // worth explaining: whoever is holding a live key is the person
+      // building the form.
+      const checked = posted.safeParse(req.body);
+      if (!checked.success) return next(checked.error);
+      req.body = checked.data;
 
       const now = new Date();
       // A lead carries no reference of its own — it is known by the person
