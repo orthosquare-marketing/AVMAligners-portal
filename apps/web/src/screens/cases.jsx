@@ -23,7 +23,7 @@ import { get, post, uploadFile, downloadFile } from '../api.js';
 import { formatDate, formatMoney } from '../i18n/index.js';
 import { t } from '../i18n/active.js';
 import {
-  OCCLUSAL_CLASSES, IPR_INTENTS, ATTACHMENT_INTENTS, MIDLINE_INTENTS,
+  OCCLUSAL_CLASSES, MIDLINE_INTENTS,
   VERTICAL_INTENTS, ARCH_FORMS, CROSSBITE_SITES, STATES, runGuards, LIFECYCLES,
 } from '@avm/core';
 import {
@@ -265,25 +265,32 @@ function NewCase({ me, onDone, onCancel }) {
   const [patientId, setPatientId] = useState('');
   const [newPatient, setNewPatient] = useState(null);
   const [form, setForm] = useState({
-    supply_type: 'full', product: 'aligner', prescription: '', needed_by: '',
+    supply_type: 'full', product: 'aligner', needed_by: '',
     place_of_treatment: '', declaration: false,
   });
 
-  // The prescription sheet. Four of these have no safe default and the
-  // server will refuse the case without them; the rest default to leaving
-  // things as they are, which is what a dentist who does not mention them
-  // means. Set here rather than left empty so the form opens on the common
-  // answer instead of on a row of blanks.
+  // The prescription sheet. Two answers are required — the chief complaint
+  // and the expected aligner count — and everything else opens blank.
+  //
+  // It used to open on "maintain" for the midlines, the bite and the arch
+  // forms, on the reasoning that a dentist who does not mention them means
+  // leave them as they are. Gaurav, 07-12-2026, going through the form as
+  // the treating dentist: "I am getting stopped at each and every level."
+  // He was right twice over. A dropdown with no blank cannot be left
+  // unanswered, so it reads as compulsory even where nothing refuses it;
+  // and worse, it wrote "maintain" into the clinical sheet as though the
+  // dentist had examined and said so. A defaulted clinical finding is not a
+  // convenience, it is a finding nobody made. Blank means blank, and the
+  // planner reads the occlusion off the OPG and the photographs.
   const [rx, setRx] = useState({
     chief_concern: '',
     aligners_expected: '',
     case_paper_no: '',
     additional_instructions: '',
     canine_right: '', canine_left: '', molar_right: '', molar_left: '',
-    ipr: '', attachments: '',
-    midline_upper: 'maintain', midline_lower: 'maintain',
-    overbite: 'maintain', overjet: 'maintain',
-    arch_form_upper: 'maintain', arch_form_lower: 'maintain',
+    midline_upper: '', midline_lower: '',
+    overbite: '', overjet: '',
+    arch_form_upper: '', arch_form_lower: '',
     crossbite: [], do_not_move: '', extractions: '',
   });
   const setRxField = (k) => (e) => setRx({ ...rx, [k]: e.target.value });
@@ -315,7 +322,7 @@ function NewCase({ me, onDone, onCancel }) {
         patient_id: String(p),
         supply_type: form.supply_type,
         product: form.product.trim(),
-        prescription: form.prescription.trim() || null,
+
         rx: {
           ...Object.fromEntries(
             Object.entries(rx).filter(([k, v]) => typeof v === 'string' && v !== ''
@@ -446,39 +453,43 @@ function NewCase({ me, onDone, onCancel }) {
           </Field>
         </div>
 
-        <div className="formrow">
-          <Field label={t('col.ipr')} htmlFor="rx-ipr" hint={t('ui.iprAllowedHint')}>
-            <select id="rx-ipr" value={rx.ipr} onChange={setRxField('ipr')}>
-              <option value="">{t('ui.choose')}</option>
-              {IPR_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.ipr_${c}`)}</option>)}
-            </select>
-          </Field>
-          <Field label={t('col.attachments')} htmlFor="rx-att" hint={t('ui.attachmentsHint')}>
-            <select id="rx-att" value={rx.attachments} onChange={setRxField('attachments')}>
-              <option value="">{t('ui.choose')}</option>
-              {ATTACHMENT_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.att_${c}`)}</option>)}
-            </select>
-          </Field>
-        </div>
+        {/* No IPR and no attachments here.
+            Gaurav, 07-12-2026, reading the form as the treating dentist:
+            "this IPR — not allowed, as needed, front teeth only, back teeth
+            only — that should not be there. Attachment also."
+            Both are planning decisions, not prescriptions. How much enamel to
+            take between which teeth, and where to bond an attachment, are
+            worked out from the setup once the movement is planned — they are
+            the planner's output, and they come back to the dentist on the
+            plan as the IPR chart and the attachment list, which is where the
+            dentist agrees or refuses them. Asking at intake put the question
+            before anybody could answer it, and the answer was then carried
+            around as though it had been a clinical instruction.
+            The occlusion above stays: that is examined in the chair and
+            nowhere else. */}
 
         <div className="formrow">
           <Field label={t('col.midlineUpper')} htmlFor="rx-mu">
             <select id="rx-mu" value={rx.midline_upper} onChange={setRxField('midline_upper')}>
+              <option value="">{t('ui.choose')}</option>
               {MIDLINE_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.mid_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.midlineLower')} htmlFor="rx-mlo">
             <select id="rx-mlo" value={rx.midline_lower} onChange={setRxField('midline_lower')}>
+              <option value="">{t('ui.choose')}</option>
               {MIDLINE_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.mid_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.overbite')} htmlFor="rx-ob">
             <select id="rx-ob" value={rx.overbite} onChange={setRxField('overbite')}>
+              <option value="">{t('ui.choose')}</option>
               {VERTICAL_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.vert_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.overjet')} htmlFor="rx-oj">
             <select id="rx-oj" value={rx.overjet} onChange={setRxField('overjet')}>
+              <option value="">{t('ui.choose')}</option>
               {VERTICAL_INTENTS.map((c) => <option key={c} value={c}>{t(`ui.vert_${c}`)}</option>)}
             </select>
           </Field>
@@ -487,11 +498,13 @@ function NewCase({ me, onDone, onCancel }) {
         <div className="formrow">
           <Field label={t('col.archUpper')} htmlFor="rx-au">
             <select id="rx-au" value={rx.arch_form_upper} onChange={setRxField('arch_form_upper')}>
+              <option value="">{t('ui.choose')}</option>
               {ARCH_FORMS.map((c) => <option key={c} value={c}>{t(`ui.arch_form_${c}`)}</option>)}
             </select>
           </Field>
           <Field label={t('col.archLower')} htmlFor="rx-al">
             <select id="rx-al" value={rx.arch_form_lower} onChange={setRxField('arch_form_lower')}>
+              <option value="">{t('ui.choose')}</option>
               {ARCH_FORMS.map((c) => <option key={c} value={c}>{t(`ui.arch_form_${c}`)}</option>)}
             </select>
           </Field>
@@ -527,8 +540,24 @@ function NewCase({ me, onDone, onCancel }) {
           </Field>
         </div>
 
-        <Field label={t('col.prescription')} htmlFor="c-rx" hint={t('ui.prescriptionHint')}>
-          <input id="c-rx" value={form.prescription} onChange={set('prescription')} />
+        {/* Additional instructions, which is where Dr. Kanchan put everything
+            the fields do not ask for: "if the doctor wants to mention
+            anything, they can add it in the additional instructions."
+            It stands where the old free-text "prescription" box used to —
+            Gaurav, 07-12-2026: "then what is this prescription?" Two notes
+            boxes on one sheet is one box too many, and the one with a name
+            that means the whole sheet was the wrong one to keep. The column
+            itself stays, read-only, for cases opened before today. */}
+        <Field
+          label={t('col.additionalInstructions')}
+          htmlFor="rx-more"
+          hint={t('ui.additionalInstructionsHint')}
+        >
+          <textarea
+            id="rx-more" rows={3} maxLength={2000}
+            value={rx.additional_instructions}
+            onChange={setRxField('additional_instructions')}
+          />
         </Field>
         <Field label={t('col.needed_by')} htmlFor="c-needed" hint={t('ui.neededByHint')}>
           <input id="c-needed" type="date" value={form.needed_by} onChange={set('needed_by')} />
