@@ -213,10 +213,77 @@ export function templatesAreSafe(templates = WATI_TEMPLATES) {
  * their outcome recorded. A WhatsApp failure never costs somebody their
  * notice.
  */
+/**
+ * A channel that writes down what it would have sent, and sends nothing.
+ *
+ * Gaurav, 07-12-2026, asked what to do about email and WhatsApp before the
+ * credentials exist: "Emails, WhatsApp you pretend."
+ *
+ * So they are pretended, and the pretending is visible. Every message that
+ * would have gone out becomes a row in `outbox` — to whom, by which channel,
+ * the subject, the body, and the moment — so that the wording can be read
+ * before anybody receives it, and so a pilot can answer "was the dentist
+ * told?" without anything having actually left the building.
+ *
+ * Two things this deliberately is not. It is not a silent success: the
+ * result says `pretended: true` and the bell row is **not** stamped as
+ * emailed, because nothing was emailed and a stamp saying otherwise would
+ * be a lie told to the next person who looks. And it is not a stub that
+ * disappears when the keys arrive — a real sender passed in takes
+ * precedence, and this becomes the fallback it already was.
+ *
+ * The rule about names still holds. A pretended message is built from the
+ * same allowlisted wording as a real one, so the outbox cannot become the
+ * one place a patient's name leaks out of the portal.
+ */
+export function pretendNotices(db, channel) {
+  return {
+    name: channel,
+    configured: () => true,
+    pretend: true,
+
+    async send(notice) {
+      const to = channel === 'email' ? notice.to_email : notice.to_mobile;
+      const row = await db.insert('outbox', {
+        at: new Date(),
+        channel,
+        to_user_id: notice.to_user_id ?? null,
+        to: to ?? null,
+        notice_key: notice.key ?? null,
+        subject: notice.subject ?? null,
+        body: notice.body ?? null,
+        // Why it would not have arrived even if we were really sending.
+        blocked: to ? null : `this person has no ${channel === 'email' ? 'email' : 'mobile'} on file`,
+      });
+      return {
+        ok: true,
+        pretended: true,
+        id: row?._id ?? null,
+        note: to
+          ? `written to the outbox; nothing was sent to ${to}`
+          : 'written to the outbox; this person has no address on file',
+      };
+    },
+
+    async check() {
+      return {
+        ok: true,
+        pretended: true,
+        note: `${channel} is pretended: every message is written to the outbox and none is sent`,
+      };
+    },
+  };
+}
+
 export function noticeChannels({ db, email, whatsapp } = {}) {
   const bell = bellNotices(db);
-  const mail = email ?? emailNotices();
-  const wa = whatsapp ?? watiNotices();
+  // A real sender if one was handed in; otherwise the pretend one, which
+  // writes the message down instead of dropping it. `emailNotices()` with no
+  // credentials refuses every notice with NO_EMAIL_ACCOUNT, which was right
+  // while nobody was relying on it and is wrong now that a pilot wants to
+  // read what would have gone out.
+  const mail = email ?? pretendNotices(db, 'email');
+  const wa = whatsapp ?? pretendNotices(db, 'whatsapp');
 
   return {
     async send(notice) {
@@ -226,14 +293,14 @@ export function noticeChannels({ db, email, whatsapp } = {}) {
 
       if (notice.channels?.email) {
         out.email = await mail.send(notice).catch((e) => ({ ok: false, code: 'THREW', note: e.message }));
-        if (out.email?.ok && out.bell?.id) {
+        if (out.email?.ok && !out.email.pretended && out.bell?.id) {
           await db.update('notices', { _id: out.bell.id }, { emailed_at: new Date() });
         }
       }
 
       if (notice.channels?.whatsapp) {
         out.whatsapp = await wa.send(notice).catch((e) => ({ ok: false, code: 'THREW', note: e.message }));
-        if (out.whatsapp?.ok && out.bell?.id) {
+        if (out.whatsapp?.ok && !out.whatsapp.pretended && out.bell?.id) {
           await db.update('notices', { _id: out.bell.id }, { whatsapped_at: new Date() });
         }
       }

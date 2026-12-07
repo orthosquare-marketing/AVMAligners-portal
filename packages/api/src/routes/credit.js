@@ -312,13 +312,7 @@ export function creditRoutes() {
             'partners', req.scopedFor('partners', { ref: req.body.partner_ref }));
           if (!buying) return notYours(res);
 
-          if (buying.credit_limit_paise === null || buying.credit_limit_paise === undefined) {
-            return res.status(409).json({
-              code: 'NO_CREDIT_LIMIT',
-              error: 'This account has no credit limit set yet, so an order cannot be '
-                + 'placed from here. Accounts will raise it for you.',
-            });
-          }
+          void buying;
         }
 
         if (NEEDS_REASON.includes(kind) && !reason) {
@@ -468,20 +462,6 @@ export function creditRoutes() {
             price_list_id: priceList._id,
             in_force_from: priceList.in_force_from,
           };
-          // What the account may take on its own word, now that the order
-          // has a price. Checked here rather than at the door because the
-          // figure that matters is what it comes to, and that is not known
-          // until the slab and any running offer have been applied.
-          if (req.ordering && priced.total_paise > (partner.credit_limit_paise ?? 0)) {
-            return res.status(409).json({
-              code: 'OVER_CREDIT_LIMIT',
-              error: `This order comes to ${inRupees(priced.total_paise)} and the credit `
-                + `limit on this account is ${inRupees(partner.credit_limit_paise ?? 0)}. `
-                + 'Refill the credit first, or ask us to raise the limit, and then the '
-                + 'order can be placed.',
-            });
-          }
-
           billed = await invoiceForBlock(req, { partner, priced, now });
 
           // Once, and only once. Spending it after the invoice exists means
@@ -512,6 +492,44 @@ export function creditRoutes() {
               });
             }
           }
+        }
+
+        /**
+         * An account's own order is not credited until it is paid.
+         *
+         * Gaurav, 07-12-2026: "We are not giving credit to partners." That is
+         * the arrangement this ledger was built for and says so in its own
+         * header — money in first, goods drawn down after — and until today
+         * the ordering door did the opposite: a partner pressed Order, the
+         * aligners landed in their balance immediately, and an invoice went
+         * out behind them. Every order was credit, whatever the policy said.
+         *
+         * So the order now raises the invoice and stops there. The block
+         * appears when the money does: `creditPaidBlock` in routes/money.js
+         * writes the row the moment the invoice is settled, which is the one
+         * place that knows the money arrived.
+         *
+         * Accounts are unaffected. They sell a block face to face, having
+         * agreed how it is being paid for, and that is a different act from
+         * a partner helping themselves at midnight.
+         */
+        if (req.ordering) {
+          await req.audit('aligner_credit.ordered', 'invoice', billed?.ref ?? null, {
+            after: { aligners, awaiting_payment: true },
+          });
+          return res.status(201).json({
+            ordered: { aligners, invoice_ref: billed?.ref ?? null },
+            // What it came to and how it was priced, so the screen can show
+            // the breakdown the partner is about to pay rather than a bare
+            // total they have to take on trust.
+            invoice: { ref: billed?.ref ?? null, ...priced },
+            // Said plainly, because the next question is always "where are my
+            // aligners?" and the answer must be on the screen that took the
+            // order rather than discovered later.
+            note: `${aligners} aligners are reserved against invoice `
+              + `${billed?.ref ?? '—'} for ${inRupees(priced?.total_paise ?? 0)}. `
+              + 'They are added to your block as soon as the invoice is paid.',
+          });
         }
 
         const seq = await req.db.nextSeq(seqKey('aligner_credit', now));

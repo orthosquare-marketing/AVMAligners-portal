@@ -99,7 +99,10 @@ test('redaction reaches into nested objects and arrays', () => {
 test('an undecided setting is null, never a quiet default', () => {
   assert.deepEqual(UNDECIDED.sort(), [
     'courier_claim_window_days',
-    'credit_limit_default',
+    // credit_limit_default left this list on 07-12-2026, settled at 0:
+    // Gaurav, "we are not giving credit to partners." It is no longer a gate
+    // on ordering either — an account orders what it likes and the block
+    // appears when the invoice is paid.
     // discount_limit_sales_head was here until 07-12-2026, when Gaurav
     // settled it at 7% from the case of a partner ordering three or four
     // hundred aligners and asking for a special rate. A decided number

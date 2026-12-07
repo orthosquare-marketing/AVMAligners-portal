@@ -67,8 +67,8 @@ test('Accounts sells a block and the balance is the sum of the rows', async () =
   assert.ok(r.body.invoice, 'no invoice was raised for the block');
   assert.equal(r.body.invoice.quantity, 500);
   assert.equal(r.body.invoice.gross_paise, 32500000);   // ₹3,25,000
-  assert.equal(r.body.invoice.tax_paise, 5850000);      // 18%
-  assert.equal(r.body.invoice.total_paise, 38350000);   // ₹3,83,500
+  assert.equal(r.body.invoice.tax_paise, 1625000);      // 18%
+  assert.equal(r.body.invoice.total_paise, 34125000);   // ₹3,83,500
   assert.equal(r.body.row.invoice_ref, r.body.invoice.ref);
   assert.match(r.body.row.credit_ref, /^AC-\d{4}-\d{5}$/);
 
@@ -162,7 +162,7 @@ test('the invoice a block raises is on that partner, and its lines add up', asyn
   assert.equal(invoices.length, 1);
   assert.equal(String(invoices[0].partner_id), 'p-coastal');
   assert.equal(invoices[0].state, 'raised');
-  assert.equal(invoices[0].total_paise, 38350000);
+  assert.equal(invoices[0].total_paise, 34125000);
 
   const { rows: lines } = await store.find('invoice_lines', { invoice_ref: r.body.invoice.ref });
   assert.equal(lines.length, 1);
@@ -194,7 +194,7 @@ test('a negotiated rate is taken, below the slab and with a reason', async () =>
   assert.equal(ok.body.invoice.list_rate_paise, 65000, 'the list rate is kept beside the one charged');
   // GST on what changes hands, not on the list figure.
   assert.equal(ok.body.invoice.gross_paise, 30500000);
-  assert.equal(ok.body.invoice.tax_paise, 5490000);
+  assert.equal(ok.body.invoice.tax_paise, 1525000);
 });
 
 test('a correction moves aligners and raises no invoice', async () => {

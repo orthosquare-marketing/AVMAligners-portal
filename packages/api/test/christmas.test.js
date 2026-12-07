@@ -109,12 +109,14 @@ test('the partner orders it, and the invoice raises itself', async () => {
 
   // The price on the poster, not a rounded rate multiplied back up.
   assert.equal(bought.body.invoice.gross_paise, 17500000);
-  assert.equal(bought.body.invoice.tax_paise, 3150000);
-  assert.equal(bought.body.invoice.total_paise, 20650000);
-  assert.equal(bought.body.invoice.priced_by, 'offer');
+  assert.equal(bought.body.invoice.tax_paise, 875000);
+  assert.equal(bought.body.invoice.total_paise, 18375000);
+  assert.equal(bought.body.invoice.source, 'offer');
 
-  // And the aligners are on the account.
-  assert.equal(bought.body.row.aligners, 300);
+  // And the aligners are reserved, not credited: no credit is extended, so
+  // the block appears when the invoice is paid.
+  assert.equal(bought.body.ordered.aligners, 300);
+  assert.match(bought.body.note, /paid/i);
 });
 
 test('an account cannot write its own rate, or correct its own block', async () => {
@@ -171,56 +173,69 @@ test('the last scanner closes the offer', async () => {
   }
 });
 
-// --- what an account may take on its own word -----------------------------
+// --- an account's own order is not credit --------------------------------
 //
-// Found by the fifty-case run on 07-12-2026, and it was the worst thing in
-// the portal at that moment: a partner ordered a hundred thousand aligners
-// through this door, an invoice was raised for ₹63 lakh, and nothing anywhere
-// asked whether they could have them. The door was new — the one the
-// Christmas offer needed — and it had been built with every guard about
-// *price* and none about *size*.
-//
-// Two of Gaurav's rules settle it and point the same way. No rupee credit is
-// extended to any distributor, however large: money in first, goods drawn
-// down after. And, on 07-12-2026: "if credit limit is crossed then the order
-// is never placed; first they have to refill the credit, and then only the
-// order can be placed."
+// Gaurav, 07-12-2026: "We are not giving credit to partners." The ledger has
+// said the same from the start — money in first, goods drawn down after —
+// and the ordering door did the opposite: a partner pressed Order, the
+// aligners landed in their balance at once, and the invoice followed them
+// out. Every order was credit, whatever the policy said. The first version
+// of this file capped the door by a credit limit instead; a limit is the
+// wrong instrument when the answer is that no credit is extended at all.
 
-test('an account cannot order past its own credit limit', async () => {
+test('ordering raises the invoice and credits nothing yet', async () => {
   const { app, store } = seeded();
   const before = store._data.aligner_credits.length;
 
-  const huge = await order(app, { aligners: 100000 });
-  assert.equal(huge.status, 409, JSON.stringify(huge.body));
-  assert.equal(huge.body.code, 'OVER_CREDIT_LIMIT');
-  // The refusal names both figures. A cap a partner cannot see is a cap they
-  // will hit again tomorrow.
-  assert.match(huge.body.error, /₹/);
-  assert.match(huge.body.error, /credit limit/i);
-
-  // And nothing was written: no ledger row, no invoice, no gift promised.
-  assert.equal(store._data.aligner_credits.length, before,
-    'a refused order left a block behind');
-});
-
-test('an account with no credit limit cannot order at all', async () => {
-  const { app, store } = seeded();
-  const partner = store._data.partners.find((p) => p.ref === 'CP-0001');
-  partner.credit_limit_paise = null;
-
   const r = await order(app, { aligners: 300 });
-  assert.equal(r.status, 409, JSON.stringify(r.body));
-  assert.equal(r.body.code, 'NO_CREDIT_LIMIT');
-  // It says what happens next, rather than only saying no.
-  assert.match(r.body.error, /Accounts will raise it/i);
+  assert.ok(r.status < 400, JSON.stringify(r.body));
+  assert.ok(r.body.invoice?.ref || r.body.ordered?.invoice_ref, 'no invoice was raised');
+  assert.equal(store._data.aligner_credits.length, before,
+    'the block was credited before the money arrived');
+  // And the partner is told why, on the screen that took the order.
+  assert.match(r.body.note ?? '', /paid/i);
 });
 
-test('Accounts can still raise the order the partner could not', async () => {
-  // The cap is on the account's own word, not on the sale. Accounts have a
-  // person in the loop and are not stopped by it — otherwise a large order
-  // would have no path at all, and the portal would be refusing business.
-  const { app } = seeded();
-  const partner = { partner_ref: 'CP-0001', kind: 'purchased', aligners: 100000 };
-  const r = await call(app, 'POST', '/api/aligner-credit', { as: 'accounts', body: partner });
-  assert.ok(r.status < 400, `Accounts were stopped too: ${r.status} ${JSON.stringify(r.body)}`);
+test('the block appears when the invoice is paid, once', async () => {
+  const { app, store } = seeded();
+  const r = await order(app, { aligners: 300 });
+  const ref = r.body.ordered?.invoice_ref ?? r.body.invoice?.ref;
+  assert.ok(ref, 'no invoice reference came back');
+  const before = store._data.aligner_credits.length;
+
+  const inv = store._data.invoices.find((x) => x.ref === ref);
+  const pay = async () => call(app, 'POST', '/api/payments', {
+    as: 'accounts',
+    body: {
+      partner_id: 'p-coastal', method: 'neft',
+      rupees: Math.round(inv.total_paise / 100),
+      received_at: '2026-12-07', matched_to: [ref],
+    },
+  });
+
+  const paid = await pay();
+  assert.ok(paid.status < 400, JSON.stringify(paid.body));
+  const rows = store._data.aligner_credits;
+  assert.equal(rows.length, before + 1, 'the block did not appear when the money did');
+  assert.equal(rows.at(-1).aligners, 300);
+  assert.equal(rows.at(-1).invoice_ref, ref);
+
+  // Twice-told money must not hand out the block twice. A webhook that
+  // arrives again, or a payment matched a second time, is ordinary.
+  await pay();
+  assert.equal(store._data.aligner_credits.length, before + 1,
+    'a second payment credited the block again');
+});
+
+test('Accounts selling a block face to face still credits it there and then', async () => {
+  // The hold is on the door a partner lets themselves in through. Accounts
+  // have agreed how the block is being paid for before they key it in.
+  const { app, store } = seeded();
+  const before = store._data.aligner_credits.length;
+  const r = await call(app, 'POST', '/api/aligner-credit', {
+    as: 'accounts',
+    body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 300 },
+  });
+  assert.ok(r.status < 400, JSON.stringify(r.body));
+  assert.equal(store._data.aligner_credits.length, before + 1);
 });

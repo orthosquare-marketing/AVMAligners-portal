@@ -62,13 +62,15 @@ test('the slab is the highest break at or below the quantity', () => {
   }
 });
 
-test('a hundred aligners cost ₹67,500 and ₹79,650 with GST', () => {
+test('a hundred aligners cost ₹67,500 and ₹70,875 with GST', () => {
   const out = priceBlock({ priceList: LIST, quantity: 100 });
   assert.ok(out.ok, out.reason);
   assert.equal(out.rate_paise, 67500);
   assert.equal(out.gross_paise, 6750000);     // ₹67,500
-  assert.equal(out.tax_paise, 1215000);       // 18%
-  assert.equal(out.total_paise, 7965000);     // ₹79,650
+  // 5% — the aligner's own heading, 9021, since 07-12-2026. It was a flat
+  // 18% on everything before that, which taxed an aligner like a scanner.
+  assert.equal(out.tax_paise, 337500);
+  assert.equal(out.total_paise, 7087500);     // ₹70,875
   assert.equal(out.source, 'slab');
   assert.equal(out.slab_from, 100);
 });
@@ -80,7 +82,7 @@ test('a single aligner can be bought', () => {
   const out = priceBlock({ priceList: LIST, quantity: 1 });
   assert.ok(out.ok, out.reason);
   assert.equal(out.gross_paise, 70000);
-  assert.equal(out.total_paise, 82600);       // ₹826
+  assert.equal(out.total_paise, 73500);       // ₹735
 });
 
 test('a slab that rises with quantity is refused', () => {
@@ -158,7 +160,7 @@ test('GST follows the money that changes hands', () => {
     reason: 'Opening order, approved by the program head',
   });
   assert.equal(out.gross_paise, 6400000);
-  assert.equal(out.tax_paise, 1152000);       // 18% of ₹64,000, not of ₹67,500
+  assert.equal(out.tax_paise, 320000);        // 5% of ₹64,000, not of ₹67,500
 });
 
 test('a product not on the list is a refusal, not a guess at ₹700', () => {

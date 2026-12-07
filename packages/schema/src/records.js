@@ -982,6 +982,35 @@ export const Territory = model('Territory', 'territories', {
 // change. `vars` is held to the notice allowlist in rules/notices.js: a
 // reference, a patient code, a count, a waybill, a sum. Never a name.
 
+/**
+ * What the portal would have sent, had it been sending.
+ *
+ * Gaurav, 07-12-2026: "Emails, WhatsApp you pretend." So they are pretended,
+ * and the pretending is written down — to whom, by which channel, with the
+ * exact words — rather than disappearing. A pilot can then read the wording
+ * before anybody receives it, and answer "was the dentist told?" without a
+ * single message having left the building.
+ *
+ * It keeps no patient name, for the same reason a real email keeps none: a
+ * message that leaves the portal travels past every check the portal has,
+ * and the outbox is where those messages are composed. `blocked` says why
+ * one would not have arrived even if we had been sending — usually that the
+ * person has no address on file, which is worth knowing before go-live
+ * rather than after.
+ */
+export const Outbox = model('Outbox', 'outbox', {
+  at: { type: Date, default: Date.now, required: true, index: true },
+  channel: { type: String, enum: ['email', 'whatsapp'], required: true, index: true },
+  to_user_id: { type: String, default: null, index: true },
+  to: { type: String, default: null },
+  notice_key: { type: String, default: null, index: true },
+  subject: { type: String, default: null },
+  body: { type: String, default: null },
+  blocked: { type: String, default: null },
+}, [
+  [{ channel: 1, at: -1 }],
+]);
+
 export const Notice = model('Notice', 'notices', {
   // Whose it is. Scope keys on this, and on nothing else: see rules/scope.js,
   // where notices are answered above the role switch so that full access to
@@ -1243,5 +1272,5 @@ export const ALL_RECORDS = {
   User, Partner, BrandKit, Dentist, Patient, Lead, Case, Plan, PrintOrder, AlignerSet, Batch,
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
-  Territory, RefreshToken, Sequence, FileRecord, Notice, LeadSource, DiscountRequest,
+  Territory, RefreshToken, Sequence, FileRecord, Notice, Outbox, LeadSource, DiscountRequest,
 };

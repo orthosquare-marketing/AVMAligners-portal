@@ -46,7 +46,7 @@ const seed = () => portal({
 // An invoice comes into being by selling aligners. There is no other way to
 // raise one, and that is the point: the only thing we sell is the block.
 //
-// A hundred aligners at the ₹675 slab: ₹67,500 and ₹79,650 with GST.
+// A hundred aligners at the ₹675 slab: ₹67,500 and ₹70,875 with GST.
 const raise = async (app, aligners = 100) => {
   const r = await call(app, 'POST', '/api/aligner-credit', {
     as: 'accounts',
@@ -71,7 +71,7 @@ test('an invoice comes into being by selling aligners', async () => {
   const r = await raise(app);
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.match(r.body.ref, /^INV-\d{4}-\d{4}$/);
-  assert.equal(r.body.total_paise, 7965000);    // ₹79,650
+  assert.equal(r.body.total_paise, 7087500);    // ₹70,875
 });
 
 test('the line keeps the rate and the list it was billed from', async () => {
@@ -83,9 +83,9 @@ test('the line keeps the rate and the list it was billed from', async () => {
   assert.equal(line.rate_paise, 67500);         // the hundred slab
   assert.equal(line.price_list_id, 'prl-1');
   assert.ok(line.price_list_in_force_from);
-  assert.equal(line.tax_paise, 1215000);
-  assert.equal(line.amount_paise, 7965000);
-  assert.equal(body.total_paise, 7965000);
+  assert.equal(line.tax_paise, 337500);
+  assert.equal(line.amount_paise, 7087500);
+  assert.equal(body.total_paise, 7087500);
 
   // Change the price list afterwards. The invoice does not move. This is
   // the whole reason the rate is copied onto the line rather than looked
@@ -94,7 +94,7 @@ test('the line keeps the rate and the list it was billed from', async () => {
   store._data.price_lists[0].rates[0].rate_paise = 9999999;
   store._data.price_lists[0].rates[0].slabs = [];
   const again = await call(app, 'GET', `/api/invoices/${body.ref}`, { as: 'accounts' });
-  assert.equal(again.body.total_paise, 7965000);
+  assert.equal(again.body.total_paise, 7087500);
   assert.equal(again.body.lines[0].rate_paise, 67500);
 });
 
@@ -188,7 +188,7 @@ test('a cancelled invoice stops counting as billed', async () => {
   const inv = (await raise(app)).body;
 
   const before = await call(app, 'GET', '/api/statements/p-coastal', { as: 'accounts' });
-  assert.equal(before.body.billed_paise, 7965000 + 1850000);
+  assert.equal(before.body.billed_paise, 7087500 + 1850000);
   assert.ok(before.body.invoices.some((i) => i.ref === inv.ref));
 
   await call(app, 'POST', `/api/invoices/${inv.ref}/state`, {
@@ -227,7 +227,7 @@ test('money received is matched and the invoice follows', async () => {
     as: 'accounts',
     body: {
       partner_id: 'p-coastal', method: 'neft', reference: 'NEFT99',
-      rupees: 79650, received_at: '2026-11-30', matched_to: [inv.ref],
+      rupees: 70875, received_at: '2026-11-30', matched_to: [inv.ref],
     },
   });
   assert.equal(r.status, 201);
@@ -235,7 +235,7 @@ test('money received is matched and the invoice follows', async () => {
   assert.equal(r.body.unapplied_paise, 0);
 
   assert.equal(store._data.invoices.find((i) => i.ref === inv.ref).state, 'paid');
-  assert.equal(store._data.receipts.at(-1).amount_paise, 7965000);
+  assert.equal(store._data.receipts.at(-1).amount_paise, 7087500);
 });
 
 test('part payment leaves the invoice part paid', async () => {
@@ -284,7 +284,7 @@ test('money cannot be matched to more than an invoice is owed', async () => {
   });
   assert.equal(r.status, 201);
   // The excess sits on the account rather than being forced onto the invoice.
-  assert.equal(r.body.unapplied_paise, 10000000 - 7965000);
+  assert.equal(r.body.unapplied_paise, 10000000 - 7087500);
   assert.match(r.body.note, /unapplied/);
 });
 
@@ -369,14 +369,14 @@ test('a statement is worked out from the registers and reconciles', async () => 
   assert.equal(status, 200);
   assert.equal(body.worked_out_from, 'registers');
   assert.equal(body.opening_paise, 0);
-  // One block of a hundred aligners at the ₹675 slab: ₹79,650 with GST.
+  // One block of a hundred aligners at the ₹675 slab: ₹70,875 with GST.
   // Plus the ₹18,500 line the harness carries from before.
-  assert.equal(body.billed_paise, 7965000 + 1850000);
+  assert.equal(body.billed_paise, 7087500 + 1850000);
   assert.equal(body.received_paise, 1000000);
   // Opening + billed − received = closing. It cannot be anything else,
   // because nothing is stored for it to disagree with.
   assert.equal(body.closing_paise, body.opening_paise + body.billed_paise - body.received_paise);
-  assert.equal(body.closing_paise, 7965000 + 1850000 - 1000000);
+  assert.equal(body.closing_paise, 7087500 + 1850000 - 1000000);
 });
 
 test('a reversal shows on the statement rather than vanishing', async () => {
@@ -396,7 +396,7 @@ test('a reversal shows on the statement rather than vanishing', async () => {
   // Net nil received, and the invoice is owed in full again — alongside the
   // ₹18,500 line the harness already carried (see the test above).
   assert.equal(body.received_paise, 0);
-  assert.equal(body.closing_paise, 7965000 + 1850000);
+  assert.equal(body.closing_paise, 7087500 + 1850000);
 });
 
 test('a partner reads its own statement and no other', async () => {

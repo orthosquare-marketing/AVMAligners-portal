@@ -176,7 +176,7 @@ test('a block sale picks the offer up on its own', () => {
   assert.equal(out.offer.off_paise, 7000);
   // GST follows the money that changes hands.
   assert.equal(out.gross_paise, 6300000);
-  assert.equal(out.tax_paise, 1134000);
+  assert.equal(out.tax_paise, 315000);
 });
 
 test('with no offer running, nothing changes', () => {
@@ -267,8 +267,8 @@ test('a bundle is a block at a price, and the money is the block\'s', () => {
   // back up: ₹583.33 a unit times 300 is not ₹1,75,000, and the partner will
   // check the total before anything else.
   assert.equal(out.gross_paise, 17500000);
-  assert.equal(out.tax_paise, 3150000);              // 18% of the block
-  assert.equal(out.total_paise, 20650000);
+  assert.equal(out.tax_paise, 875000);              // 5% of the block
+  assert.equal(out.total_paise, 18375000);
   assert.equal(out.offer.gift_item, '3D scanner');
 });
 

@@ -220,13 +220,33 @@ def('P2', 'Partner', 'the partner cannot issue a login', async () => {
   return refusal(r);
 });
 
-def('P3', 'Partner', 'an order past the credit limit is refused before it exists', async () => {
+def('P3', 'Partner', 'an order is not credited until it is paid', async () => {
+  // Rewritten 07-12-2026. It used to assert a credit-limit cap; Gaurav
+  // settled the policy instead — "we are not giving credit to partners" —
+  // and a limit is the wrong instrument when the answer is that none is
+  // extended. A partner may order what they like; the aligners appear when
+  // the money does.
+  const before = await call('GET', '/aligner-credit?partner_ref=CP-0001&limit=1',
+    { as: SEAT.accounts });
+  const was = before.status < 400 ? (before.data.balance ?? null) : null;
+
   const r = await call('POST', '/aligner-credit/order', {
     as: SEAT.partner,
     body: { partner_ref: 'CP-0001', kind: 'purchased', aligners: 100000 },
   });
-  if (r.status < 400) return 'a hundred thousand aligners went through';
-  return refusal(r);
+  if (r.status >= 400) return refusal(r);
+  if (r.data.row) return 'the block was credited before the invoice was paid';
+  if (!r.data.ordered?.invoice_ref) return 'no invoice was raised for the order';
+  // And the partner is told why, rather than left wondering where their
+  // hundred thousand aligners went.
+  if (!/paid/i.test(r.data.note ?? '')) return 'nothing says the block waits on payment';
+
+  const after = await call('GET', '/aligner-credit?partner_ref=CP-0001&limit=1',
+    { as: SEAT.accounts });
+  if (was !== null && after.status < 400 && after.data.balance !== was) {
+    return `the balance moved from ${was} to ${after.data.balance} on an unpaid order`;
+  }
+  return null;
 });
 
 def('P4', 'Partner', 'another partner\'s case answers 404, not 403', async () => {
@@ -588,10 +608,19 @@ def('L2', 'Planner', 'the planner cannot approve a plan', async () => {
   return null;
 });
 
-def('L3', 'Planner', 'a file on hold is never swept', async () => {
+def('L3', 'Planner', 'records are kept two years, and flagged before the sweep', async () => {
   const { SETTINGS } = await import('@avm/core');
-  if (SETTINGS.scan_retention_days !== 180) {
-    return `retention is ${SETTINGS.scan_retention_days} days — confirm this was deliberate`;
+  // Two years, decided 07-12-2026. It was 180 days, which would have deleted
+  // a real patient's scans six months after the first live case — the one
+  // open question that could not have been fixed afterwards.
+  if (SETTINGS.scan_retention_days !== 730) {
+    return `retention is ${SETTINGS.scan_retention_days} days, expected 730`;
+  }
+  // And somebody is warned before it happens, with time to put a hold on it.
+  const notice = SETTINGS.scan_retention_days - SETTINGS.scan_flag_days;
+  if (notice < 7) return `only ${notice} days' notice before a file is swept`;
+  if (SETTINGS.scan_archive_days >= SETTINGS.scan_flag_days) {
+    return 'a file is archived after it is flagged, which is the wrong way round';
   }
   return null;
 });

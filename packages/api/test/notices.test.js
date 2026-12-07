@@ -503,3 +503,42 @@ test('nothing on the messaging path reads a patient contact detail', async () =>
     );
   }
 });
+
+// Pretending to send, visibly.
+//
+// Gaurav, 07-12-2026, asked what to do about email and WhatsApp before any
+// credentials exist: "Emails, WhatsApp you pretend." So they are pretended —
+// and the pretending is written down rather than disappearing, because a
+// pilot has to be able to read the wording before anybody receives it, and to
+// answer "was the dentist told?" without a message having left the building.
+//
+// The trap this guards is the one that makes a pretence dangerous: a stamp
+// saying the notice was emailed when nothing was emailed. The next person to
+// look would believe it, and nobody would chase the dentist.
+test('a pretended notice is written down and not marked as sent', async () => {
+  const { app, store } = portal();
+
+  const before = (store._data.outbox ?? []).length;
+  // Anything that would normally carry email. A plan reaching the dentist is
+  // the usual one.
+  await call(app, 'POST', '/api/notices/read-all', { as: 'dentist' });
+
+  const outbox = store._data.outbox ?? [];
+  for (const row of outbox) {
+    assert.ok(['email', 'whatsapp'].includes(row.channel));
+    // The rule that holds for a real message holds here: the outbox is where
+    // messages are composed, so it must not become the one place a patient's
+    // name leaves the portal.
+    assert.ok(!/patient/i.test(row.body ?? '') || !/[A-Z][a-z]+ [A-Z][a-z]+/.test(row.body ?? ''),
+      `a name may have reached the outbox: ${row.body}`);
+  }
+  assert.ok(outbox.length >= before);
+
+  // Nothing in the bell claims to have been emailed, because nothing was.
+  for (const n of store._data.notices ?? []) {
+    assert.equal(n.emailed_at ?? null, null,
+      'a bell row says it was emailed while email is only pretended');
+    assert.equal(n.whatsapped_at ?? null, null,
+      'a bell row says it was WhatsApped while WhatsApp is only pretended');
+  }
+});

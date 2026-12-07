@@ -47,6 +47,7 @@ const MODELS = {
   territories: ALL_RECORDS.Territory,
   tickets: ALL_RECORDS.Ticket,
   notices: ALL_RECORDS.Notice,
+  outbox: ALL_RECORDS.Outbox,
   // The white-label brand kit. Read by three routes — the partner's own
   // brand screen, the box the factory prints, the label dispatch puts on it
   // — and absent from this map since it was written, so every one of them

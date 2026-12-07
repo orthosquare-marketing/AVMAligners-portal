@@ -36,16 +36,22 @@ test('not one code or rate is confirmed, and the portal says so', () => {
     'if a row is now confirmed, move its rate to its proposed_rate and update this');
 });
 
-test('billing is unchanged by an unconfirmed reading of mine', () => {
-  // The whole point of two fields. `rate` is what we charge today; the
-  // proposal is what I think it should be, and it bills nothing.
-  assert.deepEqual(TAX_DISPUTED.sort(),
-    ['aligner', 'refinement', 'replacement_tray', 'retainer', 'starter_kit'].sort());
-  for (const key of TAX_DISPUTED) {
-    assert.equal(TAX_CODES[key].rate, DEFAULT_TAX_RATE,
-      `${key} must still bill at the rate it billed yesterday`);
-    assert.notEqual(TAX_CODES[key].proposed_rate, TAX_CODES[key].rate);
-  }
+test('the portal bills what it believes, and believes one thing', () => {
+  // The two fields existed so that an unconfirmed reading of mine could be
+  // written down without billing anything on it. Gaurav settled it on
+  // 07-12-2026 — "GST you apply as per your understanding, we will correct
+  // them later" — so the proposal became the rate, and nothing should now
+  // differ between them: a portal that bills one figure and believes another
+  // is a portal nobody can reconcile.
+  assert.deepEqual(TAX_DISPUTED, [],
+    'a row bills at one rate while this file says it should be another');
+
+  // The aligner is the figure that matters: it is nearly all of the revenue,
+  // and 9021 is a concessional heading. Still unconfirmed by the CA.
+  assert.equal(TAX_CODES.aligner.rate, 5);
+  assert.notEqual(TAX_CODES.aligner.rate, DEFAULT_TAX_RATE,
+    'an aligner is being taxed like a scanner again');
+  assert.equal(TAX_CODES.scanner.rate, DEFAULT_TAX_RATE);
 });
 
 test('an invoice line carries the code and the rate of its own product', () => {
@@ -71,10 +77,10 @@ test('the code reaches the invoice line itself', () => {
   const out = priceBlock({ priceList, product: 'aligner', quantity: 10 });
   assert.ok(out.ok, out.error);
   assert.equal(out.tax_code, '9021');
-  assert.equal(out.tax_rate, 18);
+  assert.equal(out.tax_rate, 5);
   // And the arithmetic still uses that rate, rather than the rate being a
   // label printed beside a figure worked out some other way.
-  assert.equal(out.tax_paise, Math.round(out.gross_paise * 0.18));
+  assert.equal(out.tax_paise, Math.round(out.gross_paise * 0.05));
 });
 
 // --- the toggle -----------------------------------------------------------

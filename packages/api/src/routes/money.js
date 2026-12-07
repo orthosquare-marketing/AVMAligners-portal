@@ -14,7 +14,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { move, makeRef, seqKey, SETTINGS } from '@avm/core';
+import { move, makeRef, seqKey, SETTINGS, ALIGNER } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get } from '../handlers.js';
 
@@ -35,6 +35,60 @@ const rupeesToPaise = (rupees) => Math.round(Number(rupees) * 100);
  * performed is the same lie the role view was built to avoid.
  */
 const GATEWAY_ACTOR = { id: 'razorpay', role: 'gateway', name: 'Razorpay (webhook)' };
+
+/**
+ * The aligners an account ordered, credited now that the invoice is paid.
+ *
+ * Gaurav, 07-12-2026: "We are not giving credit to partners." An account's
+ * own order therefore raises an invoice and nothing else — the block appears
+ * here, when the money does, because this is the only place that knows it
+ * arrived. Accounts selling a block face to face still credit it there and
+ * then: they have agreed how it is being paid for, and this is only for the
+ * door a partner lets themselves in through.
+ *
+ * Idempotent on the invoice reference. A webhook that arrives twice, or a
+ * payment matched and then matched again, must not hand out the block twice
+ * — and the ledger is written once and never edited, so the guard has to be
+ * before the insert rather than a correction after it.
+ */
+async function creditPaidBlock(req, invoice, actor, now) {
+  const already = await req.db.findOne('aligner_credits', { invoice_ref: invoice.ref });
+  if (already) return;
+
+  // Only a block bought through the ordering door, which is the only kind
+  // that was left uncredited. A line naming a case is treatment being
+  // billed, not aligners being bought.
+  const { rows: lines } = await req.db.find(
+    'invoice_lines', { invoice_ref: invoice.ref, product: ALIGNER }, { limit: 5 });
+  const line = lines.find((l) => !l.case_ref && (l.quantity ?? 0) > 0);
+  if (!line) return;
+
+  const seq = await req.db.nextSeq(seqKey('aligner_credit', now));
+  await req.db.insert('aligner_credits', {
+    at: now,
+    credit_ref: makeRef('aligner_credit', seq, { date: now }),
+    partner_id: String(invoice.partner_id),
+    kind: 'purchased',
+    aligners: line.quantity,
+    rate_paise: line.rate_paise ?? null,
+    invoice_ref: invoice.ref,
+    engagement: line.engagement ?? null,
+    case_ref: null,
+    arch: null,
+    set_from: null,
+    set_to: null,
+    reason: null,
+    actor_id: actor.id,
+    actor_role: actor.role,
+    actor_name: actor.name,
+    created_by: actor.id,
+    release: req.release,
+  });
+
+  await req.audit('aligner_credit.released', 'invoice', invoice.ref, {
+    after: { aligners: line.quantity, on: 'payment' },
+  });
+}
 
 /**
  * Money in, from wherever it came.
@@ -120,6 +174,7 @@ async function receiveMoney(req, {
       patch.state_changed_by = actor.id;
     }
     await req.db.update('invoices', { _id: inv._id }, patch);
+    if (patch.state === 'paid') await creditPaidBlock(req, inv, actor, now);
   }
 
   return { payment, receiptRef, matched: applied, unapplied: left };

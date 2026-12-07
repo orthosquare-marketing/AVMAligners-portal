@@ -1698,12 +1698,12 @@ export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
  */
 export const TAX_CODES = {
   // Goods.
-  aligner:            { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'orthodontic appliance — 9021 is a concessional heading, so 18% is probably too high. Confirm this one first: it is nearly all of the revenue' },
-  refinement:         { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'more aligners, same heading as the aligner' },
-  replacement_tray:   { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'one aligner, same heading' },
-  retainer:           { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'an appliance, same heading' },
-  starter_kit:        { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'if the kit is mostly appliances; a mixed kit may need splitting' },
-  scanner:            { kind: 'hsn', code: '9018', rate: 18, proposed_rate: 18, ca: false, note: 'dental instrument — a different heading from the aligner, same rate as far as I can tell' },
+  aligner:            { kind: 'hsn', code: '9021', rate: 5,  proposed_rate: 5,  ca: false, note: 'orthodontic appliance under 9021, a concessional heading' },
+  refinement:         { kind: 'hsn', code: '9021', rate: 5,  proposed_rate: 5,  ca: false, note: 'more aligners, same heading as the aligner' },
+  replacement_tray:   { kind: 'hsn', code: '9021', rate: 5,  proposed_rate: 5,  ca: false, note: 'one aligner, same heading' },
+  retainer:           { kind: 'hsn', code: '9021', rate: 5,  proposed_rate: 5,  ca: false, note: 'an appliance, same heading' },
+  starter_kit:        { kind: 'hsn', code: '9021', rate: 5,  proposed_rate: 5,  ca: false, note: 'if the kit is mostly appliances; a mixed kit may need splitting' },
+  scanner:            { kind: 'hsn', code: '9018', rate: 18, proposed_rate: 18, ca: false, note: 'dental instrument — a different heading from the aligner' },
   // Services.
   treatment_plan:     { kind: 'sac', code: '998313', rate: 18, proposed_rate: 18, ca: false, note: 'planning — a service even though it produces a clinical document' },
   plan_revision:      { kind: 'sac', code: '998313', rate: 18, proposed_rate: 18, ca: false, note: 'same service as the plan' },
@@ -1714,6 +1714,16 @@ export const TAX_CODES = {
 
 /**
  * The rows where my reading differs from what the portal bills today.
+ *
+ * Empty since 07-12-2026, when Gaurav said: "GST you apply as per your
+ * understanding, we will correct them later." So the aligner and its
+ * relatives now bill at 5% rather than 18%, which is my reading of heading
+ * 9021 and **not advice** — I am not a tax adviser. `ca: false` still stands
+ * on every row, and `TAX_UNCONFIRMED` being empty is still the condition for
+ * calling this settled. What has changed is which way the portal is wrong if
+ * I am wrong: it now under-collects rather than over-charges, and an
+ * under-collection is a figure to make up, where an over-charge is money
+ * taken from a partner that has to be given back.
  *
  * This is the list to put in front of the CA, and the reason `rate` and
  * `proposed_rate` are two fields rather than one. `rate` is what the portal
@@ -2166,9 +2176,28 @@ export const SETTINGS = {
   brand: 'AVMSmiles',
   product: 'AVMAligners',
   region: 'india',              // DPDP: data does not leave the Indian region
-  scan_retention_days: 180,
-  scan_flag_days: 166,
-  scan_archive_days: 30,
+  /**
+   * How long a patient's records are kept.
+   *
+   * Two years, decided by Gaurav on 07-12-2026, raised from 180 days. The
+   * old figure was a placeholder from before anybody asked what the law
+   * wants, and it was the one open question that could not be fixed
+   * afterwards: six months after the first real case was uploaded, a real
+   * patient's scans and plan would have been deleted, and there is no
+   * getting them back.
+   *
+   * Flagged a fortnight before the sweep, so somebody can put a hold on a
+   * record that must be kept longer — a case under query, a complaint, a
+   * treatment still running. A file on hold is never swept, whatever this
+   * number says.
+   *
+   * Archived after 90 days rather than 30: on a two-year retention, pushing
+   * a file out of the hot store after a month is premature, because a case
+   * is often still in treatment then and its records still being opened.
+   */
+  scan_retention_days: 730,      // two years
+  scan_flag_days: 716,           // a fortnight's notice before the sweep
+  scan_archive_days: 90,
   ticket_reopen_days: 7,
   // The factory's promise: seven days from the partner's release to the box
   // leaving. Said in the call of 07-12-2026 and held here rather than in the
@@ -2239,7 +2268,21 @@ export const SETTINGS = {
   discount_limit_sales_head: 0.07,
 
   // Not decided — see docs/handover/11-decisions-log.md
-  credit_limit_default: null,       // D01
+  /**
+   * How much unpaid invoice a new account may carry: nothing.
+   *
+   * Gaurav, 07-12-2026: "We are not giving credit to partners. If that is
+   * mandatory then set it 0." Zero is the honest number, and it matches what
+   * the aligner ledger has said from the start — money in first, goods drawn
+   * down after.
+   *
+   * It is no longer a gate on ordering. A partner orders whatever they like
+   * through their own door; the order raises an invoice and the aligners
+   * appear in their block when that invoice is paid. A limit would have been
+   * the wrong instrument anyway: it caps how much credit is extended, and
+   * the answer here is that none is.
+   */
+  credit_limit_default: 0,
   payment_terms_days: null,         // D03
   quality_sample_rate: null,        // D04
   overdue_grace_days: null,         // D05
