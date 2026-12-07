@@ -1466,6 +1466,133 @@ export const BRANDING_PRODUCTS = {
 /** The box types nobody has measured yet. Empty when Manthan has been round. */
 export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
 
+// ---------------------------------------------------------------------------
+// 6b. Why a tray was remade, what a cancellation costs, and whose country
+// ---------------------------------------------------------------------------
+// Added 07-12-2026, while writing the fifty demo cases (docs/FIFTY-CASES.md).
+// Three of those cases could not be written at all, because the portal had
+// nowhere to record the answer — and in each one the missing answer is the one
+// that gets argued about on a telephone call weeks later.
+
+/**
+ * Why a tray was remade, and who pays for it.
+ *
+ * The set lifecycle already brings a rejected tray round to `printed` again,
+ * which answers *how often* we remake. It does not answer *whose fault* or
+ * *who pays*, and those are the two things a remake is actually about.
+ *
+ * Every lab that publishes a remake policy publishes exactly this table —
+ * a cause, a side, and whether the customer is charged. Keeping it as a
+ * master rather than a free-text reason means the money follows the cause
+ * automatically, and that "how much did our own faults cost us last quarter"
+ * is a question with an answer.
+ *
+ * `draws_credit` is the whole point: a lab fault must not take a tray out of
+ * the partner's block. A dentist's change of mind must.
+ */
+export const REMAKE_REASONS = {
+  // Ours.
+  print_defect:      { side: 'lab',     draws_credit: false },
+  trim_error:        { side: 'lab',     draws_credit: false },
+  wrong_stage:       { side: 'lab',     draws_credit: false },
+  material_fault:    { side: 'lab',     draws_credit: false },
+  failed_check:      { side: 'lab',     draws_credit: false },
+  // The clinic's.
+  prescription_change: { side: 'dentist', draws_credit: true },
+  rescan_required:     { side: 'dentist', draws_credit: true },
+  // The patient's.
+  tray_lost:         { side: 'patient', draws_credit: true },
+  tray_damaged:      { side: 'patient', draws_credit: true },
+  // Nobody's, and not the partner's to pay for: the courier's, and it goes
+  // to a claim rather than onto a bill.
+  lost_in_transit:   { side: 'transit', draws_credit: false },
+  damaged_in_transit:{ side: 'transit', draws_credit: false },
+};
+
+export const REMAKE_REASON_KEYS = Object.keys(REMAKE_REASONS);
+export const REMAKE_SIDES = ['lab', 'dentist', 'patient', 'transit'];
+
+/** Does this remake reason take a tray out of the partner's block? */
+export const remakeDrawsCredit = (reason) =>
+  REMAKE_REASONS[reason]?.draws_credit ?? true;
+
+/**
+ * What a cancellation costs, by how far the case had got.
+ *
+ * Gaurav's standing policy is that we always win and never lose, and the
+ * international norm says the same thing more precisely: produced stages are
+ * billable, unproduced ones are not. A partner who cancels before anything is
+ * printed owes nothing; one who cancels with half the trays in a box owes for
+ * the half that exists.
+ *
+ * Held here so that the figure is the same for every partner, and so that the
+ * screen can show it **before** the cancellation is confirmed. A cancellation
+ * whose cost appears afterwards is a dispute, not a decision.
+ *
+ * `billable` is what is charged; `planning_fee` covers the planner's work,
+ * which is real even when no tray was ever printed.
+ */
+export const CANCELLATION_TERMS = {
+  // Nothing has been done. Nothing is owed.
+  draft:          { billable: 'none',            planning_fee: false },
+  records_ready:  { billable: 'none',            planning_fee: false },
+  // A planner has built a treatment. That work happened.
+  in_planning:    { billable: 'none',            planning_fee: true },
+  plan_sent:      { billable: 'none',            planning_fee: true },
+  approved:       { billable: 'none',            planning_fee: true },
+  // The factory has it. Trays that exist are billable; the rest are not.
+  released:       { billable: 'produced_stages', planning_fee: true },
+  in_production:  { billable: 'produced_stages', planning_fee: true },
+  // It has left the building. There is nothing left to cancel.
+  dispatched:     { billable: 'whole_case',      planning_fee: true },
+};
+
+/**
+ * Where a partner is, and in what money they are billed.
+ *
+ * An OEM partner outside India is ordinary in this trade, and two things must
+ * not be confused when one appears:
+ *
+ * - their **commercial** records can be in their own currency, held as an
+ *   integer in that currency's smallest unit, exactly as paise are held;
+ * - their patients' **clinical** records stay in an Indian region regardless,
+ *   because that obligation is ours under the DPDP Act and does not move with
+ *   the partner.
+ *
+ * `residency` says so on every row, so that nobody reads an overseas partner
+ * as permission to put scans elsewhere.
+ */
+export const COUNTRIES = {
+  IN: { name: 'India',                currency: 'INR', unit: 'paise',  symbol: '₹',  residency: 'india' },
+  AE: { name: 'United Arab Emirates', currency: 'AED', unit: 'fils',   symbol: 'AED', residency: 'india' },
+  GB: { name: 'United Kingdom',       currency: 'GBP', unit: 'pence',  symbol: '£',  residency: 'india' },
+  US: { name: 'United States',        currency: 'USD', unit: 'cents',  symbol: '$',  residency: 'india' },
+  SG: { name: 'Singapore',            currency: 'SGD', unit: 'cents',  symbol: 'S$', residency: 'india' },
+  AU: { name: 'Australia',            currency: 'AUD', unit: 'cents',  symbol: 'A$', residency: 'india' },
+};
+
+export const COUNTRY_CODES = Object.keys(COUNTRIES);
+export const HOME_COUNTRY = 'IN';
+
+/** Is this partner billed in something other than rupees? */
+export const isExport = (country) => Boolean(country) && country !== HOME_COUNTRY;
+
+/**
+ * In whose capacity a consent was given.
+ *
+ * The patient record already carries the guardian's name, relationship and
+ * contact, which is right while the patient is a minor and wrong the day
+ * they are not. A consent held as fields on the patient cannot record that a
+ * sixteen-year-old turned eighteen halfway through treatment: overwriting the
+ * guardian loses who consented to what was already done, and leaving them
+ * means the case carries a consent that belongs to nobody.
+ *
+ * So consent becomes a row with a capacity and a date, and the guardian's row
+ * stays as history beside the patient's own.
+ */
+export const CONSENT_CAPACITIES = ['guardian', 'self'];
+export const ADULT_AGE = 18;
+
 export const FILE_KINDS = {
   record: {
     name: 'Patient record',
