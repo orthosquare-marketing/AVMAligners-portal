@@ -62,37 +62,39 @@ FLOWS = [
     ('A', 'A channel partner onboards a treating dentist',
      'Channel partner · Access desk · Treating dentist',
      [
-         'The partner opens their own screen and asks for a login for a dentist at one of their clinics, giving the name, the dental council registration number and the chair the dentist sits at.',
+         'The dentist owns their own practice. The partner is their supplier, not their employer, and is sponsoring them on to the portal so they can send cases.',
+         'The partner asks the access desk for a login, giving the name, the dental council registration number and the practice.',
          'The request lands on the access desk. Nobody else in the portal can issue a login, at any level.',
-         'The access desk checks the registration number against the council register and issues the login, scoped to that one chair.',
+         'The access desk checks the registration number against the council register and issues the login, scoped to that dentist and nobody else.',
          'A temporary password is shown on screen once and never written down anywhere again.',
-         'The dentist signs in, is made to set their own password, and sees an empty case list for their chair and nothing else in the business.',
-         'The register row is written: who asked, who issued, when, for which chair.',
+         'The dentist signs in, sets their own password, and sees an empty case list of their own and nothing else in the business \u2014 not the partner\u2019s book, and not another dentist\u2019s patients.',
+         'The register row is written: who asked, who issued, when, for whom.',
      ], BUILT, None),
 
-    ('A', 'A dentist works at two clinics belonging to two different partners',
-     'Treating dentist · two channel partners · Access desk',
+    ('A', 'A dentist buys from two different channel partners',
+     'Treating dentist (practice owner) · two channel partners · Access desk',
      [
-         'Dr. A works Monday and Tuesday at a clinic of Partner One and Thursday at a clinic of Partner Two.',
-         'Partner One asks for the login. Partner Two, weeks later, asks for a login for the same registration number.',
-         'The access desk sees that the number already has a login and adds the second chair to the existing person rather than creating a second account.',
-         'The dentist signs in once and chooses which chair they are sitting at; the case list follows the chair.',
-         'Neither partner can see the other partner\'s cases, even though the same dentist raised both.',
+         'Dr. A owns one practice and buys aligners from Partner One, and \u2014 on price, or because one stocks something the other does not \u2014 starts buying from Partner Two as well.',
+         'Partner One sponsored the original login. Partner Two, weeks later, asks for a login for the same registration number.',
+         'The access desk sees that the number already has a login and attaches the second commercial relationship to the existing person rather than creating a second account.',
+         'The dentist signs in once and sees all their own cases. On raising a case they choose which partner is supplying it.',
+         'Neither partner can see the cases supplied by the other, even though the same dentist raised both. The dentist sees all of them, because they are their own patients.',
      ], PARTLY,
-     'One login, several chairs across different partners, is not modelled. Today the dentist is scoped to their own chair and a second partner means a second login — '
-     'which means the same human being appears twice in the register and nobody can answer "how many cases has Dr. A raised".'),
+     'One dentist, two suppliers, is not modelled: the dentist record hangs off one partner. A second partner means a second login, so the same clinician appears twice in the register, '
+     'their own patient list is split in half, and nobody can answer "how many cases has Dr. A sent us". This is a commercial relationship, not an employment one, and a dentist is free to buy from whoever they like.'),
 
-    ('A', 'A dentist leaves the clinic in the middle of forty treatments',
-     'Channel partner · Access desk · incoming dentist',
+    ('A', 'A dentist stops buying from the partner with forty treatments running',
+     'Channel partner · Access desk · Treating dentist',
      [
-         'The partner tells the access desk that Dr. A has resigned with effect from the end of the month.',
-         'The access desk closes the login on the stated date. Nothing the dentist approved is touched: the seals stand in the register under their name for ever.',
-         'The partner names the incoming dentist and asks for a login against the same chair.',
-         'The forty live cases are moved to the new dentist\'s chair, and each one records that it changed hands and when.',
-         'Any case waiting on the old dentist\'s approval goes back to the planner, because the new dentist has not seen the plan and cannot seal what they did not read.',
+         'Dr. A falls out with the partner over price and stops ordering. Forty of their patients are mid-treatment.',
+         'Those forty patients are Dr. A\u2019s, not the partner\u2019s. The treatment has to finish, and the dentist stays the clinician answerable for every one of them.',
+         'The commercial relationship is closed on a stated date. The login is not closed with it, because the dentist still has live cases to see through.',
+         'New cases can no longer be raised against that partner. The forty already running finish, are invoiced and are delivered as agreed.',
+         'If Dr. A takes up another partner, the new partner supplies the next cases. The forty in flight stay with the partner that made them.',
+         'Nothing the dentist approved is touched: the seals stand in the register under their name for ever.',
      ], NOT_YET,
-     'Closing a login exists. Handing a chair\'s live cases to a new dentist does not: there is no move that re-seats a case, so forty cases would sit on a dead login. '
-     'This is the single most likely cause of a stuck case in the first year.'),
+     'There is no end date on a dentist\u2013partner relationship, and no way to stop new cases while letting the running ones finish \u2014 the only tool is closing the login, '
+     'which would strand forty mid-treatment patients and their clinician. A commercial break-up between two independent businesses is ordinary, and the portal has no shape for it.'),
 
     ('A', 'A channel partner is empanelled from a lead two desks worked',
      'Business Development · Sales Programme Head · Sales · Admin',
@@ -108,7 +110,7 @@ FLOWS = [
     ('A', 'A partner asks for a login for their own front desk',
      'Channel partner · Access desk',
      [
-         'The partner\'s receptionist chases cases all day and the partner wants her to have her own login rather than using his.',
+         'The partner\u2019s own coordinator chases cases across the practices he supplies, and the partner wants her to have her own login rather than using his.',
          'The partner asks the access desk for a front-desk login under his own account.',
          'The access desk issues it, scoped to that partner and no further: she sees every case under the partner and no money.',
          'She can chase, read and upload. She cannot raise a case, because raising one is the treating dentist\'s and nobody else\'s.',
@@ -119,7 +121,7 @@ FLOWS = [
     ('A', 'A login is issued, used wrongly, and taken back',
      'Access desk · Admin · the person',
      [
-         'A dentist login is used to open cases belonging to a chair it is not scoped to — which the portal refuses, and each refusal is recorded.',
+         'A dentist login is used to open cases belonging to another dentist \u2014 which the portal refuses, and each refusal is recorded.',
          'The pattern shows up on review: eleven refusals in a week from one login.',
          'Admin suspends the login and the access desk records why.',
          'The person is asked for an explanation. Nothing they did is deleted; the record of the attempts is the evidence.',
@@ -141,7 +143,7 @@ FLOWS = [
     ('B', 'A dentist onboards a patient and raises a case',
      'Treating dentist',
      [
-         'The dentist opens their chair\'s screen and enters a new patient: the name, and whatever else they happen to keep.',
+         'The dentist opens their own screen and enters a new patient: the name, and whatever else their practice happens to keep.',
          'The portal generates the patient\'s own code. The clinic\'s own code is optional, because no two clinics keep records the same way.',
          'Only the name is compulsory. Date of birth, phone, the clinic\'s code and the rest are not, because a dentist stopped at every field stops using the portal.',
          'The dentist raises a case against the patient. Raising a case is theirs alone: the partner keeps the account, the roster and the money.',
@@ -203,16 +205,18 @@ FLOWS = [
      ], PARTLY,
      'A case can be withdrawn. Records cannot be moved from one case to another, so the dentist uploads everything twice — which, with an OPG on a clinic connection, is what makes them stop bothering.'),
 
-    ('B', 'The patient walks into a different clinic of the same partner',
-     'Treating dentist A · Treating dentist B · Channel partner',
+    ('B', 'The patient moves house and goes to a different dentist',
+     'Treating dentist A · Treating dentist B · the patient · Admin',
      [
-         'A patient starts at the partner\'s Andheri clinic and, having moved house, continues at the same partner\'s Thane clinic.',
-         'The Thane dentist needs to read the case: the prescription, the plan that was approved and the trays already worn.',
-         'The partner moves the case from one of their chairs to another. Both chairs are theirs, so the scope does not change.',
-         'The approval on the record stays in the Andheri dentist\'s name, because that is who signed it.',
-         'Anything from here on needing an approval needs the Thane dentist\'s, on a plan they have read.',
+         'A patient starts at Dr. A\u2019s practice in Andheri and, having moved house, wants to continue with Dr. B in Thane. The two are independent practices and may buy from different partners.',
+         'Dr. B needs the case: the prescription, the plan that was approved and the trays already worn.',
+         'This is not an administrative move. It is a transfer of a patient\u2019s clinical record between two separate businesses, so it starts with the patient asking for it, in writing, under the DPDP Act.',
+         'Dr. A releases the case. Dr. B accepts it. Both acts are recorded, with the patient\u2019s request behind them.',
+         'The approval stays in Dr. A\u2019s name, because that is who signed it. Anything from here needing an approval needs Dr. B\u2019s, on a plan they have read.',
+         'If the supplying partner changes too, the remaining trays come from the new one and the commercial trail shows the hand-over.',
      ], NOT_YET,
-     'A case cannot be moved between chairs. This is the same missing move as flow 3 and it is the common case, not the rare one — patients move, dentists move, clinics close.'),
+     'A case cannot be transferred between dentists at all. Note what changes once the dentist is an owner and not an employee: this needs the patient\u2019s consent and a release by one clinician and an acceptance by another, '
+     'not an administrator pressing a button. Harder than it first looked \u2014 and still unavoidable, because patients move.'),
 
     ('B', 'The patient withdraws before anything has been made',
      'Treating dentist · Channel partner · Planner',
@@ -278,15 +282,17 @@ FLOWS = [
      ], PARTLY,
      'Superseding works and the seals both stand. Nothing tells the factory: a superseded plan whose set is already printing has no route to stop the run, so the first a planner hears of it is twenty trays of the wrong plan.'),
 
-    ('C', 'The approving dentist has left and the case needs a new approval',
-     'Access desk · incoming dentist · Planner',
+    ('C', 'The approving dentist is gone and a refinement needs sealing',
+     'Treating dentist A · Treating dentist B · Planner · the patient',
      [
-         'A case was approved by Dr. A, who has since left. A refinement now needs an approval.',
-         'Dr. B holds the chair and must read the original plan, the trays already worn and the deviation before signing anything.',
+         'A case was approved by Dr. A. Dr. A has since retired, sold the practice or died. A refinement now needs an approval.',
+         'Nobody signs in Dr. A\u2019s place. The approval is the treating dentist\u2019s and the portal has never allowed a substitute, at any level.',
+         'The patient has to be taken on by a second clinician, Dr. B, who reads the original plan, the trays already worn and the deviation before signing anything.',
          'Dr. B seals the refinement under their own name and registration number.',
-         'The register now shows two approvals on one case under two names, each with its own date and fingerprint, which is exactly what a medicolegal file should look like.',
+         'The register then shows two approvals on one case under two names, each with its own date and fingerprint, which is what a medicolegal file should look like.',
      ], NOT_YET,
-     'Rests on a case being re-seated to a new chair, which does not exist. Until it does, the refinement cannot be approved by anybody.'),
+     'Rests on the case transfer in flow 14, which does not exist. Until it does, a patient whose dentist has retired cannot have a refinement approved by anybody \u2014 '
+     'and when the practice belongs to the dentist, retirement and sale are the ordinary way a dentist goes, not the rare one.'),
 
     ('C', 'The treating dentist refuses the case',
      'Treating dentist · Planner · Channel partner',
@@ -408,16 +414,17 @@ FLOWS = [
      ], NOT_YET,
      'Consignments and waybills exist. A lost consignment, a remake attributable to it and a courier claim do not — so the cost of courier losses cannot be put in front of the courier at renewal.'),
 
-    ('E', 'The box is delivered to the wrong clinic of the right partner',
-     'Dispatch · Channel partner · two dentists',
+    ('E', 'The box goes to the wrong practice',
+     'Dispatch · Channel partner · two treating dentists',
      [
-         'The partner has four clinics. The box for the Thane patient is signed for at Andheri.',
-         'The Andheri front desk opens it and finds a case reference they do not recognise.',
-         'They say so on the case, which they can see because it is their partner\'s.',
-         'The partner moves the box between their own clinics and records that it was received at the wrong one.',
-         'Dispatch\'s address for that chair is corrected so it does not happen on the next twelve cases.',
+         'The partner supplies eleven independent practices. The box for Dr. B in Thane is signed for at Dr. A\u2019s in Andheri.',
+         'Dr. A opens it and finds a case reference that is not theirs, and a patient name belonging to another practice \u2014 which is itself a disclosure.',
+         'Dr. A cannot read that case, and should not: the scope is per dentist and not per partner. So they tell the partner, who can see both.',
+         'The partner has the box sent on to Thane and records that it was received at the wrong practice.',
+         'Dispatch\u2019s address for Dr. B is corrected so it does not happen on the next twelve cases.',
      ], PARTLY,
-     'The partner can see the case. There is no "received at the wrong clinic" fact and no correction loop back to the dispatch address, so the same wrong address keeps shipping.'),
+     'The scope holds \u2014 Dr. A genuinely cannot open Dr. B\u2019s case. But there is no "received at the wrong practice" fact and no correction back to the dispatch address, '
+     'so the same wrong address keeps shipping, and every wrong delivery puts one practice\u2019s patient name into another practice\u2019s hands.'),
 
     ('E', 'A partner wants their own branding on the box',
      'Channel partner · Admin · Dispatch',
@@ -688,12 +695,20 @@ def build(path):
     story.append(tally)
     story.append(Spacer(1, 4))
     story.append(Paragraph(
-        'Read the NOT YET list before the BUILT list. Nine of the fifteen are phase 2 by design '
-        '— money, stock, purchase, support — where the routes already answer with the phase '
-        'named and their tests already run. Three are one missing move: a case cannot change hands. '
-        'That single gap stops a dentist resigning, a patient moving clinic and a refinement being '
-        'approved after its approver has left. The last three are a front-desk login under a partner, '
-        'a duplicate-patient warning, and a lost consignment.', body))
+        'One thing shapes the whole document and is worth stating first. <b>The treating dentist is a '
+        'practice owner, not an employee.</b> The channel partner is their supplier. Nobody employs the '
+        'dentist, nobody can reassign their patients, and a dentist is free to buy from a second partner '
+        'or to stop buying altogether. The portal\u2019s own scoping already assumes this \u2014 a dentist '
+        'cannot read another dentist\u2019s patients merely because they share a distributor \u2014 and '
+        'several flows below only make sense read that way.', body))
+    story.append(Paragraph(
+        'Read the NOT YET list before the BUILT list. Nine of the fifteen are phase\u00a02 by design '
+        '\u2014 money, stock, purchase, support \u2014 where the routes already answer with the phase '
+        'named and their tests already run. Three turn on relationships between independent businesses '
+        'that the portal does not model: a dentist buying from two partners, a dentist ending a '
+        'relationship with forty treatments still running, and a patient moving to another practice. '
+        'The last three are a coordinator login under a partner, a duplicate-patient warning, and a '
+        'lost consignment.', body))
     story.append(Paragraph(
         'The twenty PARTLY flows matter as much. Most of them are not missing screens but missing '
         'facts: which tray the patient is on, that a plan is a refinement of another, that a tray '
@@ -752,9 +767,18 @@ def build(path):
 
     story.append(Paragraph('What to do about it', sec))
     story.append(Paragraph(
-        '<b>Build first, because three flows wait on it.</b> One move that re-seats a case on another '
-        'chair. It unlocks a dentist resigning, a patient moving clinic, and a refinement being approved '
-        'after the approver has left. None of the three can be worked around from any screen today.', body))
+        '<b>Build first: a dentist\u2013partner relationship that can start and end.</b> Today the dentist '
+        'record hangs off one partner for ever. It needs a start date, an end date, and a rule that ending it '
+        'stops new cases without touching the ones already running. That one change carries three flows: a '
+        'dentist buying from a second partner, a dentist walking away with forty treatments in flight, and the '
+        'commercial trail when a case changes supplier mid-treatment. The only tool today is closing the login, '
+        'which strands mid-treatment patients and the clinician answerable for them.', body))
+    story.append(Paragraph(
+        '<b>Then the case transfer, and treat it as clinical and not administrative.</b> A patient moving to '
+        'another practice needs their own written request, a release by one clinician and an acceptance by '
+        'another, all three on the record. It is the only route by which a patient whose dentist has retired '
+        'can ever have a refinement approved. Because the dentist owns the practice, this is a transfer between '
+        'two businesses under the DPDP Act, not a button an administrator presses.', body))
     story.append(Paragraph(
         '<b>Four facts, each half a day.</b> Which tray the patient is on. That a plan is a refinement '
         'of another. That a tray, not a set, was rejected. That a consignment was lost. None is '
