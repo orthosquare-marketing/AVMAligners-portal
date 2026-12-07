@@ -1947,6 +1947,14 @@ export function DiscountApprovals({ me }) {
       <Refusal>{refusal}</Refusal>
       <Done>{note}</Done>
 
+      <Search
+        value={browse.q}
+        onChange={browse.setQ}
+        onClear={browse.clear}
+        forgave={browse.forgave}
+        hint={t('ui.searchDiscountsOn')}
+      />
+
       {mayAsk && !asking && (
         <div className="row mt">
           <button

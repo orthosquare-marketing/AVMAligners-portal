@@ -18,7 +18,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import mongoose from 'mongoose';
-import { SEARCHABLE, SORTABLE } from '@avm/core';
+import { SEARCHABLE, SORTABLE, MODULES, MODULE_COLLECTION } from '@avm/core';
 import '@avm/schema';
 
 /** Every mongoose model this portal declares, by the collection it writes. */
@@ -87,4 +87,32 @@ test('every sortable column is also one the screens could ask for', () => {
     assert.ok(fields.length, `${collection} allows no sort at all`);
     assert.equal(new Set(fields).size, fields.length, `${collection} repeats a sort column`);
   }
+});
+
+// Every collection a module browses can be searched and sorted.
+//
+// Gaurav, 07-12-2026, having walked the screens: "the search boxes on each
+// and every screen — that feature is now removed." Four screen files had
+// never asked for one, and four collections had no searchable fields even if
+// they had: a box over a collection missing from these tables is a box that
+// politely finds nothing, which is worse than no box at all.
+//
+// So the two halves are held together here: a module that browses a
+// collection must have something to search it by and something to sort it on.
+test('a module that browses a collection can search and sort it', () => {
+  // Modules whose screen is not a list of that collection: the home screen
+  // counts, the permission grid is a matrix, the aligner credit screen is one
+  // partner's ledger reached by reference, and a brand kit belongs to one
+  // account rather than being browsed.
+  const notALists = new Set(['M02', 'M03', 'M26']);
+
+  const missing = [];
+  for (const m of MODULES) {
+    if (notALists.has(m.key)) continue;
+    const collection = MODULE_COLLECTION[m.key];
+    if (!collection) continue;
+    if (!SEARCHABLE[collection]?.length) missing.push(`${m.key} → ${collection}: nothing to search by`);
+    if (!SORTABLE[collection]?.length) missing.push(`${m.key} → ${collection}: nothing to sort on`);
+  }
+  assert.deepEqual(missing, []);
 });
