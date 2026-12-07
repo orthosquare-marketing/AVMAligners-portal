@@ -1574,6 +1574,151 @@ export const BRANDING_PRODUCTS = {
 /** The box types nobody has measured yet. Empty when Manthan has been round. */
 export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
 
+/**
+ * The HSN and SAC code for every product, and the GST rate that goes with it.
+ *
+ * Written in on 07-12-2026 at Gaurav's instruction — "write those proper
+ * e-invoicing items in the portal, then we'll show to the CA, get it
+ * confirmed, and then only we'll go live" — and every row is therefore marked
+ * `ca: false`. **Not one of these numbers is confirmed.** They are my reading
+ * of the schedules, I am not a tax adviser, and a GST rate applied wrongly
+ * does not fail loudly: it mis-bills every invoice, quietly, correctly
+ * formatted, for as long as nobody checks.
+ *
+ * Until today the portal had no codes at all and a bare `tax_rate = 18`
+ * default parameter in pricing.js. Both halves of that were wrong. An invoice
+ * must carry an HSN or SAC code whether or not e-invoicing is switched on;
+ * and 18% is almost certainly wrong for the aligners themselves, which is the
+ * line that matters most because it is nearly all of the revenue.
+ *
+ * The one to put in front of the CA first: **aligners**. Orthodontic and
+ * dental appliances sit under heading 9021, and 9021 is a concessional
+ * heading — the rate there is well below 18%. If that is right, the portal
+ * has been quoting aligners with roughly thirteen points of tax too much. I
+ * have written 5% below because that is my reading, and marked it unconfirmed
+ * like the rest; it is the single number on this list worth an hour of the
+ * CA's time.
+ *
+ * `rate` is the whole-number GST percentage. `kind` is 'hsn' for goods and
+ * 'sac' for services, because an invoice line names one or the other and not
+ * both. `ca` turns true only when a human who is a tax adviser has said so,
+ * one row at a time.
+ */
+export const TAX_CODES = {
+  // Goods.
+  aligner:            { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'orthodontic appliance — 9021 is a concessional heading, so 18% is probably too high. Confirm this one first: it is nearly all of the revenue' },
+  refinement:         { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'more aligners, same heading as the aligner' },
+  replacement_tray:   { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'one aligner, same heading' },
+  retainer:           { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'an appliance, same heading' },
+  starter_kit:        { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'if the kit is mostly appliances; a mixed kit may need splitting' },
+  scanner:            { kind: 'hsn', code: '9018', rate: 18, proposed_rate: 18, ca: false, note: 'dental instrument — a different heading from the aligner, same rate as far as I can tell' },
+  // Services.
+  treatment_plan:     { kind: 'sac', code: '998313', rate: 18, proposed_rate: 18, ca: false, note: 'planning — a service even though it produces a clinical document' },
+  plan_revision:      { kind: 'sac', code: '998313', rate: 18, proposed_rate: 18, ca: false, note: 'same service as the plan' },
+  express_production: { kind: 'sac', code: '998898', rate: 18, proposed_rate: 18, ca: false, note: 'a charge for speed, not for goods' },
+  training:           { kind: 'sac', code: '999293', rate: 18, proposed_rate: 18, ca: false, note: "training of the partner's people" },
+  freight:            { kind: 'sac', code: '996511', rate: 18, proposed_rate: 18, ca: false, note: 'goods transport; the rate can follow the principal supply where it is bundled' },
+};
+
+/**
+ * The rows where my reading differs from what the portal bills today.
+ *
+ * This is the list to put in front of the CA, and the reason `rate` and
+ * `proposed_rate` are two fields rather than one. `rate` is what the portal
+ * charges right now and is unchanged by any of this — moving live arithmetic
+ * onto an unconfirmed number of mine is exactly the mistake that mis-bills
+ * every invoice. `proposed_rate` is what I think it should be. When the CA
+ * confirms a row, its `rate` becomes its `proposed_rate` and `ca` becomes
+ * true, one row at a time, and the tests that assert today's figures will
+ * fail loudly and have to be updated deliberately.
+ */
+export const TAX_DISPUTED = Object.entries(TAX_CODES)
+  .filter(([, t]) => t.rate !== t.proposed_rate)
+  .map(([k]) => k);
+
+export const DEFAULT_TAX_RATE = 18;
+
+/** The tax rate to bill this product at. */
+export const taxRateFor = (product) => TAX_CODES[product]?.rate ?? DEFAULT_TAX_RATE;
+
+/** The HSN or SAC code an invoice line must carry. */
+export const taxCodeFor = (product) => TAX_CODES[product]?.code ?? null;
+
+/**
+ * Every product whose code or rate the CA has not yet confirmed.
+ *
+ * Empty is the condition for going live. While it is not empty, the invoice
+ * screen says so above the figures, in the same spirit as `UNPRICED_PAISE`:
+ * a number that looks decided is more dangerous than a number that is
+ * obviously missing.
+ */
+export const TAX_UNCONFIRMED = Object.keys(TAX_CODES).filter((k) => !TAX_CODES[k].ca);
+
+/** A product the portal sells but has no tax code for at all. */
+export const TAX_MISSING = Object.keys(PRODUCTS).filter((k) => !TAX_CODES[k]);
+
+/**
+ * Which products may be put on an invoice today.
+ *
+ * Gaurav, 07-12-2026: "the items which we are going to invoice, can we have a
+ * toggle bar so that we can enable or disable them?" Yes — and the switch has
+ * to be data rather than a line of code, because the whole point is to turn
+ * something off on a Tuesday afternoon without waiting for a deployment.
+ *
+ * So: the row below is what the portal ships with, and Accounts or Admin can
+ * override any of it from the products master. `sellableProducts` folds the
+ * two together, and nothing else in the portal is allowed to decide this on
+ * its own.
+ *
+ * Three things the toggle deliberately does **not** do, because each would be
+ * a quiet way to lose money or rewrite history:
+ *
+ * - It does not touch an invoice that already exists. A line raised last week
+ *   stays exactly as it was raised, with the rate and code of that day.
+ * - It does not cancel work in flight. A case already released keeps the
+ *   product it was released against.
+ * - It cannot turn off the aligner itself. That is the business; a toggle
+ *   able to switch it off is a toggle somebody switches off by accident at
+ *   five o'clock, and then no partner can order anything.
+ */
+export const ALWAYS_SELLABLE = ['aligner'];
+
+export const PRODUCTS_SELLABLE = {
+  aligner:            true,
+  treatment_plan:     true,
+  plan_revision:      true,
+  refinement:         true,
+  replacement_tray:   true,
+  retainer:           true,
+  express_production: true,
+  freight:            true,
+  starter_kit:        true,
+  // Off at the start: the scanner only ever goes out as the Christmas
+  // offer's free item, and until somebody prices it as a thing we sell, an
+  // enabled line with no price is a line waiting to be billed at one rupee.
+  scanner:            false,
+  training:           true,
+};
+
+/**
+ * May this product be put on an invoice?
+ *
+ * `overrides` is what the products master holds — `{ scanner: true }` and so
+ * on. Pass it from the row; leave it out and the shipped default answers.
+ */
+export const isSellable = (product, overrides = {}) => {
+  if (ALWAYS_SELLABLE.includes(product)) return true;
+  if (!PRODUCTS[product]) return false;
+  return overrides[product] ?? PRODUCTS_SELLABLE[product] ?? false;
+};
+
+/** Everything that may be invoiced today, in the order the master lists it. */
+export const sellableProducts = (overrides = {}) =>
+  Object.keys(PRODUCTS).filter((k) => isSellable(k, overrides));
+
+/** May this role flip one of those switches? */
+export const mayToggleProduct = (role) => mayWriteMaster(role, 'products');
+
 // ---------------------------------------------------------------------------
 // 6b. Why a tray was remade, what a cancellation costs, and whose country
 // ---------------------------------------------------------------------------

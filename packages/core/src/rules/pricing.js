@@ -22,7 +22,7 @@
 // explained.
 
 import { deny, allow, CODES } from './result.js';
-import { BOX_LEVELS, SETTINGS } from '../constants.js';
+import { BOX_LEVELS, SETTINGS, taxRateFor, taxCodeFor } from '../constants.js';
 import { bestOffer } from './offers.js';
 
 /** Paise as whole rupees, for a sentence somebody reads on a screen. */
@@ -141,12 +141,21 @@ export function rateFor(priceList, product, quantity) {
  * tax follows the money that changes hands.
  */
 export function priceBlock({
-  priceList, product = ALIGNER, quantity, negotiated_paise = null, reason = null, tax_rate = 18,
+  priceList, product = ALIGNER, quantity, negotiated_paise = null, reason = null, tax_rate = null,
   offers = [], partnerId = null, customerType = null, boxLevel = null, on = null,
   approval = null,
 } = {}) {
   const found = rateFor(priceList, product, quantity);
   if (!found.ok) return found;
+
+  // The rate the product's own HSN or SAC heading carries, unless the caller
+  // names one. It used to be a bare `tax_rate = 18` in the signature above,
+  // which billed a scanner and an aligner at the same rate and carried no
+  // code at all — and an invoice line must name its code whether or not
+  // e-invoicing is on. Every rate behind this is still unconfirmed by the
+  // CA: see TAX_CODES.
+  const rate_pct = tax_rate ?? taxRateFor(product);
+  const tax_code = taxCodeFor(product);
 
   let rate = found.rate_paise;
   let source = found.from > 1 ? 'slab' : 'list';
@@ -210,9 +219,10 @@ export function priceBlock({
         offer,
         quantity,
         gross_paise: rate * quantity,
-        tax_paise: Math.round(rate * quantity * (tax_rate / 100)),
-        total_paise: rate * quantity + Math.round(rate * quantity * (tax_rate / 100)),
-        tax_rate,
+        tax_paise: Math.round(rate * quantity * (rate_pct / 100)),
+        total_paise: rate * quantity + Math.round(rate * quantity * (rate_pct / 100)),
+        tax_rate: rate_pct,
+        tax_code,
         note: `The running offer ${offer.name} is better than the rate agreed, so it was applied.`,
       };
     }
@@ -261,7 +271,7 @@ export function priceBlock({
   }
 
   const gross = bundlePaise ?? rate * quantity;
-  const tax = Math.round(gross * (tax_rate / 100));
+  const tax = Math.round(gross * (rate_pct / 100));
 
   return {
     ...allow(),
@@ -274,7 +284,8 @@ export function priceBlock({
     gross_paise: gross,
     tax_paise: tax,
     total_paise: gross + tax,
-    tax_rate,
+    tax_rate: rate_pct,
+    tax_code,
   };
 }
 
