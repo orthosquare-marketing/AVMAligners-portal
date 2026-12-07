@@ -34,6 +34,7 @@ export function makeRef(kind, seq, at = {}) {
     case 'AC-YYYY-NNNNN':
     case 'RR-YYYY-NNNN':
     case 'SG-YYYY-NNNN':
+    case 'CQ-YYYY-NNNN':
       return `${spec.prefix}-${year}-${pad(seq, spec.width)}`;
 
     case 'NC-YYYY-NNN':

@@ -204,7 +204,8 @@ export function scopeFor(user, collection) {
       // reachable by knowing its id.
       if (collection === 'patients' || collection === 'dentists'
         || collection === 'plans' || collection === 'approvals'
-        || collection === 'record_requests' || collection === 'set_generations') return {};
+        || collection === 'record_requests' || collection === 'set_generations'
+        || collection === 'clinical_queries') return {};
       return {
         $or: [
           { planner_id: user.id },
@@ -276,6 +277,10 @@ export function scopeFor(user, collection) {
 // their cases rather than directly — a patient can move between dentists over
 // the years, and a filter on one collection cannot express "whose chair is
 // this patient in now" without writing a second copy that drifts.
+// `clinical_queries` sits in exactly the same places as `record_requests`
+// and for exactly the same reasons, added 08-12-2026 — and this comment is
+// why it was put in all four lists in the same breath as the model rather
+// than afterwards.
 // `record_requests` sits beside `files` in each of these lists, and for the
 // same reason: both hang off a case, neither has a scope field of its own,
 // and whoever can see the case is exactly who should see them. A planner
@@ -283,11 +288,12 @@ export function scopeFor(user, collection) {
 // case panel. Added 07-12-2026 with the request itself — and left out of
 // these lists first, which made every read return nothing at all rather than
 // refuse, which is this portal's favourite way to break.
-const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files', 'record_requests'];
+const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files', 'record_requests',
+  'clinical_queries'];
 
 const PARTNER_VISIBLE = [
   'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes', 'files', 'record_requests',
-  'set_generations',
+  'set_generations', 'clinical_queries',
   'consignments', 'invoices', 'payments', 'tickets',
   // `price_lists` was here until 07-12-2026 and had never worked. Every
   // other collection a partner owns carries `partner_id`, which is the
@@ -314,7 +320,7 @@ const PARTNER_VISIBLE = [
 ];
 
 const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files',
-  'record_requests', 'set_generations'];
+  'record_requests', 'set_generations', 'clinical_queries'];
 
 const FACTORY_VISIBLE = [
   'cases', 'plans', 'print_orders', 'batches', 'sets', 'machines',

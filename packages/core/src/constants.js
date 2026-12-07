@@ -1439,6 +1439,46 @@ export const LIFECYCLES = {
     ],
   },
 
+  /**
+   * A question the planner asks the treating dentist, mid-plan.
+   *
+   * Added 08-12-2026. Gaurav, on whether the planner has any way to raise a
+   * point about IPR with the dentist: today the planner can ask for missing
+   * records, and the dentist can approve a whole plan or send it back. There
+   * was nothing in between.
+   *
+   * So a small doubt — "is IPR on the lower anteriors acceptable here?" —
+   * had two bad answers. Guess, and find out at the approval. Or build the
+   * whole plan and have it sent back, which costs a round of work and a week.
+   *
+   * It is deliberately not a record request. That asks for a file from a
+   * closed list, because the point of the list is that a dentist can read it
+   * at a glance and send a nurse. This asks a question and takes a sentence
+   * back, and neither end of it can be a list.
+   *
+   * The case does not move while they talk. It is still in planning and
+   * still the planner's turn — the question is part of planning, not a
+   * suspension of it — which is why there is no state here that stops the
+   * clock on the case.
+   *
+   * `answered`, not `closed`: what matters a year later in a remake dispute
+   * is that the dentist was asked and what they said, and a word that only
+   * means the conversation stopped would not carry that.
+   */
+  clinical_query: {
+    start: 'open',
+    states: ['open', 'answered', 'withdrawn'],
+    moves: [
+      { from: ['open'], to: 'answered', by: ['dentist', 'super_admin', 'admin'], needs: ['answer_given'] },
+      {
+        from: ['open'],
+        to: 'withdrawn',
+        by: ['planner', 'planning_lead', 'super_admin', 'admin'],
+        needs: ['reason_given'],
+      },
+    ],
+  },
+
   lead_source: {
     start: 'live',
     states: ['live', 'revoked'],
@@ -2704,6 +2744,7 @@ export const REFS = {
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },
   purchase_order: { prefix: 'PO', shape: 'PO-YYYY-NNNN',   width: 4 },
   requisition:  { prefix: 'PR',   shape: 'PR-YYYY-NNNN',   width: 4 },
+  clinical_query: { prefix: 'CQ', shape: 'CQ-YYYY-NNNN',   width: 4 },
   consignment:  { prefix: 'CN',   shape: 'CN-NNNNNN',      width: 6 },
   // A ledger row, bought or spent. The year is in the shape because a
   // partner's block is a thing that belongs to a financial year in

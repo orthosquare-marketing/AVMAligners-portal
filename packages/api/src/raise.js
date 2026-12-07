@@ -53,6 +53,7 @@ const COLLECTION = {
   // move still worked, so nothing anywhere said the message had not gone.
   set_generation: 'set_generations',
   record_request: 'record_requests',
+  clinical_query: 'clinical_queries',
 };
 
 /**

@@ -295,7 +295,18 @@ export const create = ({ entity, refKind, scopeField, initialState, fixed, after
  * record and the context the route assembles, and the patch comes back from
  * the rule rather than being built here.
  */
-export const changeState = ({ entity, context }) => async (req, res, next) => {
+/*
+ * `extra` is a patch the route supplies, written with the state change and
+ * only if the move is allowed.
+ *
+ * It is for a value that *is* the move rather than a reason for it — the
+ * answer a dentist gives a planner's clinical question, say. Written before
+ * the call it would survive a refused move; written after, by the route,
+ * it would be a second write that can fail on its own. The rule still owns
+ * `state`, `state_changed_*` and `state_reason`: those are set after `extra`
+ * below, so a route cannot quietly write a state string through this door.
+ */
+export const changeState = ({ entity, context, extra }) => async (req, res, next) => {
   try {
     const found = await req.db.findOne(req.collection, req.scoped({ ref: req.params.ref }));
     if (!found) return notYours(res);
@@ -319,7 +330,12 @@ export const changeState = ({ entity, context }) => async (req, res, next) => {
       return res.status(status).json({ error: r.reason, code: r.code });
     }
 
-    const patch = { ...r.patch, updated_at: new Date(), updated_by: req.user.id };
+    const patch = {
+      ...(extra ? await extra(req, found) : {}),
+      ...r.patch,
+      updated_at: new Date(),
+      updated_by: req.user.id,
+    };
     const updated = await req.db.update(req.collection, req.scoped({ ref: req.params.ref }), patch);
 
     await req.audit(r.audit.action, r.audit.entity, r.audit.id, {

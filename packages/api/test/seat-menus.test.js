@@ -132,6 +132,12 @@ test('a router asks for the module of the screen it serves', async () => {
     // scope — the same arrangement as a file, and for the same reason: the
     // thing has no area of its own and should not be given one.
     'record-requests.js: needsModule(M11) guards record_requests, but M11 is plans',
+    // A planner asking the treating dentist a clinical question mid-plan —
+    // "is IPR on the lower anteriors acceptable here?" — instead of guessing
+    // or spending a round of planning to find out. Same arrangement as the
+    // record request beside it: part of the planning screen, M11, scope
+    // taken from the case, no area of its own.
+    'clinical-queries.js: needsModule(M11) guards clinical_queries, but M11 is plans',
     // Set generation is the planner's page — M11 — and the record hangs off
     // the plan for its scope. The floor reads and closes it from its own
     // screens, which the lifecycle's `by` list allows without a second

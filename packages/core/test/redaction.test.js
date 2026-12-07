@@ -148,6 +148,49 @@ test('every reference shape round-trips', () => {
   }
 });
 
+// Every kind in REFS, not a list somebody remembers to extend.
+//
+// `makeRef` reads the shape off a switch, and its default drops the year:
+// a new `XX-YYYY-NNNN` shape that nobody adds to the switch hands out
+// `CQ-0001` instead of `CQ-2026-0001` — no error, no failing test, and a
+// counter that restarts every January because `seqKey` reads the declared
+// shape and keys it by year. That happened on 08-12-2026 with the clinical
+// query and was caught by its own round-trip assertion, which is luck. This
+// holds every shape against what it says it is.
+test('every shape in REFS makes the reference it declares', async () => {
+  const { REFS } = await import('../src/index.js');
+
+  // The shape, read as a pattern: YYYY is the year, NNNN… is the counter
+  // padded to its own width, DDMM is the day, A is the letter run.
+  const asPattern = (shape, width) => new RegExp(`^${
+    shape
+      .replace(/YYYY/, '2026')
+      // Three or more, because `INV` has an N in it and a looser pattern
+      // rewrites the prefix instead of the counter.
+      .replace(/N{3,}/, `\\d{${width}}`)
+      .replace(/DDMM/, '\\d{4}')
+      .replace(/\bA\b/, '[A-Z]+')
+  }$`);
+
+  for (const [kind, spec] of Object.entries(REFS)) {
+    // A derived reference is built from its parent's, by its own maker —
+    // a set is `AVM-2026-0884-U03`, the case's reference plus the arch and
+    // the stage, and `makeRef` has no parent to read. `setRef` makes those,
+    // and its own tests hold the shape.
+    if (spec.derived) continue;
+    const made = makeRef(kind, 1, { year: 2026, date: new Date('2026-11-26') });
+    assert.match(made, asPattern(spec.shape, spec.width ?? 4),
+      `${kind} says it is ${spec.shape} and made ${made}`);
+    // And the counter is keyed the way the shape implies, or the reference
+    // repeats itself a year later.
+    const { seqKey } = await import('../src/index.js');
+    if (spec.shape.includes('YYYY')) {
+      assert.match(seqKey(kind, new Date('2026-06-01')), /:2026$/,
+        `${kind} carries the year but its counter does not`);
+    }
+  }
+});
+
 test('something that is not a reference is not mistaken for one', () => {
   for (const s of ['', 'hello', 'AVM-26-884', '12345', null]) {
     assert.equal(parseRef(s), null, `${s} parsed as a reference`);

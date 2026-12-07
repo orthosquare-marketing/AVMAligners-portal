@@ -23,6 +23,14 @@ export const GUARDS = {
       ? allow()
       : g('This change needs a reason of at least five characters, and it is kept with the record.'),
 
+  // The dentist's answer to a planner's question. Longer than a reason,
+  // because "ok" is not an answer a planner can plan from and is not an
+  // answer that settles anything in a remake dispute a year later.
+  answer_given: (rec, ctx) =>
+    ctx?.answer && String(ctx.answer).trim().length >= 5
+      ? allow()
+      : g('Write an answer the planner can act on. A word on its own settles nothing.'),
+
   // --- leads ---------------------------------------------------------------
 
   lead_has_outcome: (rec) =>

@@ -1478,6 +1478,46 @@ export const RecordRequest = model('RecordRequest', 'record_requests', {
   [{ state: 1, created_at: -1 }],
 ]);
 
+/**
+ * A question the planner asks the treating dentist, mid-plan.
+ *
+ * Added 08-12-2026, on Gaurav's instruction. The planner could ask for a
+ * missing file and the dentist could approve or reject a whole plan, and
+ * there was nothing in between — so a small doubt about IPR had to be
+ * guessed at or turned into a wasted round of planning.
+ *
+ * Not a record request wearing a different hat. That names files from a
+ * closed list so a dentist can read it at a glance and send a nurse. This
+ * is a sentence and an answer, and neither end of it can be a list.
+ */
+export const ClinicalQuery = model('ClinicalQuery', 'clinical_queries', {
+  ...softState('clinical_query'),
+  ...PARTNER_SCOPE,
+  ref: { type: String, required: true, unique: true },
+  case_id: { type: String, required: true, index: true },
+  // The dentist whose answer is wanted, copied from the case when the
+  // question is asked — the same reason the plan carries one. Scope is a
+  // filter on one collection and cannot reach through to the case to find
+  // out whose chair this is.
+  dentist_id: { type: String, default: null, index: true },
+  // The question, and the answer. Both plain sentences, because the whole
+  // point is that neither end fits a list.
+  question: { type: String, required: true },
+  answer: { type: String, default: null },
+  // Which plan it is about, where there is one. A query raised before any
+  // plan exists is still a legitimate question about the case.
+  plan_id: { type: String, default: null, index: true },
+  asked_by: { type: String, required: true },
+  // No `answered_by` or `answered_at`: `softState` already carries
+  // `state_changed_by` and `state_changed_at`, and the only move that
+  // reaches `answered` is the answering. A second copy of the same fact is
+  // the one thing this portal has decided not to keep.
+  ...TRACE,
+}, [
+  [{ case_id: 1, state: 1 }],
+  [{ state: 1, created_at: -1 }],
+]);
+
 export const LeadSource = model('LeadSource', 'lead_sources', {
   ...softState('lead_source'),
   ref: { type: String, required: true, unique: true },
@@ -1510,5 +1550,5 @@ export const ALL_RECORDS = {
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord, Notice, Outbox, LeadSource, DiscountRequest,
-  RecordRequest, SetGeneration,
+  RecordRequest, SetGeneration, ClinicalQuery,
 };

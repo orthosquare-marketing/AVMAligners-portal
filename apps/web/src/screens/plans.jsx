@@ -303,6 +303,165 @@ export function RecordRequests({ caseId, me, onChanged }) {
   );
 }
 
+/**
+ * A planner's clinical question to the treating dentist, and the answer.
+ *
+ * Gaurav, 08-12-2026, on whether the planner has any way to raise a point
+ * about IPR. They could ask for a file, and the dentist could approve or
+ * send back a whole plan. There was nothing in between, so a small doubt
+ * cost either a guess or a round of planning.
+ *
+ * One component on both screens, like the record request above it, because
+ * both seats read the same question and only the controls differ: the
+ * planner asks and may withdraw, the dentist answers. Written twice it
+ * would be two panels that disagree the first time either changes.
+ *
+ * The case does not stop while they talk. Nothing here moves the case, and
+ * nothing here is a rejection — a plan that is wrong still gets sent back
+ * in the usual way.
+ */
+export function ClinicalQueries({ caseId, planId, me, onChanged }) {
+  const [rows, setRows] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [answers, setAnswers] = useState({});   // ref -> what is being typed
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+
+  const role = me?.me?.role;
+  const mayAsk = role === 'planner' || role === 'planning_lead'
+    || role === 'admin' || role === 'super_admin';
+  // The dentist's own clinical call. A partner holds the account, not the
+  // chair, so it may read the question and may not answer it.
+  const mayAnswer = role === 'dentist' || role === 'admin' || role === 'super_admin';
+
+  const load = () => {
+    if (!caseId) return;
+    get(`/clinical-queries?case_id=${encodeURIComponent(caseId)}`)
+      .then((r) => setRows(r.rows ?? []))
+      .catch(() => setRows([]));
+  };
+  useEffect(load, [caseId]);
+
+  const open = (rows ?? []).filter((r) => r.state === 'open');
+  // Answered questions stay on the panel: the answer is what the plan was
+  // built on, and a year later it is the only record that it was asked.
+  const done = (rows ?? []).filter((r) => r.state === 'answered');
+
+  async function ask(e) {
+    e.preventDefault();
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await post('/clinical-queries', {
+        case_id: String(caseId),
+        question: question.trim(),
+        ...(planId ? { plan_id: String(planId) } : {}),
+      });
+      setQuestion(''); setAsking(false);
+      load();
+      onChanged?.();
+    } catch (err) { setRefusal(err.message); } finally { setBusy(false); }
+  }
+
+  async function move(row, to, extra) {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await post(`/clinical-queries/${row.ref}/state`, { to, ...extra });
+      setAnswers((a) => ({ ...a, [row.ref]: '' }));
+      load();
+      onChanged?.();
+    } catch (err) { setRefusal(err.message); } finally { setBusy(false); }
+  }
+
+  if (!rows) return null;
+  // Nothing to show a seat that can neither ask nor answer and has no
+  // question to read.
+  if (!mayAsk && !mayAnswer && open.length === 0 && done.length === 0) return null;
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.clinicalQueries')}</h3>
+      <Refusal>{refusal}</Refusal>
+
+      {open.length === 0 && done.length === 0 && !asking && (
+        <p className="hint">{t('ui.noClinicalQuestion')}</p>
+      )}
+
+      {open.map((r) => (
+        <div key={r._id} className="panel">
+          <p><b>{r.question}</b> <span className="muted">{r.ref}</span></p>
+          {mayAnswer && (
+            <>
+              <Field label={t('ui.yourAnswer')} htmlFor={`cq-${r.ref}`} hint={t('ui.answerPlainly')}>
+                <input
+                  id={`cq-${r.ref}`} maxLength={2000}
+                  value={answers[r.ref] ?? ''}
+                  onChange={(e) => setAnswers((a) => ({ ...a, [r.ref]: e.target.value }))}
+                />
+              </Field>
+              <div className="row mt">
+                <button
+                  type="button"
+                  disabled={busy || (answers[r.ref] ?? '').trim().length < 5}
+                  onClick={() => move(r, 'answered', { answer: (answers[r.ref] ?? '').trim() })}
+                >
+                  {t('ui.answerTheQuestion')}
+                </button>
+              </div>
+            </>
+          )}
+          {mayAsk && (
+            <div className="row">
+              <button
+                type="button" className="plain" disabled={busy}
+                onClick={() => move(r, 'withdrawn', { reason: t('ui.answeredItself') })}
+              >
+                {t('ui.withdrawTheQuestion')}
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+
+      {done.map((r) => (
+        <div key={r._id} className="panel">
+          <p>{r.question} <span className="muted">{r.ref}</span></p>
+          <p><b>{t('ui.answered')}:</b> {r.answer}</p>
+        </div>
+      ))}
+
+      {mayAsk && !asking && open.length === 0 && (
+        <div className="row">
+          <button type="button" className="plain" onClick={() => setAsking(true)}>
+            {t('ui.askTheDentist')}
+          </button>
+        </div>
+      )}
+
+      {mayAsk && asking && (
+        <form className="panel" onSubmit={ask}>
+          <Field label={t('ui.yourQuestion')} htmlFor="cq-new" hint={t('ui.askPlainly')}>
+            <input
+              id="cq-new" value={question} maxLength={2000} required
+              onChange={(e) => setQuestion(e.target.value)}
+            />
+          </Field>
+          <div className="row mt">
+            <button type="submit" disabled={busy || question.trim().length < 10}>
+              {busy ? t('ui.saving') : t('ui.sendTheQuestion')}
+            </button>
+            <button type="button" className="plain" onClick={() => setAsking(false)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // M11 · Treatment plans — the planner's screen
 // ---------------------------------------------------------------------------
@@ -758,6 +917,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
             {/* The records planning is waiting for. On the plan, because
                 this is where the planner notices something is missing. */}
             <RecordRequests caseId={p?.case_id} me={me} />
+            <ClinicalQueries caseId={p?.case_id} planId={p?._id} me={me} />
 
             {/* The IPR chart itself, rather than the word "on record".
                 Gaurav, 07-12-2026: on the treatment plans screen we need to

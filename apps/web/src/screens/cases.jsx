@@ -31,7 +31,7 @@ import {
   AskLine, Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
   canReach, state, useBrowse, useRows, WhoseTurn,
 } from '../common.jsx';
-import { PlanFilm, RecordRequests } from './plans.jsx';
+import { PlanFilm, RecordRequests, ClinicalQueries } from './plans.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
 
@@ -1327,6 +1327,7 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
           missing should read what is missing before they reach the file
           picker, not after. */}
       <RecordRequests caseId={c?._id} me={me} onChanged={onChanged} />
+      <ClinicalQueries caseId={c?._id} me={me} onChanged={onChanged} />
       <CaseFiles
         caseId={c?._id}
         role={role}
