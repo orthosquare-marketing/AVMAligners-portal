@@ -1252,6 +1252,11 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   const [busy, setBusy] = useState(false);
   // Cancelling a case needs a reason, asked on the page (07-12-2026).
   const [cancelling, setCancelling] = useState(false);
+  // Putting right what was typed. Gaurav, 07-12-2026: "if there is a
+  // spelling mistake... that is doable if that is not causing any harm."
+  // Open on the panel rather than a screen of its own, because a correction
+  // is read against what it is correcting.
+  const [fixing, setFixing] = useState(null);
   // The records are already on this page, so the timeline's records line
   // brings them into view rather than opening a second copy of them.
   const records = React.useRef(null);
@@ -1259,6 +1264,12 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   useEffect(() => { setC(theCase); }, [theCase?._id]);
 
   const moves = (MOVES[c?.state] ?? []).filter((m) => m.roles.includes(role));
+
+  // Who may put a typo right, and while. The server is the authority — it
+  // refuses once a plan is approved, and once the case has left the
+  // building — and this only decides whether to offer the control.
+  const GONE = ['approved', 'released', 'in_production', 'dispatched', 'delivered', 'in_treatment', 'closed', 'cancelled'];
+  const mayFix = ['dentist', 'admin', 'super_admin'].includes(role) && !GONE.includes(c?.state);
 
   // Written once and placed twice: above the prescription while the case has
   // no records, at the foot of the panel once it has. Same component either
@@ -1310,6 +1321,10 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   const mayCancel = CANCELLABLE.includes(c?.state)
     && ['dentist', 'admin', 'super_admin'].includes(role);
 
+  // Returns whether it worked, so a caller can close a form on success and
+  // leave it open — with what the person typed still in it — on a refusal.
+  // It returned nothing until 07-12-2026, which is the same shape the
+  // planning panel already uses.
   const act = async (fn, message) => {
     setBusy(true);
     setRefusal(null);
@@ -1317,8 +1332,10 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
       const out = await fn();
       if (out && out._id) setC(out);
       onChanged(message);
+      return true;
     } catch (err) {
       setRefusal(err.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1346,6 +1363,78 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
 
         <div><dt>{t('col.needed_by')}</dt><dd>{c?.needed_by ? formatDate(c.needed_by) : '—'}</dd></div>
       </dl>
+
+      {/* Correcting a mistake.
+          The server refuses once a plan has been approved on the case and
+          says why, so the control is only offered while it would be taken —
+          a control the server would refuse is disabled with the reason
+          beside it, not left to be pressed. */}
+      {mayFix && !fixing && (
+        <div className="row">
+          <button type="button" className="plain small" onClick={() => setFixing({
+            chief_concern: c?.rx?.chief_concern ?? '',
+            aligners_expected: c?.rx?.aligners_expected ?? '',
+            additional_instructions: c?.rx?.additional_instructions ?? '',
+          })}>
+            {t('ui.correctAMistake')}
+          </button>
+        </div>
+      )}
+      {fixing && (
+        <div className="step mt">
+          <h3>{t('ui.correctAMistake')}</h3>
+          <p className="hint">{t('ui.correctionKept')}</p>
+          <Field label={t('col.chiefConcern')} htmlFor={`fx-cc-${c._id}`}>
+            <input
+              id={`fx-cc-${c._id}`}
+              value={fixing.chief_concern}
+              onChange={(e) => setFixing({ ...fixing, chief_concern: e.target.value })}
+            />
+          </Field>
+          <Field label={t('col.alignersExpected')} htmlFor={`fx-ae-${c._id}`}>
+            <input
+              id={`fx-ae-${c._id}`}
+              type="number"
+              min={1}
+              max={200}
+              value={fixing.aligners_expected}
+              onChange={(e) => setFixing({ ...fixing, aligners_expected: e.target.value })}
+            />
+          </Field>
+          <Field
+            label={t('col.additionalInstructions')}
+            htmlFor={`fx-ai-${c._id}`}
+            hint={t('ui.additionalInstructionsHint')}
+          >
+            <textarea
+              id={`fx-ai-${c._id}`}
+              rows={3}
+              value={fixing.additional_instructions}
+              onChange={(e) => setFixing({ ...fixing, additional_instructions: e.target.value })}
+            />
+          </Field>
+          <div className="row">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => act(() => post(`/cases/${c.ref}`, {
+                rx: {
+                  ...(c?.rx ?? {}),
+                  chief_concern: fixing.chief_concern.trim() || null,
+                  aligners_expected: fixing.aligners_expected === ''
+                    ? null : Number(fixing.aligners_expected),
+                  additional_instructions: fixing.additional_instructions.trim() || null,
+                },
+              }), t('ui.corrected')).then((ok) => { if (ok) setFixing(null); })}
+            >
+              {busy ? t('ui.saving') : t('ui.save')}
+            </button>
+            <button type="button" className="plain" onClick={() => setFixing(null)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* The records come first while there are none.
           Gaurav, 07-12-2026, on the treating dentist's screen: "Records is

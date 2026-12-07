@@ -338,6 +338,83 @@ export function caseRoutes() {
    * that has a consequence in the ledger, and the route is what knows that.
    */
   /**
+   * Correcting what was typed on a case.
+   *
+   * Gaurav, 07-12-2026: "if there is a spelling mistake, or an upload which
+   * already did but never committed, or if that has to be changed before any
+   * other party is getting on that — that is doable if that is not causing
+   * any harm... if that mistake is not causing any harm then you should give
+   * edit access to rectify that mistake."
+   *
+   * There was no way at all to correct a case. The case form is the longest
+   * in the portal and the one a dentist fills in fastest, between patients,
+   * and a mistyped chief complaint or the wrong supply type was permanent.
+   *
+   * The standard this is held to is 21 CFR 11.10(e): the audit trail records
+   * every change, and a change must not obscure what was recorded before it.
+   * So the test for "may this be corrected" is not whether the record
+   * matters — the ones that matter most have the best trails — it is whether
+   * the original is kept. It is, with the before and after on every edit.
+   *
+   * Deliberately narrower than the create in three ways.
+   *
+   * `patient_id` is not here. Moving a case to a different patient is not a
+   * typo; it is a different case, and the route for that is to cancel this
+   * one and raise another, which leaves both on the record.
+   *
+   * `dentist_id` is not here either, for the same reason it is not on the
+   * create: a clinician must not be able to file a case against somebody
+   * else's chair by typing an id.
+   *
+   * And `declaration` is not here. It is the dentist affirming, on a date,
+   * under their own login, that the details and the consent are right. That
+   * is evidence of a moment and cannot be amended into existence later —
+   * the same rule that keeps `consent_at` off the patient correction.
+   */
+  r.post('/:ref',
+    authorize('cases', 'update'),
+    validate(newCase.partial().omit({ patient_id: true, dentist_id: true, declaration: true })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('cases', req.scoped({ ref: req.params.ref }));
+        if (!found) return notYours(res);
+
+        // "Before any other party is getting on that" is the rule, and an
+        // approved plan is the moment another party has committed: the
+        // treating dentist sealed a plan built from this prescription, and
+        // quietly editing what they planned from would make the seal cover
+        // something it never saw.
+        const plan = await req.db.findOne('plans', req.scopedFor('plans', {
+          case_id: String(found._id), state: 'approved',
+        }));
+        if (plan) {
+          return res.status(409).json({
+            code: 'WRONG_STATE',
+            error: 'A plan has been approved on this case, so the prescription it was '
+              + 'planned from is not edited. Supersede the plan and raise a new one.',
+          });
+        }
+        if (['dispatched', 'delivered', 'in_treatment', 'closed', 'cancelled'].includes(found.state)) {
+          return res.status(409).json({
+            code: 'WRONG_STATE',
+            error: 'This case has left the building. Raise what changed on the case rather than editing it.',
+          });
+        }
+
+        // `rx` is replaced whole when it is sent, not merged, because a
+        // half-sent sheet whose old answers survive underneath is worse than
+        // one that is plainly wrong: nobody can tell which answers the
+        // dentist stands behind.
+        const updated = await req.db.update('cases', { _id: found._id }, {
+          ...req.body, updated_at: new Date(), updated_by: req.user.id,
+        });
+
+        await req.audit('case.update', 'case', found.ref, { before: found, after: updated });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
    * Which tray the patient is actually on.
    *
    * Asked for after the fit-and-remake SOP of 07-12-2026, where it is the

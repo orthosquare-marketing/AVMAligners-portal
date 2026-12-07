@@ -1579,9 +1579,23 @@ export const LIFECYCLES = {
     // whom and when is part of the case history — and only the bytes go.
     // Nothing in this portal is deleted, and a state called deleted on a row
     // that survives is a lie that a schema test rightly refuses.
-    states: ['uploaded', 'archived', 'flagged', 'held', 'expired'],
+    // 'withdrawn' is not 'expired' and the difference is the whole point.
+    // Expired means the retention run took the bytes at 180 days. Withdrawn
+    // means a person uploaded the wrong thing and said so. A year later
+    // those are two different facts about the same case, and collapsing
+    // them would lose the one somebody actually asks about.
+    //
+    // Added 07-12-2026 on Gaurav's instruction: "an upload which already did
+    // but never committed, or if that has to be changed before any other
+    // party is getting on that — that is doable if that is not causing any
+    // harm." It is the commonest harmless mistake in the portal and there
+    // was no way back from it.
+    states: ['uploaded', 'archived', 'flagged', 'held', 'expired', 'withdrawn'],
     moves: [
       { from: ['uploaded'], to: 'archived', by: ['*'] },
+      // Only from `uploaded`. Once a file has been archived, flagged or held
+      // it is somebody else's business, and once it is held it is evidence.
+      { from: ['uploaded'], to: 'withdrawn', by: ['*'], needs: ['reason_given'] },
       { from: ['archived'], to: 'flagged', by: ['*'] },
       { from: ['flagged'], to: 'held', by: ['admin'], needs: ['reason_given'] },
       { from: ['uploaded', 'archived'], to: 'held', by: ['admin'], needs: ['reason_given'] },

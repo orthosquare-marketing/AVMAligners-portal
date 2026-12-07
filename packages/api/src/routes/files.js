@@ -551,16 +551,52 @@ export function fileRoutes() {
           .json({ error: out.reason, code: out.code });
       }
 
-      // Deleting means the bytes go. The record stays: what was uploaded, by
-      // whom and when is part of the case history, and only the file itself
-      // expires.
-      if (req.body.to === 'expired') {
+      // Taking back a wrong upload.
+      //
+      // Gaurav, 07-12-2026: "an upload which already did but never
+      // committed... that is doable if that is not causing any harm." The
+      // harm is the whole test, so it is checked rather than assumed.
+      //
+      // Only the person who uploaded it, or Admin. Somebody else withdrawing
+      // your upload is not a correction, it is a deletion with extra steps.
+      // And only while nothing has been built on it: a file named as the
+      // plan the dentist is being asked to seal, or already sealed, is not a
+      // mistake anybody may quietly take back.
+      if (req.body.to === 'withdrawn') {
+        const mine = String(found.created_by) === String(req.user.id);
+        const boss = ['admin', 'super_admin'].includes(req.user.role);
+        if (!mine && !boss) {
+          return res.status(403).json({
+            error: 'A file is withdrawn by whoever uploaded it.',
+            code: 'NOT_YOURS',
+          });
+        }
+
+        const named = await req.db.findOne('plans', { plan_file_id: String(found._id) });
+        if (named) {
+          return res.status(409).json({
+            error: named.state === 'approved'
+              ? 'This is the plan the treating dentist sealed. An approved plan is superseded, never unpicked.'
+              : 'This file is named as the plan on a case. Take it off the plan first.',
+            code: 'IN_USE',
+          });
+        }
+      }
+
+      // The bytes go, on an expiry and on a withdrawal alike. The record
+      // stays either way: what was uploaded, by whom and when is part of the
+      // case history, and 21 CFR 11.10(e) is explicit that a change must not
+      // obscure what was recorded before it. So the row says a file was
+      // uploaded and taken back, and why — which is more than a deletion
+      // would have said, and is the point.
+      if (req.body.to === 'expired' || req.body.to === 'withdrawn') {
         await req.files.remove(found._id).catch(() => {});
       }
 
       const updated = await req.db.update('files', { _id: found._id }, {
         ...out.patch,
-        ...(req.body.to === 'expired' ? { bytes_removed_at: new Date() } : {}),
+        ...(req.body.to === 'expired' || req.body.to === 'withdrawn'
+          ? { bytes_removed_at: new Date() } : {}),
         ...(req.body.to === 'held' ? { hold_reason: req.body.reason } : {}),
         updated_at: new Date(),
         updated_by: req.user.id,
