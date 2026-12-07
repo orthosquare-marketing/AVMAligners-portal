@@ -657,6 +657,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [showIpr, setShowIpr] = useState(false);
+  const [leadNote, setLeadNote] = useState('');
 
   useEffect(() => { setP(plan); setEditing(false); }, [plan?._id]);
 
@@ -840,6 +841,13 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
           </p>
         )}
         {p?.state === 'waiting_approval' && <p className="hint">{t('ui.withDentistNow')}</p>}
+        {p?.state === 'with_lead' && <p className="hint">{t('ui.withLeadNow')}</p>}
+        {p?.state === 'not_chosen' && (
+          <p className="hint">
+            {t('ui.notChosenNow')}
+            {p?.state_reason ? ` · ${p.state_reason}` : ''}
+          </p>
+        )}
         {sealed && (
           <p className="hint">
             {t('ui.approvedOn')} {p?.approved_at ? formatDate(p.approved_at) : '—'}
@@ -858,7 +866,72 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
             >
               {t('ui.sendForApproval')}
             </button>
+            {/* The lead review, optional on Gaurav's instruction of
+                07-12-2026. A planner who wants a second pair of eyes has
+                somewhere to send it; a planner who does not is not made to
+                wait for one. Both buttons want the same things on the plan,
+                so they are disabled together and for the same stated
+                reason — a plan too thin for the dentist is too thin for the
+                lead to judge either. */}
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy || short.length > 0}
+              onClick={() => act(
+                () => post(`/plans/${p._id}/state`, { to: 'with_lead' }),
+                t('ui.sentToLead'),
+              ).then((ok) => { if (ok) onClose(); })}
+            >
+              {t('ui.sendToLead')}
+            </button>
           </div>
+        )}
+        {/* The lead's own two moves, on the same panel the planner built it
+            on. A separate review screen would show the lead a plan stripped
+            of the record it belongs to, which is the one thing a reviewer
+            needs. */}
+        {mayWork && p?.state === 'with_lead' && me?.role === 'planning_lead' && (
+          <>
+            <Field label={t('ui.whatToChange')} htmlFor={`lead-note-${p._id}`}>
+              <input
+                id={`lead-note-${p._id}`}
+                value={leadNote}
+                onChange={(e) => setLeadNote(e.target.value)}
+              />
+            </Field>
+            <div className="row">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => act(
+                  () => post(`/plans/${p._id}/state`, { to: 'waiting_approval' }),
+                  t('ui.sentForApproval'),
+                ).then((ok) => { if (ok) onClose(); })}
+              >
+                {t('ui.passToDentist')}
+              </button>
+              {/* A reason is what the server asks for, so the button says so
+                  and stays disabled until there is one, rather than being
+                  pressed and refused. */}
+              <button
+                type="button"
+                className="plain"
+                disabled={busy || leadNote.trim().length < 5}
+                title={leadNote.trim().length < 5 ? t('ui.leadReasonNeeded') : undefined}
+                onClick={() => act(
+                  () => post(`/plans/${p._id}/state`, {
+                    to: 'draft', reason: leadNote.trim(),
+                  }),
+                  t('ui.sentBack'),
+                )}
+              >
+                {t('ui.sendBackToPlanner')}
+              </button>
+            </div>
+            {leadNote.trim().length < 5 && (
+              <p className="hint">{t('ui.leadReasonNeeded')}</p>
+            )}
+          </>
         )}
       </div>
 
@@ -1140,6 +1213,19 @@ export function Approval({ me }) {
   // the medicolegal approval.
   const mayApprove = me?.me?.role === 'dentist';
 
+  // Gaurav, 07-12-2026: a planner sends several plans and the dentist picks
+  // the best one. So a case with more than one plan waiting is a choice, and
+  // the dentist has to be told that before they press — approving one sets
+  // the others aside, and a dentist who did not know that would believe the
+  // other two were still coming. Counted off the rows that are here rather
+  // than kept on the case, where it could drift.
+  const perCase = {};
+  for (const p of rows ?? []) {
+    const k = p.case_ref ?? p.case_id ?? '?';
+    perCase[k] = (perCase[k] ?? 0) + 1;
+  }
+  const optionsOn = (p) => perCase[p?.case_ref ?? p?.case_id ?? '?'] ?? 1;
+
   return (
     <>
       <h1>{t('module.M12')}</h1>
@@ -1177,7 +1263,12 @@ export function Approval({ me }) {
             <td><Parent of={p.patient} /></td>
             <td className="num">{p.version ?? 1}</td>
             <td className="num">{counts(p)}</td>
-            <td>{p.plan_file_id ? t("ui.onRecord") : <span className="muted">{t("ui.notYet")}</span>}</td>
+            <td>
+              {p.plan_file_id ? t('ui.onRecord') : <span className="muted">{t('ui.notYet')}</span>}
+              {optionsOn(p) > 1 && (
+                <span className="muted"> · {t('ui.oneOfSeveral')}</span>
+              )}
+            </td>
             <td>{p.state_changed_at ? formatDate(p.state_changed_at) : '—'}</td>
             <td>
               <button
@@ -1200,6 +1291,7 @@ export function Approval({ me }) {
         <Opened what={open}>
           <ApprovePlan
             plan={rows.find((p) => p._id === open)}
+            options={optionsOn(rows.find((p) => p._id === open))}
             mayApprove={mayApprove}
             onChanged={(message) => { setNote(message); setOpen(null); reload(); approved.reload(); }}
             onClose={() => setOpen(null)}
@@ -1246,7 +1338,7 @@ export function Approval({ me }) {
  * register row is written before the plan moves, so a failed write leaves
  * no approved plan rather than an approved plan with no evidence.
  */
-function ApprovePlan({ plan, mayApprove, onChanged, onClose }) {
+function ApprovePlan({ plan, options = 1, mayApprove, onChanged, onClose }) {
   const [registration, setRegistration] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState('');
@@ -1320,6 +1412,12 @@ function ApprovePlan({ plan, mayApprove, onChanged, onClose }) {
           <div className="step mt">
             <h3>{t('ui.sealThis')}</h3>
             <p className="hint">{t('ui.sealExplained')}</p>
+            {/* Said where the button is, not only in the list above:
+                a dentist who scrolled straight to the seal would
+                otherwise set two plans aside without being told. */}
+            {options > 1 && (
+              <p className="hint">{t('ui.approvingSetsOthersAside')}</p>
+            )}
 
             <Field label={t('col.registration')} htmlFor="ap-reg" hint={t('ui.registrationHint')}>
               <input id="ap-reg" value={registration} onChange={(e) => setRegistration(e.target.value)} />

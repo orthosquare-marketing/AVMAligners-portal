@@ -134,6 +134,23 @@ export const TURNS = {
     draft: { holders: [rel('planner_id')], does: 'turn.finishPlan', days: 3, module: 'M11' },
     // The most important turn in the portal. A dentist is in a clinic, not
     // in here, and until this is done nothing downstream can start.
+    // With the planning lead, when the planner asked for another pair of
+    // eyes. Two days, like the dentist's own look: a plan waiting on a
+    // colleague upstairs should not quietly outlive one waiting on a
+    // clinician, and the whole point of making this optional is that the
+    // queue stays short enough to work.
+    //
+    // Written the day after `in_planning` was found to have no turn at all,
+    // and a case sitting in it reported that nothing was waiting on anybody.
+    // A new state without a turn is that same bug with a fresh coat on.
+    with_lead: {
+      holders: [role('planning_lead')],
+      does: 'turn.reviewPlan',
+      days: 2,
+      module: 'M11',
+    },
+    // The most important turn in the portal. A dentist is in a clinic, not
+    // in here, and until this is done nothing downstream can start.
     waiting_approval: { holders: [rel('dentist_id')], does: 'turn.approvePlan', days: 2, module: 'M12' },
   },
 

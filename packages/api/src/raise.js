@@ -200,7 +200,7 @@ async function partnerBehind(db, person) {
  * which is what lets this hook the audit trail instead of each one.
  */
 export async function raiseNotices({ db, channels, moved, actor, override = null }) {
-  const { entity, after, entity_id: id } = moved ?? {};
+  const { entity, before, after, entity_id: id } = moved ?? {};
   if (!entity || !after) return { raised: 0 };
 
   const collection = COLLECTION[entity];
@@ -229,7 +229,12 @@ export async function raiseNotices({ db, channels, moved, actor, override = null
   // promise being withdrawn, because the tracking number is the whole point
   // of telling a dentist the parcel has left: it is what they book a chair
   // around.
-  const extra = {};
+  // The state the record came from, so a rule can narrow on the road taken.
+  // A plan reaching `waiting_approval` from `with_lead` means the lead
+  // passed it on; reaching it from `draft` means the planner sent it
+  // themselves — and the planner wants telling about the first and not the
+  // second.
+  const extra = { from: before };
   if (row.consignment_id) {
     const con = await db.findOne('consignments', { _id: String(row.consignment_id) });
     if (con?.waybill) extra.waybill = con.waybill;

@@ -1026,20 +1026,74 @@ export const LIFECYCLES = {
 
   plan: {
     start: 'draft',
-    // `second_review` was removed on 05-12-2026. Namrata Dholabhai: nobody
-    // gives a second review on a plan — the planning team's own orthodontists
+    //
+    // `second_review` was removed on 05-12-2026 — Namrata Dholabhai: nobody
+    // gives a second review on a plan, the planning team's own orthodontists
     // produce it and no one else looks before the treating dentist does. A
-    // state nothing ever enters is a state people learn to click past, and a
-    // board showing a queue nobody works is worse than no board.
-    states: ['draft', 'waiting_approval', 'approved', 'superseded'],
+    // state nothing ever enters is a state people learn to click past.
+    //
+    // `with_lead` brings the review back on 07-12-2026, and it is not the
+    // same thing. Gaurav, laying out the nineteen steps he wants walked,
+    // asked for a planning-lead approval before the dentist sees a plan —
+    // and, asked whether that should replace the direct route or sit beside
+    // it, chose **optional**. That is the difference that answers Namrata:
+    // the old state was compulsory, so a queue existed whether or not
+    // anybody worked it. This one is entered only when a planner decides
+    // this particular plan wants another pair of eyes — a first case from a
+    // new dentist, a difficult rotation, a junior planner's first weeks.
+    // A queue that is empty because nobody needed it today is honest; a
+    // queue that is empty because the step is ceremonial is the one that
+    // teaches people to click past.
+    //
+    // Both roads out of `draft` are therefore kept, and the planner picks.
+    //
+    // `not_chosen` is the other half of the same conversation. Gaurav wants
+    // several plans alive at once for one patient, with the dentist picking
+    // the best — so a plan can now lose rather than be replaced. It is
+    // distinct from `superseded`, which is what happens to a plan that was
+    // already **approved** and is then set aside. A plan that was never
+    // chosen was never sealed, and the two must not be told apart only by
+    // reading a date.
+    states: ['draft', 'with_lead', 'waiting_approval', 'approved', 'superseded', 'not_chosen'],
     moves: [
+      // Straight to the dentist — the ordinary road, unchanged.
       { from: ['draft'], to: 'waiting_approval', by: ['planner'], needs: ['setup_present', 'counts_present'] },
+
+      // Or via the lead, when the planner wants it looked at first. The same
+      // two guards: a lead should not be sent a plan with no setup on it
+      // either.
+      { from: ['draft'], to: 'with_lead', by: ['planner'], needs: ['setup_present', 'counts_present'] },
+
+      // The lead passes it to the dentist, or sends it back saying why. The
+      // planner is deliberately absent from both: a planner who could pull
+      // a plan back out of the lead's queue, or wave it past, would be
+      // deciding by other means — the same reasoning that keeps the planner
+      // out of the dentist's two moves below.
+      { from: ['with_lead'], to: 'waiting_approval', by: ['planning_lead', 'admin', 'super_admin'] },
+      {
+        from: ['with_lead'],
+        to: 'draft',
+        by: ['planning_lead', 'admin', 'super_admin'],
+        needs: ['reason_given'],
+      },
+
       // The treating dentist decides. Sending a plan back for rework is part
       // of deciding, so it is theirs too — a planner who could pull back a
       // plan the dentist is reading would be deciding by other means.
       { from: ['waiting_approval'], to: 'approved', by: ['dentist'], needs: ['sealed_approval'] },
       { from: ['waiting_approval'], to: 'draft', by: ['dentist'], needs: ['reason_given'] },
       { from: ['approved'], to: 'superseded', by: ['dentist'], needs: ['reason_given'] },
+
+      // Losing an option. Made by the route when the dentist approves a
+      // sibling, never pressed by hand — but it is a move like any other, so
+      // it is written here where every other move is, and the dentist is
+      // named because it is their choice that causes it.
+      {
+        from: ['waiting_approval', 'with_lead', 'draft'],
+        to: 'not_chosen',
+        by: ['dentist', 'admin', 'super_admin'],
+        needs: ['reason_given'],
+      },
     ],
   },
 

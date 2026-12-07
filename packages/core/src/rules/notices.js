@@ -117,8 +117,31 @@ export const NOTICES = {
   // The most important notice in the portal. A dentist is in a clinic with
   // a patient, not in here, and nothing downstream can start until this is
   // done.
+  // The planner asked the lead to look at this one before the dentist does.
+  // Added 07-12-2026 with the optional review: a queue nobody is told about
+  // is a queue nobody works, and the whole case for making the review
+  // optional was that it stays short enough to be worked.
+  'plan.with_lead': [
+    { to: role('planning_lead'), say: 'notice.planWithLead', module: 'M11', urgency: 'action' },
+  ],
   'plan.waiting_approval': [
     { to: rel('dentist_id'), say: 'notice.planWaiting', module: 'M12', urgency: 'action' },
+    // And the planner hears that it got past the lead, when it went that
+    // way. They are the one waiting to know.
+    {
+      to: rel('planner_id'),
+      say: 'notice.planPassedByLead',
+      module: 'M11',
+      urgency: 'news',
+      // Only when the lead passed it on. A planner who pressed the button
+      // themselves is not told they pressed it.
+      from: ['with_lead'],
+    },
+  ],
+  // A plan the dentist did not choose. Its planner is told which one won,
+  // because the next question after "not that one" is always "which one".
+  'plan.not_chosen': [
+    { to: rel('planner_id'), say: 'notice.planNotChosen', module: 'M11', urgency: 'news' },
   ],
   // Sealed. The partner must now order, and until they do nothing is made
   // and nobody is told — which is exactly what was happening.
@@ -272,7 +295,21 @@ export function noticesFor(entity, to, row, extra = {}) {
 
   const vars = varsFor(row, extra);
 
-  return spec.map((n) => ({
+  return spec
+    // `from` narrows a rule to the road the record arrived by.
+    //
+    // A state can be reached two ways and mean two different things to the
+    // same reader. `plan.waiting_approval` is the case that needed it: a
+    // planner sending their own plan straight to the dentist does not want
+    // to be told they did it, but a planner whose plan has just been passed
+    // on by the planning lead very much does. Same state, same recipient,
+    // opposite answers — and the only thing telling them apart is where it
+    // came from.
+    //
+    // Rules without `from` are unchanged, so this narrows nothing that was
+    // not asked to be narrowed.
+    .filter((n) => !n.from || n.from.includes(extra.from))
+    .map((n) => ({
     to: n.to,
     say: n.say,
     // Which screen *this recipient* should land on, which is not the same

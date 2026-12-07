@@ -21,7 +21,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import { move } from '@avm/core';
-import { authorize, withScope, needsModule, notYours } from '../middleware.js';
+import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
 import { fingerprint } from '../app.js';
 
@@ -374,26 +374,74 @@ export function planRoutes() {
           }
         }
 
+        // The other plans on the case.
+        //
+        // Gaurav, 07-12-2026: a planner sends the dentist several plans and
+        // the dentist picks the best one. So the plans on a case are
+        // options, and approving one answers all of them — the rest are not
+        // rejected, which would read as a fault in the planning, and they
+        // are not left sitting in `waiting_approval` either, which is worse:
+        // the turns table would go on telling the dentist that three plans
+        // are waiting on them when they have already chosen.
+        //
+        // After the seal and after the case, and nothing here is unwound if
+        // it fails. The approval is the medicolegal record and it stands; a
+        // sibling that could not be set aside is a tidying job, not a reason
+        // to destroy evidence. Each is moved through the lifecycle rather
+        // than written directly, so the audit trail reads the same as any
+        // other move and the `by` list still decides.
+        const setAside = [];
+        const heldAside = [];
+        const { rows: siblings } = await req.db.find(
+          'plans', { case_id: String(found.case_id) }, { limit: 200 },
+        );
+        for (const other of siblings ?? []) {
+          if (String(other._id) === String(found._id)) continue;
+          if (!['draft', 'with_lead', 'waiting_approval'].includes(other.state)) continue;
+
+          const reason = `Plan ${updated.version ?? 1} was chosen.`;
+          const aside = move('plan', other, 'not_chosen', req.user, { reason });
+          if (!aside.ok) {
+            heldAside.push({ version: other.version ?? null, reason: aside.reason });
+            continue;
+          }
+          await req.db.update('plans', { _id: other._id }, {
+            ...aside.patch, updated_at: new Date(), updated_by: req.user.id,
+          });
+          await req.audit(aside.audit.action, 'plan', other._id, {
+            before: aside.audit.before, after: aside.audit.after, reason,
+          });
+          setAside.push(other.version ?? null);
+        }
+
         res.json({
           ...req.redact(updated),
           approval: req.redact(sealed),
           approval_matches: true,
           case_state: caseState,
           case_held: caseHeld,
+          set_aside: setAside,
+          set_aside_held: heldAside.length ? heldAside : null,
         });
       } catch (e) { next(e); }
     });
 
-  // Send back, supersede, submit for approval.
-  // Two desks move a plan, and they are not the same desk.
+  // Send back, supersede, submit for approval, pass on, set aside.
   //
-  // A planner builds it and submits it: that is case work, and the access
-  // matrix gives Planning Write in cases. Sending one back and superseding
-  // one are the orthodontist's, and those are approval work. Authorising
-  // both as the same thing would have given a planner the power to
-  // supersede an approved plan.
-  const APPROVAL_DESK = ['draft', 'superseded'];
-
+  // This was two desks: moves to `draft` or `superseded` were authorised as
+  // approval work and the rest as case work, so that a planner could not
+  // supersede an approved plan. The optional planning-lead review broke
+  // that split in half — a lead denying a plan moves it to `draft`, which
+  // is planning work by any reading, and the lead holds R on approval, so
+  // the denial was refused by the area check before the lifecycle was ever
+  // consulted.
+  //
+  // So the spine's own rule instead, which is what every other state route
+  // does: read on the record's own area, and the lifecycle's `by` list
+  // decides who may make each move. A planner still cannot supersede an
+  // approved plan, because `supersede` names the dentist and nobody else —
+  // the refusal now comes from the move rather than from the area, which is
+  // where it belonged all along.
   r.post('/:ref/state',
     validate(z.object({ to: z.string().min(1), reason: z.string().optional() })),
     (req, res, next) => {
@@ -406,10 +454,7 @@ export function planRoutes() {
       }
       return next();
     },
-    (req, res, next) => {
-      const area = APPROVAL_DESK.includes(req.body.to) ? 'approval' : 'cases';
-      return authorize(area, 'update')(req, res, next);
-    },
+    authorizeMove('cases'),
     async (req, res, next) => {
       try {
         const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));

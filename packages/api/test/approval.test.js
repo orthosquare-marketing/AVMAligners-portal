@@ -458,3 +458,146 @@ test('a plan sent back carries what the dentist asked to be changed', async () =
   assert.equal(theirs.body.state_reason, why,
     'the planner cannot read, on the plan itself, why it came back');
 });
+
+// --- the optional planning-lead review ------------------------------------
+//
+// Gaurav, 07-12-2026, asked for a lead approval step before a plan goes to
+// the treating dentist, and then for it to be optional: a planner may send
+// a plan straight to the dentist, or hand it to the lead first.
+
+const readySeed = () => portal({
+  seed: {
+    ...SEED,
+    plans: [
+      { _id: 'pl-9', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal',
+        dentist_id: 'd-1', version: 1, state: 'draft', planner_id: 'u-10',
+        plan_file_id: 'f-plan-9', upper_count: 20, lower_count: 18,
+        created_at: new Date('2026-12-01'), created_by: 'u-10' },
+    ],
+    approvals: [],
+  },
+});
+
+test('a planner may send a plan to the dentist directly, or hand it to the lead first', async () => {
+  for (const road of ['waiting_approval', 'with_lead']) {
+    const { app } = readySeed();
+    const r = await call(app, 'POST', '/api/plans/pl-9/state', {
+      as: 'planner', body: { to: road },
+    });
+    assert.equal(r.status, 200, `${road}: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.state, road);
+  }
+});
+
+test('the lead passes a plan on to the dentist, or sends it back with a reason', async () => {
+  const { app, store } = readySeed();
+  await call(app, 'POST', '/api/plans/pl-9/state', { as: 'planner', body: { to: 'with_lead' } });
+
+  // Back to the planner needs a reason — a plan that comes back saying
+  // nothing is the whole fault this guard exists for.
+  const silent = await call(app, 'POST', '/api/plans/pl-9/state', {
+    as: 'planningLead', body: { to: 'draft' },
+  });
+  assert.equal(silent.status, 409, JSON.stringify(silent.body));
+
+  const why = 'The upper count does not match the staging. Please re-check.';
+  const back = await call(app, 'POST', '/api/plans/pl-9/state', {
+    as: 'planningLead', body: { to: 'draft', reason: why },
+  });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.equal(back.body.state, 'draft');
+  assert.equal(back.body.state_reason, why);
+
+  // And on the second pass the lead sends it through.
+  await call(app, 'POST', '/api/plans/pl-9/state', { as: 'planner', body: { to: 'with_lead' } });
+  const on = await call(app, 'POST', '/api/plans/pl-9/state', {
+    as: 'planningLead', body: { to: 'waiting_approval' },
+  });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.equal(on.body.state, 'waiting_approval');
+  assert.equal(store._data.plans.find((p) => p._id === 'pl-9').state, 'waiting_approval');
+});
+
+test('the planner is told when the lead passes their plan on, and not when they sent it themselves', async () => {
+  // The planner pressed the button on the direct road; telling them about
+  // their own press is noise. The lead's road is news.
+  const direct = readySeed();
+  await call(direct.app, 'POST', '/api/plans/pl-9/state', {
+    as: 'planner', body: { to: 'waiting_approval' },
+  });
+  const minePressed = (direct.store._data.notices ?? [])
+    .filter((n) => n.to_user_id === 'u-10');
+  assert.equal(minePressed.length, 0,
+    'the planner was told about a move they made themselves');
+
+  const viaLead = readySeed();
+  await call(viaLead.app, 'POST', '/api/plans/pl-9/state', {
+    as: 'planner', body: { to: 'with_lead' },
+  });
+  await call(viaLead.app, 'POST', '/api/plans/pl-9/state', {
+    as: 'planningLead', body: { to: 'waiting_approval' },
+  });
+  const told = (viaLead.store._data.notices ?? [])
+    .filter((n) => n.to_user_id === 'u-10');
+  assert.equal(told.length, 1,
+    'the planner was not told that the lead had passed their plan on');
+});
+
+// --- several plans are options, and the dentist picks one -----------------
+
+test('approving one plan sets the other plans on that case aside', async () => {
+  // Gaurav, 07-12-2026: the planner sends several plans and the dentist
+  // picks the best one. So the rest are not rejected and are not left
+  // sitting in the dentist's queue either — they are set aside.
+  const { app, store } = portal({
+    seed: {
+      ...SEED,
+      plans: [
+        { _id: 'pl-a', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal',
+          dentist_id: 'd-1', version: 1, state: 'waiting_approval', planner_id: 'u-10',
+          plan_file_id: 'f-a', upper_count: 20, lower_count: 18,
+          created_at: new Date('2026-12-01'), created_by: 'u-10' },
+        { _id: 'pl-b', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal',
+          dentist_id: 'd-1', version: 2, state: 'waiting_approval', planner_id: 'u-10',
+          plan_file_id: 'f-b', upper_count: 22, lower_count: 20,
+          created_at: new Date('2026-12-02'), created_by: 'u-10' },
+        { _id: 'pl-c', case_id: 'c-884', case_ref: 'AVM-2026-0884', partner_id: 'p-coastal',
+          dentist_id: 'd-1', version: 3, state: 'draft', planner_id: 'u-10',
+          plan_file_id: 'f-c', upper_count: null, lower_count: null,
+          created_at: new Date('2026-12-03'), created_by: 'u-10' },
+        // Another case entirely. Nothing here touches it.
+        { _id: 'pl-z', case_id: 'c-869', case_ref: 'AVM-2026-0869', partner_id: 'p-coastal',
+          dentist_id: 'd-1', version: 1, state: 'waiting_approval', planner_id: 'u-10',
+          plan_file_id: 'f-z', upper_count: 18, lower_count: 16,
+          created_at: new Date('2026-12-01'), created_by: 'u-10' },
+      ],
+      approvals: [],
+    },
+  });
+
+  const r = await call(app, 'POST', '/api/plans/pl-b/approve', { as: 'dentist', body: APPROVE });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.state, 'approved');
+
+  const by = (id) => store._data.plans.find((p) => p._id === id);
+  assert.equal(by('pl-b').state, 'approved');
+  assert.equal(by('pl-a').state, 'not_chosen', 'a sibling was left in the dentist queue');
+  assert.equal(by('pl-c').state, 'not_chosen', 'a sibling draft was left live');
+  assert.equal(by('pl-z').state, 'waiting_approval', 'another case lost its plan');
+
+  // The reason says which one was chosen, so the planner reading the plan a
+  // month later can see it was a choice and not a fault.
+  assert.match(by('pl-a').state_reason ?? '', /chosen/i);
+  assert.deepEqual([...r.body.set_aside].sort(), [1, 3]);
+});
+
+test('a planner still cannot supersede an approved plan', async () => {
+  // The area check used to stop this; the lifecycle stops it now. Same
+  // refusal, from the rule that actually names who may make the move.
+  const { app } = seed();
+  await call(app, 'POST', '/api/plans/pl-1/approve', { as: 'dentist', body: APPROVE });
+  const r = await call(app, 'POST', '/api/plans/pl-1/state', {
+    as: 'planner', body: { to: 'superseded', reason: 'I want another go' },
+  });
+  assert.ok(r.status === 403 || r.status === 409, `planner got ${r.status}`);
+});
