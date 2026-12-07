@@ -127,9 +127,33 @@ export const LOGINS = [
 
 export const ACCESS = { NONE: 0, READ: 1, WRITE: 2, FULL: 3 };
 
+/**
+ * The books of the business. One letter per area in every `ACCESS_GRID` row.
+ *
+ * `masters` was added thirteenth on 07-12-2026, and **appended** rather than
+ * slotted in beside `access` where it reads better — because the position of
+ * an area in this list is the position of its letter in every row, and
+ * inserting one would silently shift every role's permissions by a column.
+ * A new area goes on the end, always.
+ *
+ * Why it exists: Gaurav asked that Admin and Super Admin have complete
+ * control over the masters. Before this, the masters had no book of their own
+ * — the price list lived in money, the packaging in stock, the remake reasons
+ * in quality — so the only way to give Admin every master was to give Admin
+ * Full on every area, and that would have handed the same row the power to
+ * approve a treatment plan and write a patient's clinical record. The seal on
+ * a plan is the treating dentist's in law, not ours to lend to an
+ * administrator.
+ *
+ * So the masters become their own book. Admin and Super Admin hold it Full.
+ * The people who answer for a particular list keep Write on it through
+ * `MASTER_OWNERS`, and everyone else reads what they need and changes
+ * nothing.
+ */
 export const AREAS = [
   'access', 'partners', 'leads', 'sales', 'cases', 'approval',
   'production', 'quality', 'stock', 'dispatch', 'money', 'support',
+  'masters',
 ];
 
 /**
@@ -153,7 +177,11 @@ export const AREAS = [
  */
 export const JOURNEY = [
   'leads', 'sales', 'partners', 'cases', 'approval',
-  'production', 'quality', 'stock', 'dispatch', 'money', 'support', 'access',
+  'production', 'quality', 'stock', 'dispatch', 'money', 'support',
+  // Administration sits at the end because it is not part of any day's work,
+  // and the masters sit beside it for the same reason: a list is set up once
+  // and then read a thousand times.
+  'masters', 'access',
 ];
 
 /**
@@ -368,19 +396,19 @@ export const NOT_IN_MENU = {
 // scope can actually deliver, and a test in scope.test.js now fails if the
 // two ever drift apart again.
 const GRID = {
-  super_admin:     'FFFFFFFFFFFF',
-  admin:           'FFRRRRRRRRFF',
-  management:      'RRRRRRRRRRRR',
+  super_admin:     'FFFFFFFFFFFFF',
+  admin:           'FFRRRRRRRRFFF',
+  management:      'RRRRRRRRRRRRR',
   // W on partners, not F. Decided 03-12-2026: where a distributor needs no
   // visit, Business Development closes the lead themselves and raises the
   // account — so they must be able to open one and fill it in. Making it
   // live stays out of reach, which is what W means and what the partner
   // lifecycle's `by` list says in the other direction.
-  bizdev:          '-WF---------',
+  bizdev:          '-WF----------',
   // The head of the desk may do what the desk may do. What makes the role a
   // head is scope — the desk's whole board instead of one caller's list — not
   // a wider letter here.
-  bizdev_head:     '-WF---------',
+  bizdev_head:     '-WF----------',
   // A sales head's scope is their own territories, and scope reaches only
   // partners, leads and territories there. The row used to promise R on
   // cases, production, dispatch, money and support as well, and every one of
@@ -389,13 +417,13 @@ const GRID = {
   // actually deliver. Giving a regional head their territory's cases and
   // invoices means scoping those through the partner, which is a change to
   // scope.js, not to this line.
-  sales_head:      '-FFF--------',
-  sales_program_head: '-FFFRRRRRRRR',
-  sales_member:    '-WWF--------',
+  sales_head:      '-FFF---------',
+  sales_program_head: '-FFFRRRRRRRRW',
+  sales_member:    '-WWF---------',
   // Write on sales is Offers and nothing else: the area's other module is
   // taken away by name in NOT_IN_MENU. Drafting an offer is a write;
   // *running* one is a lifecycle move, and the offer lifecycle names who.
-  marketing:       '---W--------',
+  marketing:       '---W--------W',
   // Commercial, not clinical. On 03-12-2026 the case itself moved to the
   // treating dentist — they raise it, upload the records and approve the
   // plan — and the partner's part is the account, the money and the
@@ -407,34 +435,34 @@ const GRID = {
   // than a whole area, so it is in SOLE_AUTHORITY below and not expressed by
   // taking a letter away from this row. Full would be the verb that
   // approves, and that is not theirs either.
-  partner:         '-R--WR---RRW',
+  partner:         '-R--WR---RRW-',
   // The treating dentist drives the clinical side end to end: Write on cases
   // to raise one, add the patient and upload the records, and Full on
   // approval because the seal is theirs. Nothing else — a clinician, not a
   // user of the factory.
-  dentist:         '----WF------',
+  dentist:         '----WF-------',
   // The planning lead's letters are the planner's, to the letter. A lead who
   // could do something their team cannot is a lead whose work nobody else
   // can pick up; what the role adds is sight of every planner's queue, and
   // that is scope, not access.
-  planning_lead:   '----WR------',
-  planner:         '----WR------',
-  purchase:        '------R-F---',
-  inventory:       '------R-FR--',
+  planning_lead:   '----WR------W',
+  planner:         '----WR------R',
+  purchase:        '------R-F---R',
+  inventory:       '------R-FR--W',
   // Full across the four factory areas he answers for. Including quality:
   // decided 05-12-2026 by Gaurav Kudalkar, against the usual argument that
   // the inspector should be independent of the floor under delivery
   // pressure. The compensating control is R04 — every pass and every
   // rejection is a register row naming the inspector, so a head who passes
   // his own floor's work is doing it on the record.
-  factory_head:    '----RRFFFF--',
-  production_head: '----RRFRRR--',
-  operator:        '------W-R---',
-  quality:         '------RFRR--',
-  dispatch:        '----R-RRRF--',
-  logistics:       '----R-R--F--',
-  accounts:        '-R--R----RF-',
-  support:         '-R--R------F',
+  factory_head:    '----RRFFFF--W',
+  production_head: '----RRFRRR--W',
+  operator:        '------W-R---R',
+  quality:         '------RFRR--W',
+  dispatch:        '----R-RRRF--W',
+  logistics:       '----R-R--F--W',
+  accounts:        '-R--R----RF-W',
+  support:         '-R--R------FR',
 };
 
 const LETTER = { F: ACCESS.FULL, W: ACCESS.WRITE, R: ACCESS.READ, '-': ACCESS.NONE };
@@ -445,6 +473,86 @@ export const ACCESS_GRID = Object.fromEntries(
     Object.fromEntries(AREAS.map((area, i) => [area, LETTER[row[i]]])),
   ]),
 );
+
+/**
+ * Who owns each master list.
+ *
+ * Gaurav, 07-12-2026: "I want admin or super admin to have complete control
+ * over the masters." They do — both rows hold the masters area Full, and
+ * nothing below takes that away. What this table adds is the day-to-day
+ * owner: the person who *knows* the fact and is expected to keep it right.
+ *
+ * Two things decided it. Where a master decides **money**, Management has the
+ * say even if somebody else keeps the list — which is why Quality names the
+ * remake causes but does not decide which of them a partner pays for. That
+ * say is an `approved_by`, not a write letter: Management reads everything in
+ * this portal and presses nothing, and their power is in the lifecycle's own
+ * `by` lists, exactly as it is for a discount. A test holds that row to
+ * nothing but R, and giving them a letter here to express ownership would
+ * have broken it for the sake of a word.
+ *
+ * Where a master decides **who can see what**, it is Admin's alone, which is
+ * why the hostname-to-brand map is not Marketing's even though it is about
+ * branding.
+ *
+ * `owners` is who may write it. Admin and Super Admin are deliberately left
+ * out of every row: their Full letter already covers all of it, and repeating
+ * them twenty times would mean a new master could be added and quietly not
+ * be theirs.
+ */
+export const MASTERS = {
+  // Commercial
+  products:            { name: 'Products',             owners: ['accounts'] },
+  price_lists:         { name: 'Price lists',          owners: ['accounts'], approved_by: ['management'] },
+  tax_rates:           { name: 'Tax rates and HSN',    owners: ['accounts'] },
+  countries:           { name: 'Countries and currencies', owners: ['accounts'], fixed: ['residency'] },
+  credit_limits:       { name: 'Credit limits',        owners: ['accounts'], approved_by: ['management'] },
+  cancellation_terms:  { name: 'Cancellation terms',   owners: ['accounts'], approved_by: ['management'] },
+  branding_charges:    { name: 'Branding charges',     owners: ['accounts'], approved_by: ['management'] },
+  discount_limit:      { name: 'Discount limit',       owners: [], approved_by: ['management'] },
+  // Demand
+  offers:              { name: 'Offers',               owners: ['marketing'] },
+  lead_sources:        { name: 'Lead sources',         owners: ['marketing'] },
+  lost_lead_reasons:   { name: 'Lost lead reasons',    owners: ['sales_program_head'] },
+  business_types:      { name: 'Business types',       owners: ['sales_program_head'] },
+  territories:         { name: 'Territories',          owners: ['sales_program_head'] },
+  // Clinical
+  treatment_packages:  { name: 'Treatment packages',   owners: ['planning_lead'] },
+  prescription_terms:  { name: 'Prescription vocabulary', owners: ['planning_lead'] },
+  rejection_reasons:   { name: 'Plan rejection reasons', owners: ['planning_lead'] },
+  // Factory
+  packaging:           { name: 'Packaging and box levels', owners: ['factory_head', 'production_head'] },
+  materials:           { name: 'Materials',            owners: ['factory_head', 'inventory'] },
+  machines:            { name: 'Machines',             owners: ['factory_head', 'production_head'] },
+  remake_reasons:      { name: 'Remake reasons',       owners: ['quality'], money_by: ['management'] },
+  quality_reasons:     { name: 'Quality reject reasons', owners: ['quality'] },
+  // Out the door
+  couriers:            { name: 'Couriers and pin codes', owners: ['dispatch', 'logistics'] },
+  // Administration — Admin's alone, because each decides who sees what.
+  document_types:      { name: 'Document types',      owners: [] },
+  holidays:            { name: 'Holidays and working days', owners: [] },
+  hostname_brands:     { name: 'Hostname to brand',   owners: [] },
+  file_kinds:          { name: 'File kinds and caps', owners: [] },
+};
+
+export const MASTER_KEYS = Object.keys(MASTERS);
+
+/** Admin and Super Admin hold every master; everyone else holds their own. */
+export const MASTER_FULL = ['admin', 'super_admin'];
+
+/**
+ * May this role change this master?
+ *
+ * Admin and Super Admin: always. An owner: their own. Anybody else: no, and
+ * the screen says whose it is rather than only refusing — a person who is
+ * told "Accounts keep this one" goes to Accounts, and a person told only
+ * "not allowed" comes back to us.
+ */
+export const mayWriteMaster = (role, key) =>
+  MASTER_FULL.includes(role) || Boolean(MASTERS[key]?.owners?.includes(role));
+
+/** Whose list is it, for the sentence beside a disabled control. */
+export const masterOwners = (key) => MASTERS[key]?.owners ?? [];
 
 // ---------------------------------------------------------------------------
 // 3. Reserved permissions
@@ -1093,29 +1201,68 @@ export const LIFECYCLES = {
     ],
   },
 
+  // An offer: Marketing writes it, Management lets it out.
+  //
+  // It went draft → live in one move until 07-12-2026, when Gaurav said:
+  // "marketing is putting any kind of offer, na, that offer has to be
+  // approved as well by management." He is right, and the reason is the size
+  // of the thing: an offer is a discount given to everybody at once, with no
+  // ceiling on it, while Namrata asking 8% off one order needs Management's
+  // word. The small concession was guarded and the large one was not.
+  //
+  // So `submitted` sits between them, and it is the same shape as the
+  // discount request beside it — Management holds **read** on sales and makes
+  // the move through `authorizeMove`, because Management reads everything in
+  // this portal and presses nothing. A decline sends it back to draft with a
+  // reason, so Marketing can fix it rather than start again.
   offer: {
     start: 'draft',
-    states: ['draft', 'live', 'ended'],
+    states: ['draft', 'submitted', 'live', 'ended'],
     moves: [
-      // Running one is Marketing's, from 07-12-2026: "Marketing has its own
-      // login." It was the program head's for a day, because there was no
-      // Marketing login to give it to.
-      { from: ['draft'], to: 'live', by: ['marketing'], needs: ['offer_is_sound'] },
+      // Marketing finishes it and sends it up. Soundness is checked here, at
+      // the moment it leaves their hands, rather than only at the end: an
+      // offer that cannot go live should not reach Management's queue.
+      { from: ['draft'], to: 'submitted', by: ['marketing'], needs: ['offer_is_sound'] },
+      // Management's word. Running one is Marketing's work, from 07-12-2026:
+      // "Marketing has its own login." It was the program head's for a day,
+      // because there was no Marketing login to give it to.
+      { from: ['submitted'], to: 'live', by: ['management', 'super_admin'], needs: ['offer_is_sound'] },
+      // Sent back, with the reason Marketing needs in order to fix it.
+      { from: ['submitted'], to: 'draft', by: ['management', 'super_admin'], needs: ['reason_given'] },
       // Stopping one early is Marketing's too — and the program head's, who
       // owns the commercial side and should not have to find somebody to
       // turn a running discount off. Everything else about an offer stays
       // with the people who made it.
       { from: ['live'], to: 'ended', by: ['marketing', 'sales_program_head'], needs: ['reason_given'] },
-      { from: ['draft'], to: 'ended', by: ['marketing', 'sales_program_head', 'sales_head'], needs: ['reason_given'] },
+      { from: ['draft', 'submitted'], to: 'ended', by: ['marketing', 'sales_program_head', 'sales_head'], needs: ['reason_given'] },
     ],
   },
 
+  // A price list: Accounts write it, Management let it out.
+  //
+  // Same change as the offer above, same day, same reason. Gaurav: "that has
+  // to be there." A price list is every rate every partner is charged, so one
+  // person moving it to live on their own was the largest unguarded act in
+  // the portal — and until today that person was Admin, who does not set
+  // prices and should not be the one deciding a rate is right.
+  //
+  // A live list is never edited: a new one is drafted and supersedes it, so
+  // an invoice raised last month still reconciles against the list it was
+  // raised from. That is what `superseded` is for.
   price_list: {
     start: 'draft',
-    states: ['draft', 'live', 'superseded'],
+    states: ['draft', 'submitted', 'live', 'superseded'],
     moves: [
-      { from: ['draft'], to: 'live', by: ['admin'], needs: ['has_rates'] },
-      { from: ['live'], to: 'superseded', by: ['admin'], needs: ['reason_given'] },
+      // Accounts propose. Admin is named beside them because in phase 1 there
+      // is no Accounts login, exactly as the Production Head stands in for
+      // the operator on the floor; the name leaves when the login arrives.
+      { from: ['draft'], to: 'submitted', by: ['accounts', 'admin'], needs: ['has_rates'] },
+      { from: ['submitted'], to: 'live', by: ['management', 'super_admin'], needs: ['has_rates'] },
+      { from: ['submitted'], to: 'draft', by: ['management', 'super_admin'], needs: ['reason_given'] },
+      // Retiring a live list is not a price decision — the new list replacing
+      // it has already been past Management — so it stays with the people who
+      // keep the lists.
+      { from: ['live'], to: 'superseded', by: ['accounts', 'admin'], needs: ['reason_given'] },
     ],
   },
 
@@ -1465,6 +1612,278 @@ export const BRANDING_PRODUCTS = {
 
 /** The box types nobody has measured yet. Empty when Manthan has been round. */
 export const UNMEASURED = PACKAGING_TYPES.filter((k) => !PACKAGING[k].cm);
+
+/**
+ * The HSN and SAC code for every product, and the GST rate that goes with it.
+ *
+ * Written in on 07-12-2026 at Gaurav's instruction — "write those proper
+ * e-invoicing items in the portal, then we'll show to the CA, get it
+ * confirmed, and then only we'll go live" — and every row is therefore marked
+ * `ca: false`. **Not one of these numbers is confirmed.** They are my reading
+ * of the schedules, I am not a tax adviser, and a GST rate applied wrongly
+ * does not fail loudly: it mis-bills every invoice, quietly, correctly
+ * formatted, for as long as nobody checks.
+ *
+ * Until today the portal had no codes at all and a bare `tax_rate = 18`
+ * default parameter in pricing.js. Both halves of that were wrong. An invoice
+ * must carry an HSN or SAC code whether or not e-invoicing is switched on;
+ * and 18% is almost certainly wrong for the aligners themselves, which is the
+ * line that matters most because it is nearly all of the revenue.
+ *
+ * The one to put in front of the CA first: **aligners**. Orthodontic and
+ * dental appliances sit under heading 9021, and 9021 is a concessional
+ * heading — the rate there is well below 18%. If that is right, the portal
+ * has been quoting aligners with roughly thirteen points of tax too much. I
+ * have written 5% below because that is my reading, and marked it unconfirmed
+ * like the rest; it is the single number on this list worth an hour of the
+ * CA's time.
+ *
+ * `rate` is the whole-number GST percentage. `kind` is 'hsn' for goods and
+ * 'sac' for services, because an invoice line names one or the other and not
+ * both. `ca` turns true only when a human who is a tax adviser has said so,
+ * one row at a time.
+ */
+export const TAX_CODES = {
+  // Goods.
+  aligner:            { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'orthodontic appliance — 9021 is a concessional heading, so 18% is probably too high. Confirm this one first: it is nearly all of the revenue' },
+  refinement:         { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'more aligners, same heading as the aligner' },
+  replacement_tray:   { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'one aligner, same heading' },
+  retainer:           { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'an appliance, same heading' },
+  starter_kit:        { kind: 'hsn', code: '9021', rate: 18, proposed_rate: 5,  ca: false, note: 'if the kit is mostly appliances; a mixed kit may need splitting' },
+  scanner:            { kind: 'hsn', code: '9018', rate: 18, proposed_rate: 18, ca: false, note: 'dental instrument — a different heading from the aligner, same rate as far as I can tell' },
+  // Services.
+  treatment_plan:     { kind: 'sac', code: '998313', rate: 18, proposed_rate: 18, ca: false, note: 'planning — a service even though it produces a clinical document' },
+  plan_revision:      { kind: 'sac', code: '998313', rate: 18, proposed_rate: 18, ca: false, note: 'same service as the plan' },
+  express_production: { kind: 'sac', code: '998898', rate: 18, proposed_rate: 18, ca: false, note: 'a charge for speed, not for goods' },
+  training:           { kind: 'sac', code: '999293', rate: 18, proposed_rate: 18, ca: false, note: "training of the partner's people" },
+  freight:            { kind: 'sac', code: '996511', rate: 18, proposed_rate: 18, ca: false, note: 'goods transport; the rate can follow the principal supply where it is bundled' },
+};
+
+/**
+ * The rows where my reading differs from what the portal bills today.
+ *
+ * This is the list to put in front of the CA, and the reason `rate` and
+ * `proposed_rate` are two fields rather than one. `rate` is what the portal
+ * charges right now and is unchanged by any of this — moving live arithmetic
+ * onto an unconfirmed number of mine is exactly the mistake that mis-bills
+ * every invoice. `proposed_rate` is what I think it should be. When the CA
+ * confirms a row, its `rate` becomes its `proposed_rate` and `ca` becomes
+ * true, one row at a time, and the tests that assert today's figures will
+ * fail loudly and have to be updated deliberately.
+ */
+export const TAX_DISPUTED = Object.entries(TAX_CODES)
+  .filter(([, t]) => t.rate !== t.proposed_rate)
+  .map(([k]) => k);
+
+export const DEFAULT_TAX_RATE = 18;
+
+/** The tax rate to bill this product at. */
+export const taxRateFor = (product) => TAX_CODES[product]?.rate ?? DEFAULT_TAX_RATE;
+
+/** The HSN or SAC code an invoice line must carry. */
+export const taxCodeFor = (product) => TAX_CODES[product]?.code ?? null;
+
+/**
+ * Every product whose code or rate the CA has not yet confirmed.
+ *
+ * Empty is the condition for going live. While it is not empty, the invoice
+ * screen says so above the figures, in the same spirit as `UNPRICED_PAISE`:
+ * a number that looks decided is more dangerous than a number that is
+ * obviously missing.
+ */
+export const TAX_UNCONFIRMED = Object.keys(TAX_CODES).filter((k) => !TAX_CODES[k].ca);
+
+/** A product the portal sells but has no tax code for at all. */
+export const TAX_MISSING = Object.keys(PRODUCTS).filter((k) => !TAX_CODES[k]);
+
+/**
+ * Which products may be put on an invoice today.
+ *
+ * Gaurav, 07-12-2026: "the items which we are going to invoice, can we have a
+ * toggle bar so that we can enable or disable them?" Yes — and the switch has
+ * to be data rather than a line of code, because the whole point is to turn
+ * something off on a Tuesday afternoon without waiting for a deployment.
+ *
+ * So: the row below is what the portal ships with, and Accounts or Admin can
+ * override any of it from the products master. `sellableProducts` folds the
+ * two together, and nothing else in the portal is allowed to decide this on
+ * its own.
+ *
+ * Three things the toggle deliberately does **not** do, because each would be
+ * a quiet way to lose money or rewrite history:
+ *
+ * - It does not touch an invoice that already exists. A line raised last week
+ *   stays exactly as it was raised, with the rate and code of that day.
+ * - It does not cancel work in flight. A case already released keeps the
+ *   product it was released against.
+ * - It cannot turn off the aligner itself. That is the business; a toggle
+ *   able to switch it off is a toggle somebody switches off by accident at
+ *   five o'clock, and then no partner can order anything.
+ */
+export const ALWAYS_SELLABLE = ['aligner'];
+
+export const PRODUCTS_SELLABLE = {
+  aligner:            true,
+  treatment_plan:     true,
+  plan_revision:      true,
+  refinement:         true,
+  replacement_tray:   true,
+  retainer:           true,
+  express_production: true,
+  freight:            true,
+  starter_kit:        true,
+  // Off at the start: the scanner only ever goes out as the Christmas
+  // offer's free item, and until somebody prices it as a thing we sell, an
+  // enabled line with no price is a line waiting to be billed at one rupee.
+  scanner:            false,
+  training:           true,
+};
+
+/**
+ * May this product be put on an invoice?
+ *
+ * `overrides` is what the products master holds — `{ scanner: true }` and so
+ * on. Pass it from the row; leave it out and the shipped default answers.
+ */
+export const isSellable = (product, overrides = {}) => {
+  if (ALWAYS_SELLABLE.includes(product)) return true;
+  if (!PRODUCTS[product]) return false;
+  return overrides[product] ?? PRODUCTS_SELLABLE[product] ?? false;
+};
+
+/** Everything that may be invoiced today, in the order the master lists it. */
+export const sellableProducts = (overrides = {}) =>
+  Object.keys(PRODUCTS).filter((k) => isSellable(k, overrides));
+
+/** May this role flip one of those switches? */
+export const mayToggleProduct = (role) => mayWriteMaster(role, 'products');
+
+// ---------------------------------------------------------------------------
+// 6b. Why a tray was remade, what a cancellation costs, and whose country
+// ---------------------------------------------------------------------------
+// Added 07-12-2026, while writing the fifty demo cases (docs/FIFTY-CASES.md).
+// Three of those cases could not be written at all, because the portal had
+// nowhere to record the answer — and in each one the missing answer is the one
+// that gets argued about on a telephone call weeks later.
+
+/**
+ * Why a tray was remade, and who pays for it.
+ *
+ * The set lifecycle already brings a rejected tray round to `printed` again,
+ * which answers *how often* we remake. It does not answer *whose fault* or
+ * *who pays*, and those are the two things a remake is actually about.
+ *
+ * Every lab that publishes a remake policy publishes exactly this table —
+ * a cause, a side, and whether the customer is charged. Keeping it as a
+ * master rather than a free-text reason means the money follows the cause
+ * automatically, and that "how much did our own faults cost us last quarter"
+ * is a question with an answer.
+ *
+ * `draws_credit` is the whole point: a lab fault must not take a tray out of
+ * the partner's block. A dentist's change of mind must.
+ */
+export const REMAKE_REASONS = {
+  // Ours.
+  print_defect:      { side: 'lab',     draws_credit: false },
+  trim_error:        { side: 'lab',     draws_credit: false },
+  wrong_stage:       { side: 'lab',     draws_credit: false },
+  material_fault:    { side: 'lab',     draws_credit: false },
+  failed_check:      { side: 'lab',     draws_credit: false },
+  // The clinic's.
+  prescription_change: { side: 'dentist', draws_credit: true },
+  rescan_required:     { side: 'dentist', draws_credit: true },
+  // The patient's.
+  tray_lost:         { side: 'patient', draws_credit: true },
+  tray_damaged:      { side: 'patient', draws_credit: true },
+  // Nobody's, and not the partner's to pay for: the courier's, and it goes
+  // to a claim rather than onto a bill.
+  lost_in_transit:   { side: 'transit', draws_credit: false },
+  damaged_in_transit:{ side: 'transit', draws_credit: false },
+};
+
+export const REMAKE_REASON_KEYS = Object.keys(REMAKE_REASONS);
+export const REMAKE_SIDES = ['lab', 'dentist', 'patient', 'transit'];
+
+/** Does this remake reason take a tray out of the partner's block? */
+export const remakeDrawsCredit = (reason) =>
+  REMAKE_REASONS[reason]?.draws_credit ?? true;
+
+/**
+ * What a cancellation costs, by how far the case had got.
+ *
+ * Gaurav's standing policy is that we always win and never lose, and the
+ * international norm says the same thing more precisely: produced stages are
+ * billable, unproduced ones are not. A partner who cancels before anything is
+ * printed owes nothing; one who cancels with half the trays in a box owes for
+ * the half that exists.
+ *
+ * Held here so that the figure is the same for every partner, and so that the
+ * screen can show it **before** the cancellation is confirmed. A cancellation
+ * whose cost appears afterwards is a dispute, not a decision.
+ *
+ * `billable` is what is charged; `planning_fee` covers the planner's work,
+ * which is real even when no tray was ever printed.
+ */
+export const CANCELLATION_TERMS = {
+  // Nothing has been done. Nothing is owed.
+  draft:          { billable: 'none',            planning_fee: false },
+  records_ready:  { billable: 'none',            planning_fee: false },
+  // A planner has built a treatment. That work happened.
+  in_planning:    { billable: 'none',            planning_fee: true },
+  plan_sent:      { billable: 'none',            planning_fee: true },
+  approved:       { billable: 'none',            planning_fee: true },
+  // The factory has it. Trays that exist are billable; the rest are not.
+  released:       { billable: 'produced_stages', planning_fee: true },
+  in_production:  { billable: 'produced_stages', planning_fee: true },
+  // It has left the building. There is nothing left to cancel.
+  dispatched:     { billable: 'whole_case',      planning_fee: true },
+};
+
+/**
+ * Where a partner is, and in what money they are billed.
+ *
+ * An OEM partner outside India is ordinary in this trade, and two things must
+ * not be confused when one appears:
+ *
+ * - their **commercial** records can be in their own currency, held as an
+ *   integer in that currency's smallest unit, exactly as paise are held;
+ * - their patients' **clinical** records stay in an Indian region regardless,
+ *   because that obligation is ours under the DPDP Act and does not move with
+ *   the partner.
+ *
+ * `residency` says so on every row, so that nobody reads an overseas partner
+ * as permission to put scans elsewhere.
+ */
+export const COUNTRIES = {
+  IN: { name: 'India',                currency: 'INR', unit: 'paise',  symbol: '₹',  residency: 'india' },
+  AE: { name: 'United Arab Emirates', currency: 'AED', unit: 'fils',   symbol: 'AED', residency: 'india' },
+  GB: { name: 'United Kingdom',       currency: 'GBP', unit: 'pence',  symbol: '£',  residency: 'india' },
+  US: { name: 'United States',        currency: 'USD', unit: 'cents',  symbol: '$',  residency: 'india' },
+  SG: { name: 'Singapore',            currency: 'SGD', unit: 'cents',  symbol: 'S$', residency: 'india' },
+  AU: { name: 'Australia',            currency: 'AUD', unit: 'cents',  symbol: 'A$', residency: 'india' },
+};
+
+export const COUNTRY_CODES = Object.keys(COUNTRIES);
+export const HOME_COUNTRY = 'IN';
+
+/** Is this partner billed in something other than rupees? */
+export const isExport = (country) => Boolean(country) && country !== HOME_COUNTRY;
+
+/**
+ * In whose capacity a consent was given.
+ *
+ * The patient record already carries the guardian's name, relationship and
+ * contact, which is right while the patient is a minor and wrong the day
+ * they are not. A consent held as fields on the patient cannot record that a
+ * sixteen-year-old turned eighteen halfway through treatment: overwriting the
+ * guardian loses who consented to what was already done, and leaving them
+ * means the case carries a consent that belongs to nobody.
+ *
+ * So consent becomes a row with a capacity and a date, and the guardian's row
+ * stays as history beside the patient's own.
+ */
+export const CONSENT_CAPACITIES = ['guardian', 'self'];
+export const ADULT_AGE = 18;
 
 export const FILE_KINDS = {
   record: {

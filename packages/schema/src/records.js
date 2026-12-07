@@ -861,10 +861,12 @@ export const Payment = model('Payment', 'payments', {
 ]);
 
 export const PriceList = model('PriceList', 'price_lists', {
-  state: { type: String, enum: ['draft', 'live', 'superseded'], default: 'draft', index: true },
-  state_changed_at: { type: Date, default: Date.now },
-  state_changed_by: { type: String },
-  state_reason: { type: String, default: null },
+  // `softState`, like every other record. These four lines were written out
+  // by hand here with the states listed literally, which is the one thing
+  // `softState` exists to prevent: adding `submitted` to the lifecycle on
+  // 07-12-2026 left mongoose refusing the state the spine had just allowed,
+  // and the route answered 500 to a move it was entitled to make.
+  ...softState('price_list'),
   name: { type: String, required: true },
   // Which way of trading this list prices. Constrained as of 06-12-2026:
   // it was a free string, and when `channel_partner` became `distributor`
@@ -886,6 +888,12 @@ export const PriceList = model('PriceList', 'price_lists', {
   in_force_from: { type: Date, required: true, index: true },
   rates: { type: [Schema.Types.Mixed], default: [] },
   acknowledged_by: { type: [String], default: [] },
+  // Who finished it and sent it up, and who let it out. Two fields rather
+  // than one from 07-12-2026, when a price list stopped going from draft to
+  // live in a single move: the person who proposes a rate and the person who
+  // approves it are different people, and an approval that cannot name both
+  // is not evidence of anything.
+  submitted_by: { type: String, default: null },
   approved_by: { type: String, default: null },
   // Named on the list it replaced, so an old invoice can always be traced to
   // the list that was in force when it was raised.
@@ -917,6 +925,27 @@ export const Offer = model('Offer', 'offers', {
   // paise in the same column is a fault waiting for a quiet afternoon.
   percent: { type: Number, default: null },
   off_paise: paise(),
+  // A bundle: a fixed price for a fixed number of aligners, rather than a
+  // rate per unit off the list. Gaurav's Christmas offer, 07-12-2026 — "buy
+  // 300 aligners for ₹1,75,000 plus get a 3D scanner free". The quantity is
+  // exact, not a floor: one bundle is one order and one gift, which is also
+  // the only reading under which "a scanner free" has an obvious meaning.
+  bundle_quantity: { type: Number, default: null },
+  // Zero when this is not a bundle, the same way `off_paise` is zero when
+  // the offer is a percentage: money in this portal is a whole number of
+  // paise and null is not one.
+  bundle_paise: paise(),
+  // What comes free with it, and how many we hold. The gift is a real thing
+  // in a store: aligners we print, a scanner we do not. When the last one is
+  // promised the offer closes itself — decided by Gaurav the same day, asked
+  // outright: "offer should close when this scanner runs out."
+  //
+  // How many have gone is never stored. It is counted from the invoice lines
+  // that name this offer, which is the rule this portal holds everywhere: a
+  // second copy of a count is a count that can drift from the rows it
+  // describes.
+  gift_item: { type: String, default: null },
+  gift_held: { type: Number, default: null },
   runs_from: { type: Date, required: true, index: true },
   // Required, deliberately. An offer with no end runs for ever, and the one
   // thing everybody forgets is to turn a discount off.

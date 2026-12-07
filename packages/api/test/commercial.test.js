@@ -95,19 +95,54 @@ const seed = () => portal({
 
 // --- price lists ----------------------------------------------------------
 
-test('a price list is drafted by Accounts and made live by Admin', async () => {
+test('a price list is drafted by Accounts and made live by Management', async () => {
+  // Rewritten 07-12-2026. It used to be one move, made by Admin: a draft went
+  // straight to live, which meant every rate every partner is charged could
+  // be changed by one person who does not set prices. Gaurav, asked whether a
+  // price list needs Management's word the way a discount does: "that has to
+  // be there."
   const { app } = seed();
+
+  // Nobody reaches live from draft any more, not even Management: the list
+  // has to be sent up first, so that there is a moment where somebody said
+  // "this is finished" and a record of who.
+  const skip = await call(app, 'POST', '/api/price-lists/pl-draft/live', { as: 'management' });
+  assert.equal(skip.status, 409, JSON.stringify(skip.body));
+
+  const sent = await call(app, 'POST', '/api/price-lists/pl-draft/submit', { as: 'accounts' });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.state, 'submitted');
+
+  // Accounts wrote it; Accounts cannot wave it through.
   const byAccounts = await call(app, 'POST', '/api/price-lists/pl-draft/live', { as: 'accounts' });
   assert.equal(byAccounts.status, 403);
 
-  const byAdmin = await call(app, 'POST', '/api/price-lists/pl-draft/live', { as: 'admin' });
-  assert.equal(byAdmin.status, 200);
-  assert.equal(byAdmin.body.state, 'live');
+  const byManagement = await call(app, 'POST', '/api/price-lists/pl-draft/live', { as: 'management' });
+  assert.equal(byManagement.status, 200, JSON.stringify(byManagement.body));
+  assert.equal(byManagement.body.state, 'live');
+});
+
+test('Management can send a price list back, and the reason is compulsory', async () => {
+  const { app } = seed();
+  await call(app, 'POST', '/api/price-lists/pl-draft/submit', { as: 'accounts' });
+
+  const silent = await call(app, 'POST', '/api/price-lists/pl-draft/send-back', {
+    as: 'management', body: {},
+  });
+  assert.equal(silent.status, 400, 'a decline with no sentence is not a decline');
+
+  const back = await call(app, 'POST', '/api/price-lists/pl-draft/send-back', {
+    as: 'management',
+    body: { reason: 'the retainer rate is below what the lab charges us' },
+  });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.equal(back.body.state, 'draft', 'back to Accounts to fix, not thrown away');
 });
 
 test('making a list live supersedes the one it replaces, in the same step', async () => {
   const { app, store } = seed();
-  const { body } = await call(app, 'POST', '/api/price-lists/pl-draft/live', { as: 'admin' });
+  await call(app, 'POST', '/api/price-lists/pl-draft/submit', { as: 'accounts' });
+  const { body } = await call(app, 'POST', '/api/price-lists/pl-draft/live', { as: 'management' });
   assert.equal(body.superseded, 1);
 
   const old = store._data.price_lists.find((p) => p._id === 'pl-live');
@@ -128,8 +163,9 @@ test('making one OEM box way live leaves the other two alone', async () => {
   // book going dark, with nothing on any screen to say why, and every sale
   // to those partners refused with "there is no live price list".
   const { app, store } = seed();
-  const { status, body } = await call(app, 'POST', '/api/price-lists/pl-oem-printed-next/live', { as: 'admin' });
-  assert.equal(status, 200);
+  await call(app, 'POST', '/api/price-lists/pl-oem-printed-next/submit', { as: 'accounts' });
+  const { status, body } = await call(app, 'POST', '/api/price-lists/pl-oem-printed-next/live', { as: 'management' });
+  assert.equal(status, 200, JSON.stringify(body));
   assert.equal(body.superseded, 1, 'only the printed list it replaces');
 
   const byId = (id) => store._data.price_lists.find((p) => p._id === id);
@@ -173,11 +209,18 @@ test('an OEM price list has to name its box way, and a distributor one must not'
   assert.equal(ok.body.box_level, 'printed');
 });
 
-test('an empty price list cannot go live', async () => {
+test('an empty price list cannot even be sent up', async () => {
+  // The guard moved forward with the approval step, and that is the right
+  // place for it: a list that cannot go live should not reach Management's
+  // queue at all. Asking somebody to approve something the portal will then
+  // refuse is how an approval queue stops being read.
   const { app } = seed();
-  const { status, body } = await call(app, 'POST', '/api/price-lists/pl-empty/live', { as: 'admin' });
-  assert.equal(status, 409);
-  assert.match(body.error, /no rates/);
+  const sent = await call(app, 'POST', '/api/price-lists/pl-empty/submit', { as: 'accounts' });
+  assert.equal(sent.status, 409);
+  assert.match(sent.body.error, /no rates/);
+
+  const live = await call(app, 'POST', '/api/price-lists/pl-empty/live', { as: 'management' });
+  assert.equal(live.status, 409);
 });
 
 test('rupees typed by a person become paise once, at the edge', async () => {
@@ -856,19 +899,33 @@ test('a sales member may draft an offer and only Marketing may run one', async (
   assert.match(made.body.ref, /^OF-2026-\d{3}$/);
   assert.equal(made.body.state, 'draft');
 
-  // A live offer discounts every sale it covers, which has one owner.
+  // Sending it up is Marketing's, and theirs alone.
   for (const who of ['salesMember', 'salesHead', 'programHead', 'accounts']) {
     const no = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-      as: who, body: { to: 'live' },
+      as: who, body: { to: 'submitted' },
     });
     assert.ok(no.status === 403 || no.status === 404, `${who} got ${no.status}`);
   }
 
+  const sent = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'marketing', body: { to: 'submitted' },
+  });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.state, 'submitted');
+
+  // And letting it out is Management's, since 07-12-2026 — not Marketing's
+  // own, because an offer is a discount given to everybody at once. Marketing
+  // approving their own offer would make the step a formality.
   const byMarketing = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
     as: 'marketing', body: { to: 'live' },
   });
-  assert.equal(byMarketing.status, 200, JSON.stringify(byMarketing.body));
-  assert.equal(byMarketing.body.state, 'live');
+  assert.equal(byMarketing.status, 403, JSON.stringify(byMarketing.body));
+
+  const byManagement = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'management', body: { to: 'live' },
+  });
+  assert.equal(byManagement.status, 200, JSON.stringify(byManagement.body));
+  assert.equal(byManagement.body.state, 'live');
 });
 
 test('the program head can still stop a running offer', async () => {
@@ -877,7 +934,10 @@ test('the program head can still stop a running offer', async () => {
   const { app } = seed();
   const made = await call(app, 'POST', '/api/offers', { as: 'marketing', body: OFFER });
   await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
-    as: 'marketing', body: { to: 'live' },
+    as: 'marketing', body: { to: 'submitted' },
+  });
+  await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
+    as: 'management', body: { to: 'live' },
   });
   const r = await call(app, 'POST', `/api/offers/${made.body.ref}/state`, {
     as: 'programHead',

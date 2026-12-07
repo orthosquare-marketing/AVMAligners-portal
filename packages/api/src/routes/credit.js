@@ -244,12 +244,42 @@ export function creditRoutes() {
    * (`credited`, `written_off`) moves aligners and no money, so it raises
    * nothing and needs a reason instead.
    */
-  r.post('/',
-    authorize('money', 'create'),
-    validate(newRow),
-    async (req, res, next) => {
+  /**
+   * The one place a block is priced and billed, with two doors into it.
+   *
+   * Accounts comes in through `POST /` and may name a rate that was agreed
+   * with the partner. A channel partner comes in through `POST /order` and
+   * may not — their order is priced by the list and whatever offer is
+   * running, and the invoice raises itself.
+   *
+   * Gaurav, 07-12-2026: "there will be automatic orders and manual orders.
+   * When there is a discount or something, human intervention is needed and
+   * Accounts will raise the invoice. Otherwise the invoice will automatically
+   * get generated." Two doors and one room: the alternative is a second copy
+   * of the pricing, and the day they disagree is the day a partner is billed
+   * twice differently for the same thing.
+   */
+  const sellABlock = async (req, res, next) => {
       try {
         const { kind, aligners, reason } = req.body;
+
+        // A partner ordering for themselves: their own account, aligners
+        // bought and nothing else, and no rate of their own choosing.
+        if (req.ordering) {
+          if (kind !== 'purchased') {
+            return res.status(403).json({
+              code: 'NOT_YOURS',
+              error: 'An account can order aligners. Corrections to a block are ours to make.',
+            });
+          }
+          if (req.body.rate_rupees !== undefined) {
+            return res.status(403).json({
+              code: 'NOT_YOURS',
+              error: 'An order is priced by the list and whatever offer is running. '
+                + 'A rate agreed with us is put on by Accounts.',
+            });
+          }
+        }
 
         if (NEEDS_REASON.includes(kind) && !reason) {
           return res.status(400).json({
@@ -348,7 +378,21 @@ export function creditRoutes() {
           // Gaurav, 06-12-2026: "then that discount can be automatically
           // added". Automatic means nobody has to remember, which means it
           // has to be read here rather than typed on a form.
-          const { rows: offers } = await req.db.find('offers', { state: 'live' }, { limit: 200 });
+          const { rows: liveOffers } = await req.db.find('offers', { state: 'live' }, { limit: 200 });
+
+          // How many free items each offer has left.
+          //
+          // Counted from the invoice lines that name the offer, never kept
+          // on the offer itself: a stored count is a second copy that drifts
+          // from the rows it describes, and this one would drift towards
+          // promising a scanner that is not in the store.
+          const offers = [];
+          for (const o of liveOffers) {
+            if (!o.gift_item) { offers.push(o); continue; }
+            const { rows: used } = await req.db.find(
+              'invoice_lines', { offer_ref: o.ref }, { limit: 1000 });
+            offers.push({ ...o, gifts_left: (o.gift_held ?? 0) - used.length });
+          }
 
           // And an approval, where this rate is deeper than the programme
           // head may give alone. Read the same way and for the same reason:
@@ -388,8 +432,31 @@ export function creditRoutes() {
 
           // Once, and only once. Spending it after the invoice exists means
           // an approval is never burnt by a sale that then failed to bill.
-          if (approval && priced.source === 'negotiated') {
+          if (approval && String(priced.source).includes('negotiated')) {
             await spendApproval(req, approval, billed.invoice.ref);
+          }
+
+          // The last scanner. Gaurav, asked outright what should happen when
+          // they run out: "offer should close when this scanner runs out."
+          //
+          // Closed here, by the sale that promised the last one, rather than
+          // by a timer that would leave a window in which two partners are
+          // both promised the same scanner.
+          if (priced.offer?.ref && priced.offer.gift_item) {
+            const used = offers.find((o) => o.ref === priced.offer.ref);
+            if (used && (used.gifts_left ?? 0) <= 1) {
+              await req.db.update('offers', { ref: used.ref }, {
+                state: 'ended',
+                ended_reason: `The last ${used.gift_item} has been promised.`,
+                state_changed_at: new Date(),
+                state_changed_by: req.user.id,
+                updated_at: new Date(),
+                updated_by: req.user.id,
+              });
+              await req.audit('offer.ended', 'offer', used.ref, {
+                after: { reason: 'gifts_ran_out', gift_item: used.gift_item },
+              });
+            }
           }
         }
 
@@ -481,7 +548,34 @@ export function creditRoutes() {
             : undefined,
         });
       } catch (e) { next(e); }
-    });
+  };
+
+  // Door one: Accounts, who may name an agreed rate.
+  r.post('/', authorize('money', 'create'), validate(newRow), sellABlock);
+
+  /**
+   * Door two: the account itself, ordering.
+   *
+   * `authorize('money', 'read')` and then the rule, which is the same shape
+   * every state move in this portal uses: the area says you may be here, and
+   * what you may do is decided by who you are to this record. A partner
+   * holds Read on money — they can see their bills — and ordering is the one
+   * thing they may write, for their own account, at the portal's own price.
+   */
+  r.post('/order',
+    authorize('money', 'read'),
+    (req, res, next) => {
+      if (!req.user.partner_id) {
+        return res.status(403).json({
+          code: 'NOT_YOURS',
+          error: 'This is the ordering door, for an account ordering its own aligners.',
+        });
+      }
+      req.ordering = true;
+      next();
+    },
+    validate(newRow),
+    sellABlock);
 
   return r;
 }
