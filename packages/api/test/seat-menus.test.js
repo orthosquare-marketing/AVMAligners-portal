@@ -92,3 +92,57 @@ test('no seat is left with nothing to open', async () => {
     assert.ok(keys.length >= 2, `${who} has only ${keys.length} screen(s)`);
   }
 });
+
+// Does every route ask for the module its own screen is?
+//
+// Found 07-12-2026. The patients routes were guarded by `needsModule('M04')`
+// — the *dentists* module — so the patients screen's routes were gated on a
+// module about something else. It showed nothing at all while every role
+// holding one held the other, and surfaced only when the dentists list was
+// taken off the treating dentist's menu: a dentist could no longer admit a
+// patient, which is the thing they are most for.
+//
+// The damage was worse than the bug. It made the menu change look wrong, so
+// the menu change was reverted and a comment was written explaining why a
+// dentist must keep a screen listing one record — themselves. A wrong guard
+// that gets explained is harder to find than one that crashes.
+test('a router asks for the module of the screen it serves', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const { MODULE_COLLECTION } = await import('@avm/core');
+  const dir = new URL('../src/routes/', import.meta.url);
+
+  // Where one screen legitimately covers more than one collection, named
+  // one by one so that a new mismatch is still a failure. An unexplained
+  // exception list would make this test useless within a month.
+  const FINE = new Set([
+    // "Invoices and payments" is one screen over two collections.
+    'money.js: needsModule(M22) guards payments, but M22 is invoices',
+    // A statement is built by reading the invoices it summarises.
+    'money.js: needsModule(M23) guards invoices, but M23 is invoice_lines',
+    // A file hangs off a case and is authorised in that case's area, never
+    // in an area of its own. CLAUDE.md says so in as many words.
+    'files.js: needsModule(M10) guards files, but M10 is cases',
+    // Singular in the module table, plural as a collection. Same thing.
+    'credit.js: needsModule(M26) guards aligner_credits, but M26 is aligner_credit',
+    // "Stock and material lots" is one screen over two collections, and
+    // says so in its own name.
+    'stock.js: needsModule(M18) guards stock_items, but M18 is material_lots',
+  ]);
+
+  const wrong = [];
+  for (const file of await readdir(dir)) {
+    if (!file.endsWith('.js') || file === 'index.js') continue;
+    const src = await readFile(new URL(file, dir), 'utf8');
+    // Each `r.use(needsModule('Mxx'), withScope('things'))` says both which
+    // module guards it and which collection it serves. They must agree.
+    for (const m of src.matchAll(/needsModule\('(M\d+)'\),\s*withScope\('([a-z_]+)'\)/g)) {
+      const [, mod, collection] = m;
+      const serves = MODULE_COLLECTION[mod];
+      if (serves && serves !== collection) {
+        const said = `${file}: needsModule(${mod}) guards ${collection}, but ${mod} is ${serves}`;
+        if (!FINE.has(said)) wrong.push(said);
+      }
+    }
+  }
+  assert.deepEqual(wrong, []);
+});

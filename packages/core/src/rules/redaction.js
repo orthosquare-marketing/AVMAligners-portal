@@ -98,6 +98,10 @@ export const FIELD_CLASS = {
   plan_file_id: 'clinical',
 
   patient_name: 'patient',
+  // The face, held as narrowly as the name. It identifies the patient
+  // anywhere, which an intraoral photograph does not, so it goes no wider
+  // than the people already trusted with who they are.
+  face_file_id: 'patient',
   patient_age: 'patient',
   guardian_name: 'patient',
 

@@ -397,7 +397,16 @@ export function ageOn(dob, when = new Date()) {
 
 export function patientRoutes() {
   const r = Router();
-  r.use(needsModule('M04'), withScope('patients'));
+  // M27, the patients module — not M04, the dentists one.
+  //
+  // It asked for M04 until 07-12-2026, which meant the patients screen's
+  // routes were gated on a module about dentists. Nothing showed it while
+  // every role that held one held the other; it surfaced the moment the
+  // dentists list was taken off the treating dentist's menu, and a dentist
+  // could no longer admit a patient — the thing they are most for. That is
+  // what made this look, the first time, like the menu change being wrong,
+  // and the menu change was reverted instead of the guard being fixed.
+  r.use(needsModule('M27'), withScope('patients'));
 
   r.get('/', authorize('cases', 'read'), list({
     filterable: ['state'],

@@ -237,6 +237,79 @@ export function Plans({ me, opened, drill }) {
  * and the millimetres. Anything it does not recognise is shown as it was
  * stored, because a chart half-drawn is worse than one shown plainly.
  */
+/**
+ * The records the plan was built from, where the dentist is signing.
+ *
+ * Gaurav, 07-12-2026, on the approval screen: "there are no photographs, no
+ * references. There is simply an approval, and there is no way to check that
+ * approval against what kind of cases or records."
+ *
+ * Read-only on purpose. The uploader belongs on the case, where the dentist
+ * raises it; here they are checking, not adding, and a second upload control
+ * on the signing screen invites a record to be slipped in after the plan was
+ * made from the earlier ones.
+ *
+ * Photographs are shown rather than listed, because a filename tells a
+ * clinician nothing and the whole point of this block is that they look.
+ * Everything else — an OPG as a PDF, a scan, a video — is a line that opens.
+ */
+export function PlanRecords({ caseId }) {
+  const [rows, setRows] = useState(null);
+  const [failed, setFailed] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!caseId) { setRows([]); return undefined; }
+    get(`/files?case_id=${encodeURIComponent(caseId)}&limit=100`)
+      .then((r) => { if (alive) setRows((r.rows ?? []).filter((f) => f.state !== 'expired')); })
+      .catch((e) => { if (alive) setFailed(e.message); });
+    return () => { alive = false; };
+  }, [caseId]);
+
+  if (failed) return <p className="hint">{failed}</p>;
+  if (!rows) return null;
+
+  if (!rows.length) {
+    // Said plainly rather than left blank. A plan built from no records at
+    // all is a thing the dentist should notice before signing, not after.
+    return (
+      <div className="step mt">
+        <h3>{t('ui.theRecords')}</h3>
+        <p className="hint">{t('ui.noRecordsOnCase')}</p>
+      </div>
+    );
+  }
+
+  const pictures = rows.filter((f) => (f.content_type ?? '').startsWith('image/'));
+  const others = rows.filter((f) => !(f.content_type ?? '').startsWith('image/'));
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.theRecords')}</h3>
+      {pictures.length > 0 && (
+        <div className="shots">
+          {pictures.map((f) => (
+            <a key={f._id} href={fileObjectUrl(f._id)} target="_blank" rel="noreferrer">
+              <img src={fileObjectUrl(f._id)} alt={f.kind ?? t('ui.theRecords')} />
+            </a>
+          ))}
+        </div>
+      )}
+      {others.length > 0 && (
+        <ul className="plainlist">
+          {others.map((f) => (
+            <li key={f._id}>
+              <button type="button" className="link" onClick={() => downloadFile(f._id, f.name)}>
+                {f.name ?? f.kind}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function IprChart({ chart }) {
   if (!chart) return null;
   const rows = Array.isArray(chart) ? chart : (chart.cuts ?? chart.rows ?? null);
@@ -612,7 +685,10 @@ export function Approval({ me }) {
       <Table
         browse={browse}
         head={[
-          { label: 'Case', key: 'case_ref' }, { label: 'Version', num: true, key: 'version' },
+          { label: 'Case', key: 'case_ref' },
+          // Gaurav, 07-12-2026: "there is only case number, and we have no
+          // clue which patient that case is supposed to be."
+          { label: 'Patient' }, { label: 'Version', num: true, key: 'version' },
           { label: 'Trays' }, { label: 'Setup' },
           { label: 'Waiting since', key: 'state_changed_at' }, { label: 'Action' },
         ]}
@@ -620,6 +696,7 @@ export function Approval({ me }) {
         {rows?.map((p) => (
           <tr key={p._id}>
             <td className="ref">{p.case_ref ?? '—'}</td>
+            <td><Parent of={p.patient} /></td>
             <td className="num">{p.version ?? 1}</td>
             <td className="num">{counts(p)}</td>
             <td>{p.plan_file_id ? t("ui.onRecord") : <span className="muted">{t("ui.notYet")}</span>}</td>
@@ -663,6 +740,7 @@ export function Approval({ me }) {
         {approved.rows?.map((p) => (
           <tr key={p._id}>
             <td className="ref">{p.case_ref ?? '—'}</td>
+            <td><Parent of={p.patient} /></td>
             <td className="num">{p.version ?? 1}</td>
             <td className="num">{counts(p)}</td>
             <td>{p.approved_at ? formatDate(p.approved_at) : '—'}</td>
@@ -715,16 +793,39 @@ function ApprovePlan({ plan, mayApprove, onChanged, onClose }) {
       <div className="panelhead">
         <div>
           <h2>{t('ui.caseWord')} {plan?.case_ref ?? '—'}</h2>
-          <p className="sub">{t('ui.version')} {plan?.version ?? 1}</p>
+          <p className="sub">
+            {plan?.patient?.name ?? plan?.patient?.ref ?? t('ui.notYet')}
+            {' · '}{t('ui.version')} {plan?.version ?? 1}
+          </p>
         </div>
         <button type="button" className="plain small" onClick={onClose}>{t('ui.close')}</button>
       </div>
 
       <Refusal>{refusal}</Refusal>
 
+      {/* What is actually being sealed, where the dentist can look at it.
+          Gaurav, 07-12-2026: "there are no photographs, no references. There
+          is simply an approval, and there is no way to check that approval
+          against what kind of cases or records."
+          He is right, and it is the sharpest version of the problem in this
+          portal: the medicolegal seal is the dentist's in law, and they were
+          being asked to put their name to a case reference and two numbers.
+          The plan they are approving, the records it was built from and the
+          enamel it proposes to cut are all here now, above the signing. */}
+      <PlanFilm plan={plan} />
+
+      {plan?.ipr_chart && (
+        <div className="step mt">
+          <h3>{t('col.ipr')}</h3>
+          <IprChart chart={plan.ipr_chart} />
+        </div>
+      )}
+
+      <PlanRecords caseId={plan?.case_id} />
+
       {/* Exactly what the approval will cover. Nothing else from the plan is
           sealed, so this list is the approval. */}
-      <h3>{t('ui.whatIsApproved')}</h3>
+      <h3 className="mt">{t('ui.whatIsApproved')}</h3>
       <dl className="facts">
         <div>
           <dt>{t('col.setup')}</dt>

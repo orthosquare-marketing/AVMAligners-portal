@@ -298,6 +298,35 @@ export const Patient = model('Patient', 'patients', {
     type: String,
     required: function () { return !this.erased_at; },
   },
+  /**
+   * A photograph of the patient's face, for recognising them.
+   *
+   * Gaurav, 07-12-2026: "sometimes we don't remember name, and facial
+   * recognition is better than name recognition." True in a clinic, where
+   * the person in the chair is remembered as a face and the file is filed
+   * under a name somebody spelled differently.
+   *
+   * Three things make this different from the clinical photographs, and all
+   * three are deliberate.
+   *
+   * It is **the most identifying data the portal holds**. An intraoral
+   * photograph of a stranger identifies nobody; a face identifies them
+   * anywhere. So it is classed with the patient's name under redaction —
+   * the same readers, no wider — and it is removed by a DPDP erasure along
+   * with the name, which is why it sits beside it rather than among the
+   * records.
+   *
+   * It is **optional**. A clinic that would rather not keep faces must be
+   * able to run cases without one, and a required face photograph would be
+   * collected by people who did not want to collect it.
+   *
+   * And it is **not a clinical record**. It is not counted towards the
+   * records a case needs, it is not what a planner works from, and the
+   * retention sweep treats it as part of the patient rather than as a file
+   * on a case.
+   */
+  face_file_id: { type: String, default: null },
+
   // A date of birth, not a stored age. Treatment runs eighteen months: an
   // age typed in on the first day is wrong for most of it, and a
   // seventeen-year-old becomes eighteen partway through, which changes who
@@ -1190,6 +1219,28 @@ export const FileRecord = model('FileRecord', 'files', {
 
   // A note from whoever uploaded it: "upper arch, 14-11-2026".
   note: { type: String, default: null },
+
+  /**
+   * Which scan of this case this is, and whether it is the one to work from.
+   *
+   * Dr. Kanchan, 07-12-2026: "in case there are multiple versions of scans
+   * uploaded, there should be identification of which version has to be
+   * taken care of." A case can collect several — a rescan after a poor
+   * impression, an updated arch, a second file the clinic sent to be safe —
+   * and a planner opening a drawer of four STL files with the same name has
+   * to ring somebody to find out which is current.
+   *
+   * `version` counts up per case and per kind, assigned on upload so that a
+   * person reading a list sees v1, v2, v3 in the order they arrived. Exactly
+   * one carries `use_this`: the newest, unless somebody says otherwise,
+   * because the usual reason for a second scan is that the first was wrong.
+   * Older versions are never deleted — the superseded scan is part of the
+   * case history, and a plan built from v1 must stay explicable after v2
+   * arrives.
+   */
+  version: { type: Number, default: null },
+  use_this: { type: Boolean, default: false, index: true },
+
 
   // Set when the retention sweep removes the bytes. The record stays — what
   // was uploaded, by whom and when is part of the case history, and only the

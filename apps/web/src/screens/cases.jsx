@@ -257,7 +257,6 @@ function NewCase({ me, onDone, onCancel }) {
   // case can read both; guarding anyway keeps a future grid change from
   // turning this form into two silent 404s and two empty dropdowns.
   const patients = useRows(canReach(me, 'M27') && '/patients?limit=200');
-  const dentists = useRows(canReach(me, 'M04') && '/dentists?limit=200');
 
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);

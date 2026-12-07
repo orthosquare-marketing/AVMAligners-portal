@@ -70,6 +70,11 @@ function mayTouch(req, kind, verb) {
 /** Every area a file might live in, for the routes that do not know the kind. */
 const FILE_AREAS = [...new Set(Object.values(PARENTS).map((p) => p.area))];
 
+// Kinds where a second upload supersedes the first rather than joining it.
+// A scan is the one Dr. Kanchan named; photographs are a set, not versions
+// of each other, so they are deliberately not here.
+const VERSIONED = ['scan'];
+
 export function fileRoutes() {
   const r = Router();
   // Files belong to the record they hang off, so there is no module of their
@@ -370,9 +375,31 @@ export function fileRoutes() {
           }
 
           const now = new Date();
+
+          // Which scan of this case this is. Counted from the scans that are
+          // already here rather than kept anywhere, so a deleted or expired
+          // one cannot leave a gap in the numbering that looks like a
+          // missing file. Dr. Kanchan, 07-12-2026: with several scans on a
+          // case there has to be a way to say which one to work from.
+          const versioned = VERSIONED.includes(kind) && parent.field === 'case_id';
+          let version = null;
+          if (versioned) {
+            const { rows: already } = await req.db.find(
+              'files', { case_id: parentId, kind }, { limit: 200 });
+            version = already.length + 1;
+            // The new one is the one to use. The usual reason for a second
+            // scan is that the first was wrong, and a planner should not have
+            // to go and mark it. Anybody can move the marker afterwards.
+            for (const old of already.filter((f) => f.use_this)) {
+              await req.db.update('files', { _id: old._id }, { use_this: false });
+            }
+          }
+
           const record = await req.db.insert('files', {
             _id: id,
             kind,
+            version,
+            use_this: versioned,
             filename,
             content_type: contentType,
             size_bytes: written.size,
@@ -426,6 +453,43 @@ export function fileRoutes() {
    * complaint, a dispute or a regulator means a file has to outlive its
    * retention. It is Admin's, it needs a reason, and both are in the trail.
    */
+  /**
+   * Which version of a case's scan to work from.
+   *
+   * The newest is marked on arrival, which is right nearly always and wrong
+   * exactly when a rescan turns out worse than the one before it. Dr.
+   * Kanchan asked for the identification; this is how it is moved.
+   */
+  r.post('/:id/use-this', async (req, res, next) => {
+    try {
+      const found = await req.db.findOne('files', req.scoped({ _id: req.params.id }));
+      if (!found) return notYours(res);
+      if (!VERSIONED.includes(found.kind)) {
+        return res.status(409).json({
+          code: 'GUARD',
+          error: 'Only a scan carries versions. Photographs are a set rather than '
+            + 'versions of one another.',
+        });
+      }
+      if (!mayTouch(req, found.kind, 'update')) return notYours(res);
+
+      const { rows: siblings } = await req.db.find(
+        'files', { case_id: found.case_id, kind: found.kind }, { limit: 200 });
+      for (const f of siblings) {
+        if (Boolean(f.use_this) === (String(f._id) === String(found._id))) continue;
+        await req.db.update('files', { _id: f._id }, {
+          use_this: String(f._id) === String(found._id),
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+      }
+      await req.audit('file.use_this', 'file', found.filename, {
+        after: { version: found.version },
+      });
+      res.json({ ...req.redact(found), use_this: true });
+    } catch (e) { next(e); }
+  });
+
   r.post('/:id/state', async (req, res, next) => {
     try {
       const found = await req.db.findOne('files', req.scoped({ _id: req.params.id }));

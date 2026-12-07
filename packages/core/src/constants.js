@@ -375,11 +375,23 @@ export const NOT_IN_MENU = {
   // worry: a control the server would refuse is drawn disabled with the
   // reason beside it.
   //
-  // `dentist: ['M04']` was the thinking that a list of dentists holding one
-  // record — themselves — is silly. It is, a little. But the patients route
-  // reads the dentist's own record to attribute a new patient to the right
-  // chair, so removing the module broke a dentist admitting a patient, which
-  // is the thing they are most for.
+  // A dentist has no use for a list of dentists holding one record:
+  // themselves. Gaurav, 07-12-2026, looking at the treating dentist's menu:
+  // "that dentist and patient has to be dentist only, na? Why patients
+  // there?" — the screen that reads oddly is Dentists, and he is right.
+  //
+  // This was tried once and reverted, because taking the module away also
+  // takes away its routes and a dentist could no longer admit a patient. The
+  // cause has since gone: the only thing reaching for `/dentists` on those
+  // screens was a fetch in the new-case form whose result was never used, so
+  // the list was being loaded to populate nothing. It is deleted, and the
+  // dentist's own record still reaches the screens that need it — the server
+  // reads it through scope inside the patients and cases routes, which are
+  // guarded by their own modules and not by this one.
+  //
+  // Patients stays. A dentist admits patients and looks them up; that list is
+  // their own chair and is the point of the screen.
+  dentist: ['M04'],
 };
 
 // One row per login, one letter per area, in AREAS order.
@@ -2024,12 +2036,31 @@ export const FILE_KINDS = {
     mime: ['image/jpeg', 'image/png', 'image/heic', 'application/pdf'],
     note: 'Intraoral and extraoral photographs, OPG and ceph.',
   },
+  /**
+   * The intraoral scan. STL, or a zip of them.
+   *
+   * Gaurav, 07-12-2026, having first asked for links and then thought better
+   * of it: "ignore that link part. No Google link, no Drive link, no
+   * WeTransfer link — only solid formats like STL or zip. That is only
+   * permissible."
+   *
+   * That is the right call and worth recording as a decision rather than a
+   * list of MIME types. A link is somebody else's server: WeTransfer's dies
+   * in a week, a Drive folder can be moved or its sharing revoked, and a
+   * case whose only scan is a dead link is a case nobody can replan six
+   * months later when the clinic has deleted their copy. A scan held as
+   * bytes is a scan we still have.
+   *
+   * Several scans on one case are versions of each other — see `version` and
+   * `use_this` on the file record — because a rescan supersedes rather than
+   * joins.
+   */
   scan: {
-    name: 'Scan',
+    name: 'Intraoral scan',
     of: 'case',
     max_bytes: 150 * 1024 * 1024,
     mime: ['model/stl', 'application/sla', 'application/octet-stream', 'application/zip'],
-    note: 'STL and the archives they arrive in.',
+    note: 'STL, or a zip of them. Links are not accepted — the portal holds the scan itself.',
   },
   video: {
     name: 'Video',
