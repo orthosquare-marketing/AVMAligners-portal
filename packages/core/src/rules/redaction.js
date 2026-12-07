@@ -58,7 +58,7 @@ const CLASSES = {
                'sales_program_head', 'sales_head', 'partner'],
 };
 
-const FIELD_CLASS = {
+export const FIELD_CLASS = {
   cost: 'our_money',
   // No record carries `cost_paise` any more — it was taken off the case on
   // 06-12-2026, when a case stopped having a price at all. The rule stays,
@@ -79,6 +79,20 @@ const FIELD_CLASS = {
   station_scans: 'factory',
 
   prescription: 'clinical',
+  // The prescription sheet itself. `prescription` above is the reference to
+  // it; `rx` is the thing — chief concern, occlusal class per side, overbite,
+  // midline, IPR, attachments, which teeth must not be moved.
+  //
+  // Missing from this table until the fifty-case run on 07-12-2026 found it.
+  // The sheet arrived on 05-12-2026, when the prescription stopped being one
+  // free-text box and became fields, and nobody added the new field here. So
+  // every reader who could see a case at all could read the whole clinical
+  // sheet — the Sales Programme Head among them, who is a commercial reader
+  // and has no business in it.
+  //
+  // It failed silently in the worst way available: nothing was refused,
+  // nothing was logged, and the data simply came back.
+  rx: 'clinical',
   clinical_note: 'clinical',
   ipr_chart: 'clinical',
   plan_file_id: 'clinical',

@@ -336,8 +336,16 @@ test('a reject is counted on the batch and recorded in the register', async () =
       body: { set_id: `S-00${i + 1}`, batch_id: batch.body._id, result: 'reject', defect: 'sharp edge' },
     });
   }
-  assert.equal(store._data.batches.find((b) => b._id === batch.body._id).reject_count, 3);
+  // The register is the record. Three reject rows, and nothing stored on the
+  // batch — the count on the screen is read from these rows.
   assert.equal(store._data.quality_results.filter((q) => q.result === 'reject').length, 3);
+  assert.equal(store._data.batches.find((b) => b._id === batch.body._id).reject_count,
+    undefined, 'the batch should keep no count of its own');
+
+  // And the screen gets the right figure anyway, counted on the way out.
+  const shown = await call(app, 'GET', `/api/batches/${batch.body.ref}`, { as: 'prodHead' });
+  assert.equal(shown.status, 200, JSON.stringify(shown.body));
+  assert.equal(shown.body.reject_count, 3, 'counted from the register, not stored');
 });
 
 test('a non-conformance closes only with evidence', async () => {

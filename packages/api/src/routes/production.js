@@ -254,8 +254,40 @@ export function batchRoutes() {
   const r = Router();
   r.use(needsModule('M14'), withScope('batches'));
 
+  /**
+   * How many sets this batch had rejected.
+   *
+   * Counted from R04, the quality register, and never stored. It *was*
+   * stored — `batches.reject_count`, bumped by one each time quality
+   * rejected a set — and the fifty-case run on 07-12-2026 called it what it
+   * is: a second copy of a figure the rows already answer, against the rule
+   * that where a figure can be counted it is counted. One increment lost to
+   * a failed write, or one rejection reversed, and the stored number and the
+   * real one part company with nothing on any screen to say which is right.
+   *
+   * Two hops, because the register names the set and the set names the
+   * batch: the sets in this batch, then the reject rows against those sets.
+   * The register is the evidence; this is a reading of it.
+   */
+  const countRejects = async (req, batches) => {
+    if (!batches.length) return;
+    const ids = batches.map((b) => String(b._id));
+    const { rows: rejects } = await req.db.find(
+      'quality_results', { batch_id: { $in: ids }, result: 'reject' }, { limit: 5000 });
+    const tally = new Map();
+    for (const q of rejects) {
+      const key = String(q.batch_id);
+      tally.set(key, (tally.get(key) ?? 0) + 1);
+    }
+    for (const b of batches) b.reject_count = tally.get(String(b._id)) ?? 0;
+  };
+
   r.get('/', authorize('production', 'read'),
-    list({ filterable: ['state', 'machine_id', 'station'], sort: { started_at: -1 } }));
+    list({
+      filterable: ['state', 'machine_id', 'station'],
+      sort: { started_at: -1 },
+      enrich: countRejects,
+    }));
 
   r.get('/:ref', authorize('production', 'read'), async (req, res, next) => {
     try {
@@ -265,6 +297,7 @@ export function batchRoutes() {
       const { rows: scans } = await req.db.find(
         'station_scans', { batch_id: String(found._id) }, { limit: 1000, sort: { at: 1 } });
 
+      await countRejects(req, [found]);
       res.json({ ...req.redact(found), scans: scans.map((s) => req.redact(s)) });
     } catch (e) { next(e); }
   });

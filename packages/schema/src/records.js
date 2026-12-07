@@ -684,7 +684,9 @@ export const Batch = model('Batch', 'batches', {
   started_at: { type: Date },
   closed_at: { type: Date },
   models_count: { type: Number, default: 0 },
-  reject_count: { type: Number, default: 0 },
+  // No reject_count here. It was a stored counter bumped once per rejection;
+  // the batch screen counts the R04 register rows instead, because a figure
+  // that can be counted is counted. Removed 07-12-2026.
   // Which print order the batch is working through.
   print_order_id: { type: String, default: null, index: true },
 }, [
@@ -693,9 +695,7 @@ export const Batch = model('Batch', 'batches', {
 ]);
 
 export const Machine = model('Machine', 'machines', {
-  state: { type: String, enum: ['idle', 'running', 'service', 'retired'], default: 'idle', index: true },
-  state_changed_at: { type: Date, default: Date.now },
-  state_changed_by: { type: String },
+  ...softState('machine'),
   state_reason: { type: String, default: null },
   ...STATION_SCOPE,
   ref: { type: String, required: true, unique: true },
@@ -738,9 +738,7 @@ export const StockItem = model('StockItem', 'stock_items', {
 });
 
 export const PurchaseOrder = model('PurchaseOrder', 'purchase_orders', {
-  state: { type: String, enum: ['draft', 'approved', 'placed', 'part_received', 'received', 'cancelled'], default: 'draft', index: true },
-  state_changed_at: { type: Date, default: Date.now },
-  state_changed_by: { type: String },
+  ...softState('purchase_order'),
   state_reason: { type: String, default: null },
   ref: { type: String, required: true, unique: true },
   vendor_name: { type: String, required: true, index: true },
@@ -1055,9 +1053,7 @@ export const NonConformance = model('NonConformance', 'nonconformances', {
 });
 
 export const ControlledDocument = model('ControlledDocument', 'documents', {
-  state: { type: String, enum: ['draft', 'approved', 'live', 'superseded', 'withdrawn'], default: 'draft', index: true },
-  state_changed_at: { type: Date, default: Date.now },
-  state_changed_by: { type: String },
+  ...softState('controlled_document'),
   state_reason: { type: String, default: null },
   number: { type: String, required: true },
   title: { type: String, required: true },

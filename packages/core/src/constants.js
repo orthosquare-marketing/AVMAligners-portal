@@ -1238,6 +1238,59 @@ export const LIFECYCLES = {
     ],
   },
 
+  // Three records that carried states with nothing governing them.
+  //
+  // Found by the fifty-case run on 07-12-2026 (W2). Each had a state enum
+  // written out by hand in the model and no lifecycle here at all — so for
+  // these three there was no table saying who may move what to where, and
+  // the answer was whatever a route happened to allow. A purchase order
+  // could be approved by whoever could reach the route.
+  //
+  // They are out of phase in phase 1, which is why nobody noticed. A record
+  // that is switched off and ungoverned becomes a record that is switched on
+  // and ungoverned, and by then it has rows in it.
+
+  machine: {
+    start: 'idle',
+    states: ['idle', 'running', 'service', 'retired'],
+    moves: [
+      { from: ['idle'], to: 'running', by: ['operator', 'production_head', 'factory_head'] },
+      { from: ['running'], to: 'idle', by: ['operator', 'production_head', 'factory_head'] },
+      // Taking a machine out of the line stops work, so it needs a sentence.
+      { from: ['idle', 'running'], to: 'service', by: ['production_head', 'factory_head'], needs: ['reason_given'] },
+      { from: ['service'], to: 'idle', by: ['production_head', 'factory_head'], needs: ['reason_given'] },
+      // Retiring one is the head's alone, and there is no way back: a
+      // retired machine's batches must stay readable under its own name.
+      { from: ['idle', 'service'], to: 'retired', by: ['factory_head'], needs: ['reason_given'] },
+    ],
+  },
+
+  purchase_order: {
+    start: 'draft',
+    states: ['draft', 'approved', 'placed', 'part_received', 'received', 'cancelled'],
+    moves: [
+      // Purchase raise it; it is money leaving, so somebody else approves.
+      { from: ['draft'], to: 'approved', by: ['management', 'factory_head', 'super_admin'] },
+      { from: ['approved'], to: 'placed', by: ['purchase', 'factory_head'] },
+      { from: ['placed'], to: 'part_received', by: ['inventory', 'factory_head'] },
+      { from: ['placed', 'part_received'], to: 'received', by: ['inventory', 'factory_head'] },
+      { from: ['draft', 'approved', 'placed'], to: 'cancelled', by: ['purchase', 'factory_head', 'management'], needs: ['reason_given'] },
+    ],
+  },
+
+  controlled_document: {
+    start: 'draft',
+    states: ['draft', 'approved', 'live', 'superseded', 'withdrawn'],
+    moves: [
+      { from: ['draft'], to: 'approved', by: ['quality', 'factory_head', 'management'] },
+      { from: ['approved'], to: 'live', by: ['quality', 'factory_head'] },
+      // A live document is never edited; a new version supersedes it, so the
+      // copy somebody worked to last month is still readable.
+      { from: ['live'], to: 'superseded', by: ['quality', 'factory_head'], needs: ['reason_given'] },
+      { from: ['draft', 'approved', 'live'], to: 'withdrawn', by: ['quality', 'factory_head', 'management'], needs: ['reason_given'] },
+    ],
+  },
+
   // A price list: Accounts write it, Management let it out.
   //
   // Same change as the offer above, same day, same reason. Gaurav: "that has
@@ -1882,6 +1935,74 @@ export const isExport = (country) => Boolean(country) && country !== HOME_COUNTR
  * So consent becomes a row with a capacity and a date, and the guardian's row
  * stays as history beside the patient's own.
  */
+/**
+ * The days the factory does not work.
+ *
+ * Found by the fifty-case run on 07-12-2026 (W4): `factory_days` is seven and
+ * the clock counted seven *calendar* days, so a case released on the Friday
+ * before a long weekend was late by the portal's reckoning before the floor
+ * had had three working days on it. A board that cries late is a board the
+ * floor learns to ignore, which is worse than no board.
+ *
+ * Sunday is the weekly off. The dated list is the master Admin keeps; the
+ * few below are the fixed national holidays, as a floor under it, so the
+ * clock is never worse than calendar days even on a portal where nobody has
+ * filled the master in yet.
+ *
+ * Dates are MM-DD because these recur. Anything that moves year to year —
+ * Diwali, Eid, Holi, a state holiday, the factory's own shutdown — belongs in
+ * the master, which is why there is one.
+ */
+export const WEEKLY_OFF = [0];                   // Sunday
+
+export const FIXED_HOLIDAYS = [
+  '01-26',   // Republic Day
+  '05-01',   // Maharashtra Day / Labour Day
+  '08-15',   // Independence Day
+  '10-02',   // Gandhi Jayanti
+  '12-25',   // Christmas Day
+];
+
+const monthDay = (d) =>
+  `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Is the factory open on this day?
+ *
+ * `holidays` is the dated list from the master, as 'YYYY-MM-DD' strings.
+ * Leave it out and the fixed national days above answer on their own.
+ */
+export const isWorkingDay = (date, holidays = []) => {
+  const d = new Date(date);
+  if (WEEKLY_OFF.includes(d.getDay())) return false;
+  if (FIXED_HOLIDAYS.includes(monthDay(d))) return false;
+  const iso = d.toISOString().slice(0, 10);
+  return !holidays.includes(iso);
+};
+
+/**
+ * Working days between two moments, which is what the factory promise means.
+ *
+ * Counts the days *after* the start up to and including the end, so a case
+ * released on a Monday and finished on the Tuesday has taken one working day.
+ */
+export const workingDaysBetween = (from, to, holidays = []) => {
+  const start = new Date(from);
+  const end = new Date(to);
+  if (!(start instanceof Date) || Number.isNaN(start.getTime())) return 0;
+  if (end <= start) return 0;
+  let days = 0;
+  const cursor = new Date(start);
+  cursor.setHours(0, 0, 0, 0);
+  const last = new Date(end);
+  last.setHours(0, 0, 0, 0);
+  while (cursor < last) {
+    cursor.setDate(cursor.getDate() + 1);
+    if (isWorkingDay(cursor, holidays)) days += 1;
+  }
+  return days;
+};
+
 export const CONSENT_CAPACITIES = ['guardian', 'self'];
 export const ADULT_AGE = 18;
 

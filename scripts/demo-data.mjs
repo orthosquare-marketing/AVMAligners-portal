@@ -1622,7 +1622,6 @@ const batches = await add(ALL_RECORDS.Batch, printOrders.slice(0, 6).map((o, i) 
     started_at: at,
     closed_at: new Date(at.getTime() + 5 * 3600000),
     models_count: 10 + i,
-    reject_count: i % 3 === 0 ? 1 : 0,
     ...lived(i < 4 ? 'closed' : 'open', at), ...stamp(at),
   };
 }));

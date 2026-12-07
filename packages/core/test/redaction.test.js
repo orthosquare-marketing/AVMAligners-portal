@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  redact, maskedFields, readersOf, classOf, MASK,
+  redact, maskedFields, readersOf, classOf, MASK, FIELD_CLASS,
   UNDECIDED, SETTINGS, makeRef, parseRef,
 } from '../src/index.js';
 import { USERS, CASES, BOXES } from './fixtures.js';
@@ -224,4 +224,51 @@ test('a date is still a date, and plain objects are still walked', () => {
   // one level down.
   assert.equal(out.inner.cost_paise, MASK);
   assert.equal(out.inner.ref, 'AVM-2026-0884');
+});
+
+// Is every clinical field on a case actually classified?
+//
+// Written 07-12-2026, after the fifty-case run found `rx` missing from
+// FIELD_CLASS. The prescription stopped being one free-text box on
+// 05-12-2026 and became a sheet of fields; the reference to it was already
+// classified and the sheet itself was not. So the Sales Programme Head —
+// a commercial reader, by this file's own table — could read a patient's
+// chief concern, occlusal class, IPR plan and which teeth must not be moved.
+//
+// Nothing refused, nothing logged, no error anywhere. The data simply came
+// back, which is the only kind of leak that can run for months.
+//
+// So the table is held against the model rather than against a list somebody
+// remembers to update: a clinical field added to the Case tomorrow and not
+// classified fails here.
+test('every clinical field on a case is classified', async () => {
+  const mongoose = (await import('mongoose')).default;
+  await import('@avm/schema');
+  const Case = mongoose.models.Case;
+  assert.ok(Case, 'no Case model to check against');
+
+  // The clinical half of a case, by name. Anything matching these is
+  // treatment information and must not reach a commercial reader.
+  const looksClinical = /^(rx|prescription|clinical|ipr|attachment|plan_file|diagnos|treatment_note)/;
+
+  const unclassified = Object.keys(Case.schema.paths)
+    .map((p) => p.split('.')[0])
+    .filter((f, i, a) => a.indexOf(f) === i)
+    .filter((f) => looksClinical.test(f))
+    .filter((f) => FIELD_CLASS[f] !== 'clinical');
+
+  assert.deepEqual(unclassified, [],
+    'these clinical fields are served to every reader of the case');
+});
+
+test('a commercial reader gets the case without the prescription sheet', () => {
+  // The Sales Programme Head reads cases commercially — rates, credit,
+  // whose account it is — and the treatment is not hers.
+  const withRx = {
+    ...CASES[0],
+    rx: { chief_concern: 'Crowding, upper anteriors', ipr: 'anterior_only' },
+  };
+  const seen = redact(withRx, { role: 'sales_program_head' }, 'cases');
+  assert.ok(!seen.rx || seen.rx === MASK,
+    `the prescription sheet reached a commercial reader: ${JSON.stringify(seen.rx)}`);
 });

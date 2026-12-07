@@ -23,6 +23,11 @@ import {
 import { authorize, withScope, needsModule, notYours } from '../middleware.js';
 import { approvalFor, spendApproval } from './discounts.js';
 
+/** Whole rupees, grouped the Indian way, for a sentence a partner reads. */
+const inRupees = (paise) =>
+  `\u20b9${Math.round(paise / 100).toLocaleString('en-IN')}`;
+
+
 const validate = (schema) => (req, res, next) => {
   const r = schema.safeParse(req.body);
   if (!r.success) return next(r.error);
@@ -279,6 +284,41 @@ export function creditRoutes() {
                 + 'A rate agreed with us is put on by Accounts.',
             });
           }
+
+          /**
+           * What the account may take on its own word.
+           *
+           * Found by the fifty-case run on 07-12-2026, and it was the worst
+           * thing in the portal: a partner ordered a hundred thousand
+           * aligners through this door, the invoice was raised for ₹63 lakh,
+           * and nothing anywhere asked whether they could have them. The door
+           * is new — it is the one the Christmas offer needed — and it was
+           * built with every guard about *price* and none about *size*.
+           *
+           * Two rules of Gaurav's settle it, and they point the same way.
+           * From 05-12-2026: no credit of the rupee kind is extended to any
+           * distributor, however large — money in first, goods drawn down
+           * after. From 07-12-2026: "if credit limit is crossed then the
+           * order is never placed; first they have to refill the credit, and
+           * then only the order can be placed."
+           *
+           * So an account's own order is capped by its own credit limit, and
+           * an account with no limit set cannot self-serve at all — Accounts
+           * raise that one, which is the ordinary path and has a person in
+           * it. The refusal names the figure, because a cap a partner cannot
+           * see is a cap they will hit again tomorrow.
+           */
+          const buying = await req.db.findOne(
+            'partners', req.scopedFor('partners', { ref: req.body.partner_ref }));
+          if (!buying) return notYours(res);
+
+          if (buying.credit_limit_paise === null || buying.credit_limit_paise === undefined) {
+            return res.status(409).json({
+              code: 'NO_CREDIT_LIMIT',
+              error: 'This account has no credit limit set yet, so an order cannot be '
+                + 'placed from here. Accounts will raise it for you.',
+            });
+          }
         }
 
         if (NEEDS_REASON.includes(kind) && !reason) {
@@ -428,6 +468,20 @@ export function creditRoutes() {
             price_list_id: priceList._id,
             in_force_from: priceList.in_force_from,
           };
+          // What the account may take on its own word, now that the order
+          // has a price. Checked here rather than at the door because the
+          // figure that matters is what it comes to, and that is not known
+          // until the slab and any running offer have been applied.
+          if (req.ordering && priced.total_paise > (partner.credit_limit_paise ?? 0)) {
+            return res.status(409).json({
+              code: 'OVER_CREDIT_LIMIT',
+              error: `This order comes to ${inRupees(priced.total_paise)} and the credit `
+                + `limit on this account is ${inRupees(partner.credit_limit_paise ?? 0)}. `
+                + 'Refill the credit first, or ask us to raise the limit, and then the '
+                + 'order can be placed.',
+            });
+          }
+
           billed = await invoiceForBlock(req, { partner, priced, now });
 
           // Once, and only once. Spending it after the invoice exists means

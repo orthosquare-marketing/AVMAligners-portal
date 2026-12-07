@@ -32,6 +32,7 @@ import { Router } from 'express';
 
 import {
   can, scopedQuery, isDenied, levelFor, LEAD_SOURCES, TURNS, waitingFor, SETTINGS,
+  workingDaysBetween,
 } from '@avm/core';
 
 /**
@@ -588,7 +589,10 @@ export function homeRoutes() {
           const took = releasedOn.get(String(c.ref))
             ?? c.state_changed_at ?? c.updated_at ?? c.created_at;
           if (!took) return false;
-          return Math.floor((Date.now() - new Date(took)) / day) > SETTINGS.factory_days;
+          // Working days, as on the factory floor itself. The two used to
+          // disagree: this one counted calendar days, so a case could be
+          // flagged late here and be inside its promise on the floor.
+          return workingDaysBetween(took, Date.now()) > SETTINGS.factory_days;
         });
         now.push({ key: 'casesPastFactoryDays', value: overdue.length, tone: 'warn' });
         if (overdue.length && isFor('factory_head', 'production_head', 'admin')) {

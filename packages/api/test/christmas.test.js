@@ -21,7 +21,11 @@ import { portal, call, SEED } from './harness.js';
 const PARTNERS = [
   { _id: 'p-coastal', ref: 'CP-0001', name: 'Coastal Dental Supplies',
     engagements: [{ kind: 'distributor' }], territory: 'south', city: 'Chennai',
-    state: 'live', gstin: '33AAAAA0000A1Z5', credit_limit_paise: 0,
+    // A real limit, since 07-12-2026: an account orders on its own word only
+    // up to its credit limit, and zero means it cannot self-serve at all. The
+    // fifty-case run found this door taking a hundred thousand aligners with
+    // nothing asking whether the account could have them.
+    state: 'live', gstin: '33AAAAA0000A1Z5', credit_limit_paise: 50000000,
     created_at: new Date('2026-11-10'), created_by: 'u-06', owner_id: 'u-06' },
 ];
 
@@ -131,7 +135,7 @@ test('and cannot order onto somebody else\'s account', async () => {
     partners: [...PARTNERS, {
       _id: 'p-northline', ref: 'CP-0002', name: 'Northline Dental',
       engagements: [{ kind: 'distributor' }], territory: 'west', city: 'Pune',
-      state: 'live', gstin: '27BBBBB0000B1Z5', credit_limit_paise: 0,
+      state: 'live', gstin: '27BBBBB0000B1Z5', credit_limit_paise: 50000000,
       created_at: new Date('2026-11-05'), created_by: 'u-06', owner_id: 'u-06' },
     ],
   });
@@ -165,4 +169,58 @@ test('the last scanner closes the offer', async () => {
     assert.notEqual(third.body.invoice.gross_paise, 17500000,
       'the bundle price was given after the scanners ran out');
   }
+});
+
+// --- what an account may take on its own word -----------------------------
+//
+// Found by the fifty-case run on 07-12-2026, and it was the worst thing in
+// the portal at that moment: a partner ordered a hundred thousand aligners
+// through this door, an invoice was raised for ₹63 lakh, and nothing anywhere
+// asked whether they could have them. The door was new — the one the
+// Christmas offer needed — and it had been built with every guard about
+// *price* and none about *size*.
+//
+// Two of Gaurav's rules settle it and point the same way. No rupee credit is
+// extended to any distributor, however large: money in first, goods drawn
+// down after. And, on 07-12-2026: "if credit limit is crossed then the order
+// is never placed; first they have to refill the credit, and then only the
+// order can be placed."
+
+test('an account cannot order past its own credit limit', async () => {
+  const { app, store } = seeded();
+  const before = store._data.aligner_credits.length;
+
+  const huge = await order(app, { aligners: 100000 });
+  assert.equal(huge.status, 409, JSON.stringify(huge.body));
+  assert.equal(huge.body.code, 'OVER_CREDIT_LIMIT');
+  // The refusal names both figures. A cap a partner cannot see is a cap they
+  // will hit again tomorrow.
+  assert.match(huge.body.error, /₹/);
+  assert.match(huge.body.error, /credit limit/i);
+
+  // And nothing was written: no ledger row, no invoice, no gift promised.
+  assert.equal(store._data.aligner_credits.length, before,
+    'a refused order left a block behind');
+});
+
+test('an account with no credit limit cannot order at all', async () => {
+  const { app, store } = seeded();
+  const partner = store._data.partners.find((p) => p.ref === 'CP-0001');
+  partner.credit_limit_paise = null;
+
+  const r = await order(app, { aligners: 300 });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'NO_CREDIT_LIMIT');
+  // It says what happens next, rather than only saying no.
+  assert.match(r.body.error, /Accounts will raise it/i);
+});
+
+test('Accounts can still raise the order the partner could not', async () => {
+  // The cap is on the account's own word, not on the sale. Accounts have a
+  // person in the loop and are not stopped by it — otherwise a large order
+  // would have no path at all, and the portal would be refusing business.
+  const { app } = seeded();
+  const partner = { partner_ref: 'CP-0001', kind: 'purchased', aligners: 100000 };
+  const r = await call(app, 'POST', '/api/aligner-credit', { as: 'accounts', body: partner });
+  assert.ok(r.status < 400, `Accounts were stopped too: ${r.status} ${JSON.stringify(r.body)}`);
 });

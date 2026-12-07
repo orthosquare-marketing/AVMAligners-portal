@@ -110,16 +110,11 @@ export function qualityRoutes() {
           updated_by: req.user.id,
         });
 
-        // A reject bumps the batch's count. The count is a convenience on the
-        // batch; the register is the record, and the two are rebuilt from the
-        // register if they ever disagree.
-        if (req.body.result === 'reject') {
-          await req.db.update('batches', { _id: batch._id }, {
-            reject_count: (batch.reject_count ?? 0) + 1,
-            updated_at: new Date(),
-            updated_by: req.user.id,
-          });
-        }
+        // No count is bumped on the batch. It used to be — `reject_count`,
+        // one up per rejection, described in a comment here as "a
+        // convenience" that would be "rebuilt from the register if they ever
+        // disagree". Nothing rebuilt it, and nothing could tell they had.
+        // The batch screen counts from R04 now, which is the evidence.
 
         await req.audit('quality.result', 'set', req.body.set_id, { after: req.body.result });
         res.status(201).json(req.redact(written));

@@ -75,7 +75,11 @@ test('the clock is read from the release, not from the last time anybody touched
   // Released eleven days ago by the audit trail, though its state last
   // changed three days ago. Reading `state_changed_at` would have called this
   // one three days old and said nothing was late.
-  assert.ok(late.days_in_factory >= 10, `the clock says ${late.days_in_factory} days`);
+  // Nine or ten, not eleven: the clock counts working days since 07-12-2026,
+  // so the Sunday in the middle is not held against the floor. Still well
+  // past the seven-day promise, which is what the flag is for.
+  assert.ok(late.days_in_factory >= 8, `the clock says ${late.days_in_factory} days`);
+  assert.ok(late.days_in_factory < 11, 'the clock is counting calendar days again');
   assert.equal(late.late, true, 'a case eleven days in the factory is not flagged');
   assert.ok(late.days_left < 0);
 
@@ -150,6 +154,9 @@ test('a case with no state_changed_at is still aged from the trail', async () =>
 
   const r = await call(app, 'GET', '/api/factory-floor', { as: 'factoryHead' });
   const row = r.body.rows.find((x) => x.ref === 'AVM-2026-0912');
-  assert.ok(row.days_in_factory >= 19, `the clock says ${row.days_in_factory}`);
+  // Twenty calendar days is sixteen or seventeen working ones. What this
+  // test is for is that it is aged *at all* — not ageless, which is how a
+  // seeded case used to slip past a board whose only job is finding late work.
+  assert.ok(row.days_in_factory >= 15, `the clock says ${row.days_in_factory}`);
   assert.equal(row.late, true);
 });

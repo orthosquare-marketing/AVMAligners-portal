@@ -202,9 +202,11 @@ test('every lifecycle move can be made by the roles it names', () => {
   // about it is already standing.
   // A brand kit hangs off the partner account and is shown with it, on the
   // partner screens — there is no module of its own for a logo.
+  // A controlled document's collection is `documents`, not
+  // `controlled_documents`, so the plural rule above cannot find it.
   const ALSO = {
     dentist: 'cases', scan_file: 'cases', payment: 'money',
-    set: 'production', brand_kit: 'partners',
+    set: 'production', brand_kit: 'partners', controlled_document: 'quality',
   };
   const areaOfCollection = (collection) => {
     const key = Object.keys(MODULE_COLLECTION).find((k) => MODULE_COLLECTION[k] === collection);

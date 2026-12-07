@@ -19,7 +19,7 @@
 
 import { Router } from 'express';
 
-import { SETTINGS } from '@avm/core';
+import { SETTINGS, workingDaysBetween } from '@avm/core';
 
 import { authorize, withScope, needsModule } from '../middleware.js';
 
@@ -32,7 +32,11 @@ const IN_THE_FACTORY = ['released', 'in_production', 'dispatched'];
 const FACTORY_DAYS = SETTINGS.factory_days;
 
 const DAY = 24 * 60 * 60 * 1000;
-const daysBetween = (from, to) => Math.floor((new Date(to) - new Date(from)) / DAY);
+// Working days, not calendar days. Until 07-12-2026 this was calendar days,
+// so a case released on the Friday before a long weekend showed as late
+// before the floor had had three working days on it — and a board that cries
+// late is a board the floor stops reading.
+const daysBetween = (from, to, holidays = []) => workingDaysBetween(from, to, holidays);
 
 /**
  * When the factory took this case on.

@@ -49,7 +49,7 @@ characters, one per area, in the order above. `F` full, `W` write, `R` read,
 takes its access from that area's letter, so a module cannot be more open
 than its book.
 
-**Lifecycles** (22) — the states a record may be in, the moves between them,
+**Lifecycles** (25) — the states a record may be in, the moves between them,
 the roles that may make each move, and the guards each move must pass.
 
 Two further pieces sit beside them: `scope.js`, which says which records a

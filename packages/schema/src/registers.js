@@ -177,6 +177,15 @@ export const StationScan = register('StationScan', 'r03_station_scans', {
 export const QualityResult = register('QualityResult', 'r04_quality_results', {
   set_id: { type: String, required: true, index: true },
   set_ref: { type: String, default: null, index: true },
+  // Which batch the set was in when it was judged.
+  //
+  // Added 07-12-2026, when `batches.reject_count` was deleted. The batch
+  // screen's reject figure used to be a stored counter bumped by one per
+  // rejection; it is now counted from these rows, and a register that cannot
+  // say which batch a rejection came from cannot answer that. It is evidence
+  // in its own right too: "which run produced the sharp edges" is the first
+  // question anybody asks of a defect.
+  batch_id: { type: String, default: null, index: true },
   result: { type: String, enum: ['pass', 'reject', 'rework'], required: true, index: true },
   defect: { type: String },
   reason: { type: String },
