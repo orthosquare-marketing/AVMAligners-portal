@@ -496,3 +496,42 @@ test('no screen posts a move to a state the spine does not have', async () => {
   }
   assert.deepEqual(wrong, [], `screens pressing states that do not exist:\n  ${wrong.join('\n  ')}`);
 });
+
+// A block that renders in neither branch.
+//
+// 07-12-2026, found by Gaurav raising a case on the live portal: the case
+// panel's records section was written as `{count === 0 && block}` in one
+// place and `{count > 0 && block}` in another, with the count starting at
+// null. Null is neither equal to zero nor greater than it, so the block
+// appeared nowhere — and the thing that sets the count is inside the block,
+// so it could never be set. The uploader would not appear until it had
+// reported its count, and could not report until it appeared.
+//
+// Nothing threw, so the screen walk passed it: a section that renders
+// nothing is indistinguishable from a section meant to be empty.
+//
+// This reads the screens for a pair of guards on the same variable that
+// together leave a hole — `x === 0` opposite `x > 0` — which is the shape of
+// that deadlock whatever the variable is called.
+test('no screen splits a block on guards that both reject null', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const dir = new URL('../../../apps/web/src/screens/', import.meta.url);
+
+  const wrong = [];
+  for (const file of await readdir(dir)) {
+    if (!file.endsWith('.jsx')) continue;
+    const src = await readFile(new URL(file, dir), 'utf8');
+
+    // Every `{name === 0 && …}` guard, against every `{name > 0 && …}` one.
+    const zero = new Set([...src.matchAll(/\{\s*(\w+)\s*===\s*0\s*&&/g)].map((m) => m[1]));
+    const more = new Set([...src.matchAll(/\{\s*(\w+)\s*>\s*0\s*&&/g)].map((m) => m[1]));
+    for (const name of zero) {
+      if (!more.has(name)) continue;
+      // Both branches reject null and undefined, so a count that starts
+      // unset renders neither. One side has to be the negation of the other.
+      wrong.push(`${file}: \`${name}\` is guarded by both === 0 and > 0, `
+        + 'so nothing renders while it is null');
+    }
+  }
+  assert.deepEqual(wrong, [], `blocks that render in neither branch:\n  ${wrong.join('\n  ')}`);
+});

@@ -1349,7 +1349,25 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
           is the dentist's next move on a case they have just opened.
           Once records are on the case it goes back to the bottom, where it
           belongs: by then the panel is for reading, not for doing. */}
-      {recordCount === 0 && theRecords}
+      {/* `recordCount > 0` and not `=== 0`, which is the whole bug.
+          It read `recordCount === 0` here and `recordCount > 0` at the foot
+          until 07-12-2026. The count starts at **null** — and null is
+          neither equal to zero nor greater than it, so the records block
+          rendered in neither place. On every case. The uploader is what
+          sets the count, by reporting how many files it found, and it can
+          only report that once it has rendered: it would not appear until
+          it had spoken, and could not speak until it appeared.
+
+          Gaurav found it on the live portal, raising a case in front of me:
+          "Records is completely blank. I don't know why it is only a
+          sentence and nothing to upload." Nothing threw, so the screen walk
+          passed it, and so did opening the panel by hand — a section that
+          renders nothing looks exactly like a section that is meant to be
+          empty.
+
+          Written as a single negation so the block is rendered exactly once
+          whatever the count is, including before it is known. */}
+      {!(recordCount > 0) && theRecords}
 
       {c?.rx?.chief_concern && (
         <div className="step mt">
