@@ -433,5 +433,68 @@ export function planRoutes() {
       } catch (e) { next(e); }
     });
 
+  /**
+   * Taking the film or the IPR chart back off a draft.
+   *
+   * Asked for by Gaurav on 07-12-2026, going through Dr. Kanchan's seat:
+   * "when we upload the plan, give there one more option like delete option
+   * in the video section and IPR chart section."
+   *
+   * Which is the ordinary case and there was no way to do it. A planner
+   * uploads the wrong film, or renders the staging again, and until now the
+   * only way out was a whole new version of the plan — a version number
+   * burned on a mistake nobody had seen yet, and a case history that reads
+   * as three attempts when there was one.
+   *
+   * Only while it is a draft. Once a plan has gone to the dentist the film
+   * is the thing they are being asked to seal, and once sealed the
+   * fingerprint covers it: an approved plan is superseded, never edited, and
+   * this route says so rather than letting the attempt through to fail
+   * somewhere less obvious. `waiting_approval` is deliberately excluded even
+   * though `plan-file` above allows it — replacing a film under a dentist
+   * who is halfway through watching it is worse than making them wait for a
+   * new version.
+   */
+  r.post('/:ref/remove',
+    authorize('cases', 'update'),
+    validate(z.object({ what: z.enum(['plan_file', 'ipr_chart']) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('plans', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+        if (found.state !== 'draft') {
+          return res.status(409).json({
+            error: 'Only a draft can have its film or chart taken off. '
+              + 'A plan with the dentist is the plan they are reading.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const field = req.body.what === 'plan_file' ? 'plan_file_id' : 'ipr_chart';
+        if (found[field] === null || found[field] === undefined) {
+          return res.status(409).json({
+            error: 'There is nothing there to remove.',
+            code: 'WRONG_STATE',
+          });
+        }
+
+        const updated = await req.db.update('plans', { _id: found._id }, {
+          [field]: null,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        // The bytes are not touched. The file stays in the store, under the
+        // plan it was uploaded against, and retention sweeps it on its own
+        // schedule — taking it off the plan is a planner changing their
+        // mind, not a reason to destroy a clinical upload, and the record of
+        // what was uploaded and by whom is the thing that survives here.
+        await req.audit('plan.remove_file', 'plan', found.ref ?? String(found._id), {
+          before: { [field]: found[field] ?? null },
+          after: { [field]: null },
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
   return r;
 }

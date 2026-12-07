@@ -240,10 +240,17 @@ export function scopeFor(user, collection) {
 // their cases rather than directly — a patient can move between dentists over
 // the years, and a filter on one collection cannot express "whose chair is
 // this patient in now" without writing a second copy that drifts.
-const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files'];
+// `record_requests` sits beside `files` in each of these lists, and for the
+// same reason: both hang off a case, neither has a scope field of its own,
+// and whoever can see the case is exactly who should see them. A planner
+// asks the dentist for a missing OPG; the dentist answers it on their own
+// case panel. Added 07-12-2026 with the request itself — and left out of
+// these lists first, which made every read return nothing at all rather than
+// refuse, which is this portal's favourite way to break.
+const DENTIST_VISIBLE = ['dentists', 'patients', 'cases', 'plans', 'files', 'record_requests'];
 
 const PARTNER_VISIBLE = [
-  'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes', 'files',
+  'partners', 'dentists', 'patients', 'cases', 'plans', 'boxes', 'files', 'record_requests',
   'consignments', 'invoices', 'payments', 'tickets',
   // `price_lists` was here until 07-12-2026 and had never worked. Every
   // other collection a partner owns carries `partner_id`, which is the
@@ -269,7 +276,8 @@ const PARTNER_VISIBLE = [
   'brand_kits',
 ];
 
-const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files'];
+const PLANNING_VISIBLE = ['cases', 'plans', 'patients', 'dentists', 'approvals', 'files',
+  'record_requests'];
 
 const FACTORY_VISIBLE = [
   'cases', 'plans', 'print_orders', 'batches', 'sets', 'machines',

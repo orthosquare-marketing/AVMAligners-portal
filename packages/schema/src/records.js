@@ -16,7 +16,7 @@ import {
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, PRACTICE_TYPES,
   MIDLINE_INTENTS, OCCLUSAL_CLASSES, VERTICAL_INTENTS, ARCH_FORMS,
   IPR_INTENTS, ATTACHMENT_INTENTS, STATES, PACKAGING_TYPES,
-  ENGAGEMENT_KINDS, BOX_LEVELS, OFFER_KINDS,
+  ENGAGEMENT_KINDS, BOX_LEVELS, OFFER_KINDS, RECORD_WANTS,
 } from '@avm/core';
 import {
   STAMP, TRACE, PARTNER_SCOPE, TERRITORY_SCOPE, STATION_SCOPE,
@@ -1312,6 +1312,48 @@ export const DiscountRequest = model('DiscountRequest', 'discount_requests', {
   [{ state: 1, created_at: -1 }],
 ]);
 
+/**
+ * Planning asking the treating dentist for a record it has not got.
+ *
+ * It hangs off the case, and that is where its scope comes from: whoever can
+ * see the case can see what planning is waiting for, and nobody else. There
+ * is no scope field of its own, for the same reason a file has none — a
+ * second copy of "whose is this" is a second copy that can disagree with the
+ * first.
+ *
+ * `wants` is a list because a planner short of a ceph is usually short of
+ * the OPG too, and two requests for one phone call is two things for the
+ * dentist to close.
+ */
+export const RecordRequest = model('RecordRequest', 'record_requests', {
+  ...softState('record_request'),
+  ref: { type: String, required: true, unique: true },
+  case_id: { type: String, required: true, index: true },
+  wants: {
+    type: [{ type: String, enum: RECORD_WANTS }],
+    required: true,
+    validate: {
+      validator: (v) => Array.isArray(v) && v.length > 0,
+      message: 'A record request has to name at least one record.',
+    },
+  },
+  // What exactly, in the planner's words. Required where `wants` includes
+  // `other`, checked at the route: a schema cannot see one field from
+  // another cleanly enough to be worth it, and the route has to refuse it
+  // with a sentence anyway.
+  note: { type: String, default: null },
+  asked_by: { type: String, required: true },
+  // Who closed it, when, and why are not fields here. `softState` already
+  // carries `state_changed_by`, `state_changed_at` and `state_reason`, and
+  // every move this record has is a closure — provided, or withdrawn — so a
+  // `closed_by` beside them would be a second copy of the same fact, which
+  // is the one thing this portal has decided not to keep.
+  ...TRACE,
+}, [
+  [{ case_id: 1, state: 1 }],
+  [{ state: 1, created_at: -1 }],
+]);
+
 export const LeadSource = model('LeadSource', 'lead_sources', {
   ...softState('lead_source'),
   ref: { type: String, required: true, unique: true },
@@ -1344,4 +1386,5 @@ export const ALL_RECORDS = {
   Machine, MaterialLot, StockItem, PurchaseOrder, Box, Consignment,
   Invoice, Payment, PriceList, Offer, Ticket, NonConformance, ControlledDocument,
   Territory, RefreshToken, Sequence, FileRecord, Notice, Outbox, LeadSource, DiscountRequest,
+  RecordRequest,
 };

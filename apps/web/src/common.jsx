@@ -346,10 +346,47 @@ export function Parent({ of, onOpen }) {
 
 /** A labelled control. The label is translated; the control is whatever the
  *  caller puts inside. */
+/**
+ * Does this field's own control say it is required?
+ *
+ * Read off the child rather than passed in beside it. Gaurav, 07-12-2026:
+ * "we cannot differentiate between mandatory fields and non mandatory
+ * fields. There is no clue that we can differentiate it." He was going
+ * through forms where about one field in six is compulsory and nothing on
+ * the screen said which.
+ *
+ * The obvious fix is a `required` prop on `Field`, and it is the wrong one:
+ * it would be a second statement of a fact the input already makes, free to
+ * disagree with it, and the disagreement would be invisible — a field marked
+ * compulsory that submits empty, or worse, an unmarked one that blocks the
+ * form. There are well over two hundred of these across the screens, so
+ * "somebody will keep the two in step" is not a plan.
+ *
+ * So it asks the control. `required` on the input is what the browser
+ * actually enforces, which makes the mark true by construction: mark and
+ * behaviour cannot drift, because they are the same fact read once.
+ */
+const marksItselfRequired = (children) => React.Children
+  .toArray(children)
+  .some((kid) => React.isValidElement(kid) && kid.props?.required === true);
+
 export function Field({ label, htmlFor, children, hint }) {
+  const must = marksItselfRequired(children);
   return (
     <div className="field">
-      <label htmlFor={htmlFor}>{label}</label>
+      <label htmlFor={htmlFor}>
+        {label}
+        {/* The star carries no information on its own — plenty of people have
+            never been told what it means, and a screen reader says
+            "asterisk" — so the word is there too, and the star is hidden
+            from assistive technology rather than read out twice. */}
+        {must && (
+          <>
+            <span className="req" aria-hidden="true">*</span>
+            <span className="reqword">{t('ui.required')}</span>
+          </>
+        )}
+      </label>
       {children}
       {hint && <p className="hint">{hint}</p>}
     </div>

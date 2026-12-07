@@ -127,6 +127,11 @@ test('a router asks for the module of the screen it serves', async () => {
     // "Stock and material lots" is one screen over two collections, and
     // says so in its own name.
     'stock.js: needsModule(M18) guards stock_items, but M18 is material_lots',
+    // A planner asking the dentist for a missing OPG or ceph. It is part of
+    // the planning screen, which is M11, and it hangs off the case for its
+    // scope — the same arrangement as a file, and for the same reason: the
+    // thing has no area of its own and should not be given one.
+    'record-requests.js: needsModule(M11) guards record_requests, but M11 is plans',
   ]);
 
   const wrong = [];

@@ -862,6 +862,32 @@ export const ATTACHMENT_INTENTS = ['as_needed', 'minimal', 'none'];
 // Where a crossbite is, if there is one. More than one may be true.
 export const CROSSBITE_SITES = ['anterior', 'posterior_left', 'posterior_right'];
 
+/**
+ * What planning can ask a treating dentist for.
+ *
+ * A short closed list, not free text, because the point of the list is that
+ * the dentist can read it at a glance and know what to go and take. "Records
+ * incomplete" is what a phone call leaves behind; "cephalogram" is something
+ * a nurse can be sent for.
+ *
+ * It is not `FILE_KINDS`. Every one of these arrives as the same `record`
+ * kind — a photograph and an OPG are both an image hanging off the case —
+ * so the upload side has one kind and the asking side needs six names. The
+ * two lists answer different questions and one would not serve both:
+ * FILE_KINDS says what the portal will accept and how big it may be, this
+ * says what a planner is short of. `other` carries a note, which is
+ * required with it, because "something else" on its own asks the dentist to
+ * guess.
+ */
+export const RECORD_WANTS = [
+  'intraoral_photos',
+  'extraoral_photos',
+  'opg',
+  'cephalogram',
+  'scan',
+  'other',
+];
+
 export const LIFECYCLES = {
   lead: {
     start: 'new',
@@ -1202,6 +1228,40 @@ export const LIFECYCLES = {
     moves: [
       { from: ['asked'], to: 'approved', by: ['management', 'super_admin'] },
       { from: ['asked'], to: 'declined', by: ['management', 'super_admin'], needs: ['reason_given'] },
+    ],
+  },
+
+  /**
+   * Planning asking the treating dentist for a record it has not got.
+   *
+   * Gaurav, 07-12-2026: "if the orthodontist or the planning team needs any
+   * records like any missing OPGs or any cephalograms, they can enter it and
+   * it will be then shown on the treating dentist screen."
+   *
+   * What it replaces is a phone call, and the reason it is a record rather
+   * than a message is that a phone call leaves the case looking idle. A
+   * planner waiting on a ceph and a planner who has not started look
+   * identical from every other seat in the business, so the case gets chased
+   * for a delay that is nobody's fault and the dentist hears about it second
+   * hand.
+   *
+   * The dentist closes it, not the planner. They are the one who knows they
+   * have uploaded the thing, and making them wait for planning to tick a box
+   * puts a second delay inside the fix for the first. Planning can withdraw
+   * a request it no longer needs — the usual case being that the record was
+   * there all along, under a name nobody looked under.
+   */
+  record_request: {
+    start: 'open',
+    states: ['open', 'provided', 'withdrawn'],
+    moves: [
+      { from: ['open'], to: 'provided', by: ['dentist', 'partner', 'super_admin', 'admin'] },
+      {
+        from: ['open'],
+        to: 'withdrawn',
+        by: ['planner', 'planning_lead', 'super_admin', 'admin'],
+        needs: ['reason_given'],
+      },
     ],
   },
 
@@ -2429,6 +2489,7 @@ export const REFS = {
   // Not DR: that is a dentist, and two kinds of record answering to the
   // same prefix is how somebody ends up reading the wrong one out on a call.
   discount_request: { prefix: 'DSC', shape: 'DSC-YYYY-NNN', width: 3 },
+  record_request: { prefix: 'RR', shape: 'RR-YYYY-NNNN', width: 4 },
   receipt:      { prefix: 'RCP',  shape: 'RCP-YYYY-NNNN',  width: 4 },
   ticket:       { prefix: 'TKT',  shape: 'TKT-NNNNN',      width: 5 },
   nonconformance: { prefix: 'NC', shape: 'NC-YYYY-NNN',    width: 3 },

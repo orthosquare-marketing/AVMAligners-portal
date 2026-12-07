@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { portal, call, SEED } from './harness.js';
+import { NOTICE_VARS } from '@avm/core';
 import { wouldRevealUs } from '../src/raise.js';
 
 const seed = () => portal({
@@ -106,9 +107,27 @@ test('a notice carries a reference and never a name', async () => {
 
   // Everything a notice carries has to be safe outside the portal, because
   // the same row is what email and WhatsApp are built from.
-  const allowed = ['ref', 'patient_code', 'count', 'days', 'waybill', 'courier', 'amount', 'by', 'reason'];
+  //
+  // The list is read from the spine rather than written out again here. It
+  // was written out again here until 07-12-2026, and adding `version` to the
+  // spine broke this test — which had nothing to say about versions and was
+  // only ever a second copy of a list that already existed. A test that
+  // restates a constant fails on changes it does not judge, and the next
+  // person's fix is to paste the new item into both places, which is how a
+  // check quietly becomes a formality.
   for (const k of Object.keys(vars)) {
-    assert.ok(allowed.includes(k), `a notice carried ${k}, which must not leave the portal`);
+    assert.ok(NOTICE_VARS.includes(k), `a notice carried ${k}, which must not leave the portal`);
+  }
+
+  // What this test is actually for: the spine's list itself must name
+  // nothing that identifies a person. A reference, a code, a count, a
+  // version — never a name, a number, an address or an id.
+  const PERSONAL = ['name', 'mobile', 'phone', 'email', 'address', 'dob', 'id'];
+  for (const v of NOTICE_VARS) {
+    assert.ok(
+      !PERSONAL.some((bad) => v === bad || v.endsWith(`_${bad}`)),
+      `${v} is on the notice vars, and a notice leaves the portal`,
+    );
   }
   const asText = JSON.stringify(vars);
   for (const name of ['Rao', 'Coastal', 'Meera']) {

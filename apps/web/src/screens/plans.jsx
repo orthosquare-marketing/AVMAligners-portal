@@ -25,6 +25,8 @@
 
 import React, { useEffect, useState } from 'react';
 
+import { RECORD_WANTS } from '@avm/core';
+
 import { get, post, downloadFile, fileObjectUrl } from '../api.js';
 import { formatDate } from '../i18n/index.js';
 import { t, moduleName } from '../i18n/active.js';
@@ -51,6 +53,255 @@ const counts = (p) => (
     // without having to know a convention.
     : `${p?.upper_count ?? '—'} upper · ${p?.lower_count ?? '—'} lower`
 );
+
+/**
+ * The cases sent for planning that have no plan on them yet.
+ *
+ * Gaurav, 07-12-2026, having pressed Send for planning and then gone looking
+ * for the case: "in the screen treatment plans of planning team, I'm not
+ * able to see my patient."
+ *
+ * He could not, and nothing was broken. This screen lists **plans**, and no
+ * plan existed — a case arriving in `in_planning` creates nothing, because
+ * the plan is what the planner is about to build. So the handover landed on
+ * an empty table, and the screen that was supposed to be the planner's inbox
+ * had no way even to start one: `POST /plans` has existed since the first
+ * week and no button anywhere called it.
+ *
+ * Which is the third time today the same fault has turned up wearing a
+ * different coat: a move that works, a receiving screen that shows nothing,
+ * and a person reasonably concluding the portal lost their case. An empty
+ * queue and a queue that cannot be read look identical, and only one of them
+ * is good news.
+ *
+ * So the cases are fetched on their own and the ones already carrying a plan
+ * are taken out here rather than asked for separately — a planner wants one
+ * list of what is waiting, not two lists to reconcile.
+ */
+function WaitingForAPlan({ plans, mayWork, onStarted }) {
+  const [cases, setCases] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [refusal, setRefusal] = useState(null);
+
+  const load = () => {
+    get('/cases?state=in_planning&limit=50')
+      .then((r) => setCases(r.rows ?? []))
+      .catch(() => setCases([]));
+  };
+  useEffect(load, []);
+
+  const withPlans = new Set((plans ?? []).map((p) => String(p.case_id)));
+  const waiting = (cases ?? []).filter((c) => !withPlans.has(String(c._id)));
+
+  if (!cases || !waiting.length) return null;
+
+  async function start(c) {
+    setBusy(String(c._id));
+    setRefusal(null);
+    try {
+      await post('/plans', { case_id: String(c._id) });
+      load();
+      onStarted?.();
+    } catch (e) {
+      setRefusal(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="panel mt">
+      <h2>{t('ui.waitingForAPlan')}</h2>
+      <p className="sub">{t('ui.waitingForAPlanHint')}</p>
+      <Refusal>{refusal}</Refusal>
+      <table className="rows">
+        <thead>
+          <tr>
+            <th>{t('col.case')}</th>
+            <th>{t('col.patient')}</th>
+            <th>{t('col.dentist')}</th>
+            <th>{t('col.alignersExpected')}</th>
+            <th>{t('ui.action')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {waiting.map((c) => (
+            <tr key={c._id}>
+              <td className="ref">{c.ref}</td>
+              <td><Parent of={c.patient} /></td>
+              <td><Parent of={c.dentist} /></td>
+              <td className="num">{c.rx?.aligners_expected ?? '—'}</td>
+              <td>
+                {mayWork ? (
+                  <button type="button" disabled={busy === String(c._id)} onClick={() => start(c)}>
+                    {busy === String(c._id) ? t('ui.saving') : t('ui.startThePlan')}
+                  </button>
+                ) : <span className="muted">—</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * The records planning is waiting for, and the control to ask for more.
+ *
+ * Gaurav, 07-12-2026: "in the planning team section, while they are entering
+ * the cases, just add a section for requesting a record from the treating
+ * dentist... it will be then shown on the treating dentist screen which
+ * records they need."
+ *
+ * One component, shown on both screens, because both seats are looking at
+ * the same list and only the controls differ: the planner asks, the dentist
+ * says they have uploaded it. Written twice it would be two lists that
+ * disagree the first time either changes.
+ */
+export function RecordRequests({ caseId, me, onChanged }) {
+  const [rows, setRows] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const [wants, setWants] = useState([]);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(null);
+
+  const role = me?.me?.role;
+  const mayAsk = role === 'planner' || role === 'planning_lead'
+    || role === 'admin' || role === 'super_admin';
+  const mayProvide = role === 'dentist' || role === 'partner'
+    || role === 'admin' || role === 'super_admin';
+
+  const load = () => {
+    if (!caseId) return;
+    get(`/record-requests?case_id=${encodeURIComponent(caseId)}`)
+      .then((r) => setRows(r.rows ?? []))
+      .catch(() => setRows([]));
+  };
+  useEffect(load, [caseId]);
+
+  const open = (rows ?? []).filter((r) => r.state === 'open');
+
+  async function ask(e) {
+    e.preventDefault();
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await post('/record-requests', {
+        case_id: String(caseId),
+        wants,
+        note: note.trim() || null,
+      });
+      setWants([]); setNote(''); setAsking(false);
+      load();
+      onChanged?.();
+    } catch (err) { setRefusal(err.message); } finally { setBusy(false); }
+  }
+
+  async function close(row, to, reason) {
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await post(`/record-requests/${row.ref}/state`, { to, ...(reason ? { reason } : {}) });
+      load();
+      onChanged?.();
+    } catch (err) { setRefusal(err.message); } finally { setBusy(false); }
+  }
+
+  if (!rows) return null;
+
+  return (
+    <div className="step mt">
+      <h3>{t('ui.recordsAskedFor')}</h3>
+      <Refusal>{refusal}</Refusal>
+
+      {open.length === 0 && !asking && (
+        <p className="hint">{t('ui.nothingAskedFor')}</p>
+      )}
+
+      {open.map((r) => (
+        <div key={r._id} className="panel">
+          <p>
+            <b>{r.wants.map((w) => t(`want.${w}`)).join(' · ')}</b>
+            {' — '}
+            <span className="muted">{r.ref}</span>
+          </p>
+          {r.note && <p className="hint">{r.note}</p>}
+          <div className="row">
+            {mayProvide && (
+              <button type="button" disabled={busy} onClick={() => close(r, 'provided')}>
+                {t('ui.iHaveUploadedThese')}
+              </button>
+            )}
+            {mayAsk && (
+              <button
+                type="button" className="plain" disabled={busy}
+                onClick={() => close(r, 'withdrawn', t('ui.noLongerNeeded'))}
+              >
+                {t('ui.withdrawTheRequest')}
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {mayAsk && !asking && (
+        <div className="row">
+          <button type="button" className="plain" onClick={() => setAsking(true)}>
+            {t('ui.askForRecords')}
+          </button>
+        </div>
+      )}
+
+      {mayAsk && asking && (
+        <form className="panel" onSubmit={ask}>
+          <fieldset className="plain">
+            <legend>{t('ui.whichRecords')}</legend>
+            <div className="row">
+              {RECORD_WANTS.map((w) => (
+                <label key={w} className="tick">
+                  <input
+                    type="checkbox"
+                    checked={wants.includes(w)}
+                    onChange={(e) => setWants(e.target.checked
+                      ? [...wants, w]
+                      : wants.filter((x) => x !== w))}
+                  />
+                  {t(`want.${w}`)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {/* Required only with "other", which is the one choice that says
+              nothing on its own. The server refuses it too — this just
+              means the dentist is never sent a request they cannot act on. */}
+          <Field
+            label={t('col.note')}
+            htmlFor="rr-note"
+            hint={wants.includes('other') ? t('ui.sayWhatElse') : t('ui.noteOptional')}
+          >
+            <input
+              id="rr-note" value={note} maxLength={1000}
+              required={wants.includes('other')}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
+
+          <div className="row mt">
+            <button type="submit" disabled={busy || wants.length === 0}>
+              {busy ? t('ui.saving') : t('ui.sendTheRequest')}
+            </button>
+            <button type="button" className="plain" onClick={() => setAsking(false)}>
+              {t('ui.cancel')}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // M11 · Treatment plans — the planner's screen
@@ -115,6 +366,8 @@ export function Plans({ me, opened, drill }) {
       {waiting > 0 && (
         <p className="hint">{waiting} {t('ui.withTheOrthodontist')}</p>
       )}
+
+      <WaitingForAPlan plans={rows} mayWork={mayWork} onStarted={reload} />
 
       <div className="mt">
         <Table
@@ -192,6 +445,7 @@ export function Plans({ me, opened, drill }) {
         <Opened what={open}>
           <OnePlan
             plan={queue.find((p) => p._id === open)}
+            me={me}
             mayWork={mayWork}
             onChanged={(message) => { setNote(message); reload(); }}
             onClose={() => setOpen(null)}
@@ -397,7 +651,7 @@ export function PlanFilm({ plan }) {
   );
 }
 
-function OnePlan({ plan, mayWork, onChanged, onClose }) {
+function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
   const [p, setP] = useState(plan);
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -500,6 +754,10 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
               <div><dt>{t('col.attachments')}</dt><dd>{(p?.attachments ?? []).length || '—'}</dd></div>
             </dl>
 
+            {/* The records planning is waiting for. On the plan, because
+                this is where the planner notices something is missing. */}
+            <RecordRequests caseId={p?.case_id} me={me} />
+
             {/* The IPR chart itself, rather than the word "on record".
                 Gaurav, 07-12-2026: on the treatment plans screen we need to
                 see the plan video and the IPR chart for that patient. The
@@ -518,6 +776,40 @@ function OnePlan({ plan, mayWork, onChanged, onClose }) {
                 <button type="button" className="plain" onClick={() => setEditing(true)}>
                   {t('ui.editPlan')}
                 </button>
+
+                {/* Taking the film or the chart back off, asked for by
+                    Gaurav on 07-12-2026 going through Dr. Kanchan's seat.
+                    The ordinary case is the wrong film uploaded or the
+                    staging re-rendered, and until now the only way out was a
+                    whole new version of the plan — a version number burned
+                    on a mistake nobody had seen, and a case history reading
+                    as three attempts where there was one.
+
+                    Draft only, which is why these are not drawn at
+                    `second_review` or beyond: the server refuses it there
+                    and a control that would be refused is not offered. */}
+                {p?.state === 'draft' && p?.plan_file_id && (
+                  <button
+                    type="button" className="plain" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/plans/${p._id}/remove`, { what: 'plan_file' }),
+                      t('ui.filmRemoved'),
+                    )}
+                  >
+                    {t('ui.removeTheFilm')}
+                  </button>
+                )}
+                {p?.state === 'draft' && p?.ipr_chart && (
+                  <button
+                    type="button" className="plain" disabled={busy}
+                    onClick={() => act(
+                      () => post(`/plans/${p._id}/remove`, { what: 'ipr_chart' }),
+                      t('ui.iprRemoved'),
+                    )}
+                  >
+                    {t('ui.removeTheIpr')}
+                  </button>
+                )}
               </div>
             )}
           </>

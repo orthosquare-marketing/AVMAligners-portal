@@ -59,6 +59,16 @@ test('every turn can be acted on by somebody it names', () => {
       // recorded by somebody else, so its holder is deliberately not in the
       // `by` list. The state still has to exist, which the test above checks.
       if (spec.offPortal) continue;
+      // A turn discharged on another record — a case in planning, which the
+      // planner answers by publishing a plan — likewise has its holder
+      // deliberately outside this record's `by` list. It names which record,
+      // so the exemption is a statement and not a switch.
+      if (spec.elsewhere) {
+        assert.ok(LIFECYCLES[spec.elsewhere],
+          `${entity}.${state} says the work happens on a ${spec.elsewhere}, `
+          + 'which is not a thing the portal has');
+        continue;
+      }
 
       const allowed = canMoveOn(entity, state);
       // A state with no way out is nobody's move and should carry no turn.

@@ -1082,6 +1082,27 @@ select:focus {
 
 .field { margin-bottom: 4px; }
 
+/* Which fields are compulsory.
+   The star for people who read forms by shape, the word for everybody else
+   and for a screen reader. Both are quiet: a form where one field in six is
+   compulsory should not look like a form shouting in six places, so this is
+   a small mark in the label's own colour weight rather than red. Red is kept
+   for a refusal, which is a thing that has gone wrong — a field that has
+   simply not been filled in yet has not. */
+.req {
+  margin-left: 3px;
+  color: var(--red);
+  font-weight: 700;
+}
+.reqword {
+  margin-left: 5px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  opacity: 0.55;
+}
+
 /* A yes-or-no field. The label is a sentence beside the box rather than a
    heading above it, because a heading over a checkbox reads as a section. */
 .check label {

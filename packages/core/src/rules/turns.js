@@ -92,6 +92,33 @@ export const TURNS = {
     // patient quietly waits.
     created: { holders: [rel('dentist_id')], does: 'turn.completeRecords', days: 7, module: 'M10' },
     records_complete: { holders: [role('planner'), role('planning_lead')], does: 'turn.startPlanning', days: 2, module: 'M11' },
+    // The state that had no turn at all, found by Gaurav on 07-12-2026
+    // pressing the button himself: "I clicked that send for planning.
+    // Nothing happened. It is saying nothing is waiting on anybody here."
+    //
+    // The move had worked. The case went to `in_planning` exactly as asked,
+    // and then the panel looked up the turn, found no entry for the state it
+    // had just arrived in, and printed "Nothing is waiting on anybody here."
+    // So the one thing a successful move must never do — read as nothing
+    // having happened — is what it did, and it did it by being right about
+    // the move and silent about the consequence.
+    //
+    // A case in planning is the least idle state in the portal: somebody is
+    // sitting with it. It is the planner's, and what they owe is the plan.
+    //
+    // `elsewhere` because the act is not a move on the case. The planner
+    // publishes a **plan**, and the case only leaves `in_planning` when the
+    // dentist approves that plan — so the planner is deliberately absent
+    // from this state's `by` list and the structural guard has to be told
+    // why. Named after the record the work actually happens on, so the
+    // exemption says something true rather than just switching a check off.
+    in_planning: {
+      holders: [role('planner'), role('planning_lead')],
+      does: 'turn.buildThePlan',
+      days: 5,
+      module: 'M11',
+      elsewhere: 'plan',
+    },
     // Approved by the dentist and now the partner's: nothing is made until
     // they order it. The handover the portal was least able to see.
     approved: { holders: [rel('partner_id')], does: 'turn.orderIt', days: 3, module: 'M10' },
@@ -244,6 +271,10 @@ export function turnOf(entity, row, { now = new Date() } = {}) {
     late: held !== null && spec.days !== undefined && held >= spec.days,
     days: spec.days,
     offPortal: spec.offPortal ?? false,
+    // The record the holder discharges this turn on, when it is not this
+    // one. A case in planning is the planner's, and what they do about it is
+    // publish a plan.
+    elsewhere: spec.elsewhere ?? null,
   };
 }
 

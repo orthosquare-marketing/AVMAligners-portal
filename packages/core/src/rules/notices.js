@@ -42,7 +42,18 @@ const self = (field) => `self:${field}`;
  * patient — "sent back by the treating dentist" — so it carries a role
  * name, never a person's.
  */
-export const NOTICE_VARS = ['ref', 'patient_code', 'count', 'days', 'waybill', 'courier', 'amount', 'by', 'reason'];
+export const NOTICE_VARS = ['ref', 'patient_code', 'count', 'days', 'waybill', 'courier',
+  'amount', 'by', 'reason',
+  // Which version of the plan. Asked for by Gaurav on 07-12-2026: "the
+  // planner should also get a notification when the dentist approves,
+  // especially which plan number and version number was approved."
+  //
+  // A plan has no reference of its own — its name is the case it belongs to,
+  // which is what the dentist and the partner both call it — so the plan
+  // number is `ref` and this is the rest of the name. It matters most to the
+  // planner, who may have built three setups for one case and whose next
+  // question on being told one was approved is always "which one".
+  'version'];
 
 /** The three urgencies, and what each one earns. */
 export const URGENCIES = ['news', 'action', 'urgent'];
@@ -225,6 +236,7 @@ export function varsFor(row, extra = {}) {
     waybill: row?.waybill ?? null,
     courier: row?.courier ?? null,
     reason: row?.state_reason ?? null,
+    version: row?.version ?? null,
     ...extra,
   };
 

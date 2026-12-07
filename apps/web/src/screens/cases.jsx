@@ -30,7 +30,7 @@ import {
   AskLine, Done, Field, FilterChip, MASK, Opened, Pager, Parent, Refusal, Search, Table,
   canReach, state, useBrowse, useRows, WhoseTurn,
 } from '../common.jsx';
-import { PlanFilm } from './plans.jsx';
+import { PlanFilm, RecordRequests } from './plans.jsx';
 
 const SUPPLY = { full: 'ui.fullSupply', phased: 'ui.phasedSupply' };
 
@@ -1258,6 +1258,11 @@ function OneCase({ theCase, patientName, role, me, onChanged, onClose }) {
   // it on the page.
   const theRecords = (
     <div ref={records}>
+      {/* What planning has asked for, above the uploader rather than below
+          it. A dentist opening the case because they were told a record was
+          missing should read what is missing before they reach the file
+          picker, not after. */}
+      <RecordRequests caseId={c?._id} me={me} onChanged={onChanged} />
       <CaseFiles
         caseId={c?._id}
         role={role}

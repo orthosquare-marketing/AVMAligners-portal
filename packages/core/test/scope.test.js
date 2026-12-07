@@ -204,8 +204,12 @@ test('every lifecycle move can be made by the roles it names', () => {
   // partner screens — there is no module of its own for a logo.
   // A controlled document's collection is `documents`, not
   // `controlled_documents`, so the plural rule above cannot find it.
+  // A record request hangs off the case and is shown on the case, in both
+  // directions: the planner raises it from the planning screens and the
+  // dentist answers it on their own case panel. It has no module of its own
+  // for the same reason a scan file has none — it is part of the case book.
   const ALSO = {
-    dentist: 'cases', scan_file: 'cases', payment: 'money',
+    dentist: 'cases', scan_file: 'cases', payment: 'money', record_request: 'cases',
     set: 'production', brand_kit: 'partners', controlled_document: 'quality',
   };
   const areaOfCollection = (collection) => {

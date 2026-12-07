@@ -31,6 +31,7 @@ const MODELS = {
   discount_requests: ALL_RECORDS.DiscountRequest,
   cases: ALL_RECORDS.Case,
   plans: ALL_RECORDS.Plan,
+  record_requests: ALL_RECORDS.RecordRequest,
   files: ALL_RECORDS.FileRecord,
   print_orders: ALL_RECORDS.PrintOrder,
   batches: ALL_RECORDS.Batch,
