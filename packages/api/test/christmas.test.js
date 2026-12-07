@@ -46,9 +46,24 @@ const configure = (app, over = {}) => call(app, 'POST', '/api/offers', {
   },
 });
 
-const publish = (app, ref) => call(app, 'POST', `/api/offers/${ref}/state`, {
-  as: 'marketing', body: { to: 'live' },
-});
+/**
+ * Marketing send it up and Management let it out.
+ *
+ * Two moves since 07-12-2026, when Gaurav said an offer has to be approved by
+ * Management as well: "marketing is putting any kind of offer, na, that offer
+ * has to be approved as well by management." An offer is a discount given to
+ * everybody at once, so it is guarded at least as well as Namrata asking 8%
+ * off one order.
+ */
+const publish = async (app, ref) => {
+  const up = await call(app, 'POST', `/api/offers/${ref}/state`, {
+    as: 'marketing', body: { to: 'submitted' },
+  });
+  if (up.status >= 400) return up;
+  return call(app, 'POST', `/api/offers/${ref}/state`, {
+    as: 'management', body: { to: 'live' },
+  });
+};
 
 /** The partner orders it themselves. */
 const order = (app, body = {}, as = 'partnerA') => call(app, 'POST', '/api/aligner-credit/order', {

@@ -23,6 +23,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import mongoose from 'mongoose';
 
@@ -67,4 +68,34 @@ test('every model names a collection, and no two name the same one', () => {
     seen.set(collection, name);
   }
   assert.deepEqual(clashes, [], clashes.join('\n  '));
+});
+
+// A record whose states the spine governs must take them from the spine.
+//
+// Found 07-12-2026. The PriceList model wrote its four state lines out by
+// hand with the states listed literally — `['draft', 'live', 'superseded']` —
+// instead of spreading `softState('price_list')`. Nothing was wrong with it
+// until the lifecycle gained a `submitted` state: the spine then allowed a
+// move that mongoose refused, and the route answered 500 to something it was
+// entitled to do. The portal disagreeing with itself, in the one place where
+// a disagreement cannot be seen by reading either side alone.
+//
+// softState exists precisely to make that impossible, so this holds every
+// model to it.
+test('a model does not write out states the spine already holds', async () => {
+  const { LIFECYCLES } = await import('@avm/core');
+  const src = await readFile(
+    new URL('../src/records.js', import.meta.url), 'utf8');
+
+  // Every literal state enum left in the file, with the states it lists.
+  const literals = [...src.matchAll(/^\s*state: \{ type: String, enum: \[([^\]]*)\]/gm)]
+    .map((m) => m[1].split(',').map((s) => s.trim().replace(/^'|'$/g, '')).filter(Boolean));
+
+  const governed = Object.values(LIFECYCLES).map((l) => [...l.states].sort().join('|'));
+  const clashes = literals
+    .map((states) => [...states].sort().join('|'))
+    .filter((key) => governed.includes(key));
+
+  assert.deepEqual(clashes, [],
+    'this record has a lifecycle in the spine — spread softState(entity) instead of listing its states');
 });

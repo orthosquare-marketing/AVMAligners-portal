@@ -10,7 +10,7 @@ import {
   move, can, deskOf, mayWork, mayTransfer, mayAssign, onDesk, withNurturer, DESK_NAMES,
   LEAD_SOURCES, BUSINESS_TYPES, CONSENT_METHODS, ENGAGEMENT_KINDS,
   BOX_LEVELS, listIsSound, priceListKeyFor,
-  OFFER_KINDS, offerIsSound, makeRef, seqKey, ALIGNER,
+  OFFER_KINDS, offerIsSound, makeRef, seqKey, ALIGNER, LIFECYCLES,
 } from '@avm/core';
 import { authorize, authorizeMove, withScope, needsModule, notYours } from '../middleware.js';
 import { list, get, create } from '../handlers.js';
@@ -164,13 +164,19 @@ export function offerRoutes() {
   });
 
   /**
-   * Publishing, ending — the lifecycle decides who, and it says the Sales
-   * Program Head. A sales member may draft an offer and cannot run one: a
-   * live offer discounts every sale it covers, which has one owner.
+   * Sending up, publishing, ending — the lifecycle decides who. Marketing
+   * draft and submit; Management let it out, because an offer is a discount
+   * given to everybody at once (Gaurav, 07-12-2026). A sales member may draft
+   * one and may not run one.
+   *
+   * The states come off LIFECYCLES rather than being listed here. They were
+   * listed here, and adding `submitted` to the spine left this line refusing
+   * the very move the spine had just allowed — with a field error, which
+   * reads like a typo rather than a portal disagreeing with itself.
    */
   r.post('/:ref/state', authorizeMove('sales'),
     validate(z.object({
-      to: z.enum(['live', 'ended']),
+      to: z.enum(LIFECYCLES.offer.states),
       reason: z.string().nullish(),
     })),
     async (req, res, next) => {
@@ -229,18 +235,82 @@ export function priceListRoutes() {
   });
 
   /**
-   * Making a list live. Admin only, and it supersedes whatever it replaces in
-   * the same step — otherwise two lists are live at once and which one an
-   * invoice used becomes a matter of opinion.
+   * Sending a drafted list up for approval.
+   *
+   * Added 07-12-2026. Gaurav, on price lists needing Management's word as
+   * well as discounts: "that has to be there." A price list is every rate
+   * every partner is charged, so one person moving it to live on their own
+   * was the largest unguarded act in the portal — and that person was Admin,
+   * who does not set prices and should not be the one deciding a rate is
+   * right.
+   *
+   * `authorizeMove` rather than `authorize`, so that the lifecycle's own `by`
+   * list decides and nothing is said twice in two places.
    */
-  r.post('/:ref/live', authorize('money', 'approve'), async (req, res, next) => {
+  r.post('/:ref/submit', authorizeMove('money'),
+    validate(z.object({ reason: z.string().nullish() })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('price_lists', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const out = move('price_list', found, 'submitted', req.user, {});
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+        const updated = await req.db.update('price_lists', { _id: found._id }, {
+          ...out.patch,
+          submitted_by: req.user.id,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('price_list.submitted', 'price_list', found._id, { after: 'submitted' });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * Sending it back, with the reason Accounts need in order to fix it.
+   */
+  r.post('/:ref/send-back', authorizeMove('money'),
+    validate(z.object({ reason: z.string().min(5).max(1000) })),
+    async (req, res, next) => {
+      try {
+        const found = await req.db.findOne('price_lists', req.scoped({ _id: req.params.ref }));
+        if (!found) return notYours(res);
+
+        const out = move('price_list', found, 'draft', req.user, { reason: req.body.reason });
+        if (!out.ok) {
+          const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;
+          return res.status(status).json({ error: out.reason, code: out.code });
+        }
+        const updated = await req.db.update('price_lists', { _id: found._id }, {
+          ...out.patch,
+          updated_at: new Date(),
+          updated_by: req.user.id,
+        });
+        await req.audit('price_list.sent_back', 'price_list', found._id, {
+          after: { reason: req.body.reason },
+        });
+        res.json(req.redact(updated));
+      } catch (e) { next(e); }
+    });
+
+  /**
+   * Making a list live — Management's, since 07-12-2026 — and it supersedes
+   * whatever it replaces in the same step, otherwise two lists are live at
+   * once and which one an invoice used becomes a matter of opinion.
+   */
+  r.post('/:ref/live', authorizeMove('money'), async (req, res, next) => {
     try {
       const found = await req.db.findOne('price_lists', req.scoped({ _id: req.params.ref }));
       if (!found) return notYours(res);
 
-      // Who may do this is in the spine, not here. Accounts holds Full in
+      // Who may do this is in the spine, not here. Accounts hold Full in
       // money and still cannot make a list live, because the lifecycle says
-      // the move is Admin's.
+      // the move is Management's — and they must send it up first, because
+      // the move out of `draft` does not reach `live`.
       const out = move('price_list', found, 'live', req.user, {});
       if (!out.ok) {
         const status = out.code === 'NOT_YOURS_TO_MOVE' ? 403 : 409;

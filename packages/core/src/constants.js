@@ -1201,29 +1201,68 @@ export const LIFECYCLES = {
     ],
   },
 
+  // An offer: Marketing writes it, Management lets it out.
+  //
+  // It went draft → live in one move until 07-12-2026, when Gaurav said:
+  // "marketing is putting any kind of offer, na, that offer has to be
+  // approved as well by management." He is right, and the reason is the size
+  // of the thing: an offer is a discount given to everybody at once, with no
+  // ceiling on it, while Namrata asking 8% off one order needs Management's
+  // word. The small concession was guarded and the large one was not.
+  //
+  // So `submitted` sits between them, and it is the same shape as the
+  // discount request beside it — Management holds **read** on sales and makes
+  // the move through `authorizeMove`, because Management reads everything in
+  // this portal and presses nothing. A decline sends it back to draft with a
+  // reason, so Marketing can fix it rather than start again.
   offer: {
     start: 'draft',
-    states: ['draft', 'live', 'ended'],
+    states: ['draft', 'submitted', 'live', 'ended'],
     moves: [
-      // Running one is Marketing's, from 07-12-2026: "Marketing has its own
-      // login." It was the program head's for a day, because there was no
-      // Marketing login to give it to.
-      { from: ['draft'], to: 'live', by: ['marketing'], needs: ['offer_is_sound'] },
+      // Marketing finishes it and sends it up. Soundness is checked here, at
+      // the moment it leaves their hands, rather than only at the end: an
+      // offer that cannot go live should not reach Management's queue.
+      { from: ['draft'], to: 'submitted', by: ['marketing'], needs: ['offer_is_sound'] },
+      // Management's word. Running one is Marketing's work, from 07-12-2026:
+      // "Marketing has its own login." It was the program head's for a day,
+      // because there was no Marketing login to give it to.
+      { from: ['submitted'], to: 'live', by: ['management', 'super_admin'], needs: ['offer_is_sound'] },
+      // Sent back, with the reason Marketing needs in order to fix it.
+      { from: ['submitted'], to: 'draft', by: ['management', 'super_admin'], needs: ['reason_given'] },
       // Stopping one early is Marketing's too — and the program head's, who
       // owns the commercial side and should not have to find somebody to
       // turn a running discount off. Everything else about an offer stays
       // with the people who made it.
       { from: ['live'], to: 'ended', by: ['marketing', 'sales_program_head'], needs: ['reason_given'] },
-      { from: ['draft'], to: 'ended', by: ['marketing', 'sales_program_head', 'sales_head'], needs: ['reason_given'] },
+      { from: ['draft', 'submitted'], to: 'ended', by: ['marketing', 'sales_program_head', 'sales_head'], needs: ['reason_given'] },
     ],
   },
 
+  // A price list: Accounts write it, Management let it out.
+  //
+  // Same change as the offer above, same day, same reason. Gaurav: "that has
+  // to be there." A price list is every rate every partner is charged, so one
+  // person moving it to live on their own was the largest unguarded act in
+  // the portal — and until today that person was Admin, who does not set
+  // prices and should not be the one deciding a rate is right.
+  //
+  // A live list is never edited: a new one is drafted and supersedes it, so
+  // an invoice raised last month still reconciles against the list it was
+  // raised from. That is what `superseded` is for.
   price_list: {
     start: 'draft',
-    states: ['draft', 'live', 'superseded'],
+    states: ['draft', 'submitted', 'live', 'superseded'],
     moves: [
-      { from: ['draft'], to: 'live', by: ['admin'], needs: ['has_rates'] },
-      { from: ['live'], to: 'superseded', by: ['admin'], needs: ['reason_given'] },
+      // Accounts propose. Admin is named beside them because in phase 1 there
+      // is no Accounts login, exactly as the Production Head stands in for
+      // the operator on the floor; the name leaves when the login arrives.
+      { from: ['draft'], to: 'submitted', by: ['accounts', 'admin'], needs: ['has_rates'] },
+      { from: ['submitted'], to: 'live', by: ['management', 'super_admin'], needs: ['has_rates'] },
+      { from: ['submitted'], to: 'draft', by: ['management', 'super_admin'], needs: ['reason_given'] },
+      // Retiring a live list is not a price decision — the new list replacing
+      // it has already been past Management — so it stays with the people who
+      // keep the lists.
+      { from: ['live'], to: 'superseded', by: ['accounts', 'admin'], needs: ['reason_given'] },
     ],
   },
 

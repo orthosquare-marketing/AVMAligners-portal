@@ -861,10 +861,12 @@ export const Payment = model('Payment', 'payments', {
 ]);
 
 export const PriceList = model('PriceList', 'price_lists', {
-  state: { type: String, enum: ['draft', 'live', 'superseded'], default: 'draft', index: true },
-  state_changed_at: { type: Date, default: Date.now },
-  state_changed_by: { type: String },
-  state_reason: { type: String, default: null },
+  // `softState`, like every other record. These four lines were written out
+  // by hand here with the states listed literally, which is the one thing
+  // `softState` exists to prevent: adding `submitted` to the lifecycle on
+  // 07-12-2026 left mongoose refusing the state the spine had just allowed,
+  // and the route answered 500 to a move it was entitled to make.
+  ...softState('price_list'),
   name: { type: String, required: true },
   // Which way of trading this list prices. Constrained as of 06-12-2026:
   // it was a free string, and when `channel_partner` became `distributor`
@@ -886,6 +888,12 @@ export const PriceList = model('PriceList', 'price_lists', {
   in_force_from: { type: Date, required: true, index: true },
   rates: { type: [Schema.Types.Mixed], default: [] },
   acknowledged_by: { type: [String], default: [] },
+  // Who finished it and sent it up, and who let it out. Two fields rather
+  // than one from 07-12-2026, when a price list stopped going from draft to
+  // live in a single move: the person who proposes a rate and the person who
+  // approves it are different people, and an approval that cannot name both
+  // is not evidence of anything.
+  submitted_by: { type: String, default: null },
   approved_by: { type: String, default: null },
   // Named on the list it replaced, so an old invoice can always be traced to
   // the list that was in force when it was raised.
