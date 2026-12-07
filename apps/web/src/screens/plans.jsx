@@ -323,7 +323,7 @@ export function Plans({ me, opened, drill }) {
   // The queue, in the order a planner works: what has come back first,
   // because somebody is waiting on it, then the working copies, then what
   // is already with the treating dentist.
-  const ORDER = { draft: 0, second_review: 1, waiting_approval: 2, approved: 3, superseded: 4 };
+  const ORDER = { draft: 0, waiting_approval: 1, approved: 2, superseded: 3 };
   // Unless the person has asked for an order of their own, in which case
   // that is what they get rather than this one underneath it.
   const queue = browse.order?.key
@@ -661,7 +661,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
   useEffect(() => { setP(plan); setEditing(false); }, [plan?._id]);
 
   const short = needed(p);
-  const working = p?.state === 'draft' || p?.state === 'second_review';
+  const working = p?.state === 'draft';
   const sealed = p?.state === 'approved';
 
   const act = async (fn, message) => {
@@ -786,7 +786,7 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
                     as three attempts where there was one.
 
                     Draft only, which is why these are not drawn at
-                    `second_review` or beyond: the server refuses it there
+                    once the plan is with the dentist: the server refuses it there
                     and a control that would be refused is not offered. */}
                 {p?.state === 'draft' && p?.plan_file_id && (
                   <button
@@ -815,28 +815,21 @@ function OnePlan({ plan, me, mayWork, onChanged, onClose }) {
           </>
         )}
 
-      {/* 2 · the second review */}
-      {!sealed && (
-        <div className="step mt">
-          <h3>{t('ui.stepSecondReview')}</h3>
-          {p?.state === 'draft' && <p className="hint">{t('ui.draftExplained')}</p>}
-          {p?.state === 'second_review' && <p className="hint">{t('ui.inSecondReview')}</p>}
-          {mayWork && p?.state === 'draft' && (
-            <div className="row">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => act(
-                  () => post(`/plans/${p._id}/state`, { to: 'second_review' }),
-                  t('ui.sentToSecondReview'),
-                )}
-              >
-                {t('ui.sendToSecondReview')}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {/* No second review.
+          It was taken out of the lifecycle on 05-12-2026 — Namrata
+          Dholabhai: nobody gives a second review on a plan, the planning
+          team's own orthodontists produce it and no one else looks before
+          the treating dentist does. The spine lost the state that day and
+          this screen kept the step: a heading, an explanation, and a button
+          that posted a move to a state the lifecycle no longer had.
+
+          So the planner's own next step, the one that reads as the obvious
+          thing to press on a fresh draft, was refused every time — found on
+          07-12-2026 reading this file for an unrelated reason, which is the
+          only way it would ever have been found, because the refusal looks
+          exactly like the portal doing nothing. Removed rather than
+          relabelled: the step does not exist, and the planner's move out of
+          a draft is sending it for approval, below. */}
 
       {/* 3 · with the treating dentist */}
       <div className="step mt">

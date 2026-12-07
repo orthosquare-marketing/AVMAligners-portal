@@ -463,3 +463,36 @@ test('an unowned lead is the desk head\'s, and an owned one is not', () => {
   assert.equal(heldBy(turn(onSales), salesHead, onSales), true);
   assert.equal(heldBy(turn(onSales), bdHead, onSales), false);
 });
+
+// A screen must not offer a move the lifecycle does not have.
+//
+// Found on 07-12-2026: `second_review` came out of the plan lifecycle on
+// 05-12-2026 and the planner's screen kept the step — a heading, an
+// explanation and a button posting a move to a state that no longer existed.
+// It was the first button on a fresh draft, so the planner's natural next
+// action was refused every time, and a refusal looks exactly like the portal
+// doing nothing.
+//
+// This reads the screens for state strings they post and holds them against
+// the spine. It cannot catch a wrong role or a missing guard, but it catches
+// the whole class of fault where a state is renamed or removed and a screen
+// is left pressing the old name.
+test('no screen posts a move to a state the spine does not have', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const dir = new URL('../../../apps/web/src/screens/', import.meta.url);
+
+  const known = new Set(
+    Object.values(LIFECYCLES).flatMap((l) => l.states ?? []),
+  );
+
+  const wrong = [];
+  for (const file of await readdir(dir)) {
+    if (!file.endsWith('.jsx')) continue;
+    const src = await readFile(new URL(file, dir), 'utf8');
+    // `{ to: 'something' }` as written in a post body.
+    for (const m of src.matchAll(/\{\s*to:\s*'([a-z_]+)'/g)) {
+      if (!known.has(m[1])) wrong.push(`${file}: posts a move to '${m[1]}'`);
+    }
+  }
+  assert.deepEqual(wrong, [], `screens pressing states that do not exist:\n  ${wrong.join('\n  ')}`);
+});
