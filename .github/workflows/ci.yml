@@ -247,4 +247,10 @@ jobs:
             echo 'a patient was deleted from under its case'; exit 1
           fi
           TEST_DELETE="$CASE,$PATIENT" node scripts/test-data.mjs --delete
-          npm run demo -- --verify
+          # Not `demo --verify`: the first seed's scans stay in the registers
+          # after --remove, so by here they name sets that are rightly gone.
+          node scripts/test-data.mjs --list > /tmp/after.txt
+          grep -q 'END OF TEST DATA LIST' /tmp/after.txt
+          if grep -qE "^ +($CASE|$PATIENT) " /tmp/after.txt; then
+            echo 'a deleted record is still there'; exit 1
+          fi

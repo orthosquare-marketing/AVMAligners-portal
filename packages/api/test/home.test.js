@@ -147,8 +147,11 @@ test('a block a role may not read is absent, not zero', async () => {
 test('scope narrows a count the way it narrows the records', async () => {
   const { app } = seed();
 
-  const all = await call(app, 'GET', '/api/home', { as: 'super' });
-  const theirs = await call(app, 'GET', '/api/home', { as: 'partnerA' });
+  // The seed's cases carry fixed dates, so the range is fixed too. On the
+  // default thirty days this passed until 20-12-2026 and then counted none.
+  const home = '/api/home?range=custom&from=2026-11-01&to=2026-11-30';
+  const all = await call(app, 'GET', home, { as: 'super' });
+  const theirs = await call(app, 'GET', home, { as: 'partnerA' });
 
   // A partner's home counts a partner's own book. The numbers come from the
   // same query the records come from, so there is no second rule here to
