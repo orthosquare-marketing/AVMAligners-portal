@@ -231,3 +231,20 @@ jobs:
               await m.disconnect();
             })();
           "
+
+      # The clean-up of 23-12-2026, on the sample data the step above left.
+      - name: Test data is listed, labelled and deleted by name
+        run: |
+          set -o pipefail
+          node scripts/test-data.mjs --list | tee /tmp/list.txt
+          grep -q 'END OF TEST DATA LIST' /tmp/list.txt
+          node scripts/test-data.mjs --label
+          node scripts/test-data.mjs --label | tee /tmp/again.txt | grep '^  0 record' \
+            || { echo 'labelling twice changed something twice'; exit 1; }
+          CASE=$(grep -oE 'AVM-2026-[0-9]+' /tmp/list.txt | head -1)
+          PATIENT=$(grep -oE 'PT-[0-9]+' /tmp/list.txt | head -1)
+          if TEST_DELETE="$PATIENT" node scripts/test-data.mjs --delete; then
+            echo 'a patient was deleted from under its case'; exit 1
+          fi
+          TEST_DELETE="$CASE,$PATIENT" node scripts/test-data.mjs --delete
+          npm run demo -- --verify

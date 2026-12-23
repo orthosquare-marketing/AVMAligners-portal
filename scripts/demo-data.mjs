@@ -559,7 +559,7 @@ if (issuing) {
     if (login.scope === 'all') { skipped.push(`${login.name} — reads everything`); continue; }
 
     const extra = {};
-    let name = `${login.name} (demo)`;
+    let name = `Test ${login.name} (demo)`;
     if (login.scope === 'partner') {
       if (!aPartner) { skipped.push(`${login.name} — no sample partner`); continue; }
       extra.partner_id = String(aPartner._id);
@@ -1058,7 +1058,7 @@ const priceLists = await add(ALL_RECORDS.PriceList, [
 // real server tries to use it.
 const offers = await add(ALL_RECORDS.Offer, [
   {
-    ref: 'OF-2026-001', name: 'December push (demo)',
+    ref: 'OF-2026-001', name: 'Test December push (demo)',
     kind: 'percent', percent: 10, off_paise: 0,
     runs_from: day(30), runs_to: day(-30),
     min_quantity: 100, partner_ids: [], customer_types: ['distributor'],
@@ -1066,7 +1066,7 @@ const offers = await add(ALL_RECORDS.Offer, [
     ...lived('live', day(35)), ...stamp(day(35)),
   },
   {
-    ref: 'OF-2026-002', name: 'Diwali week (demo)',
+    ref: 'OF-2026-002', name: 'Test Diwali week (demo)',
     kind: 'per_unit', percent: null, off_paise: 3500,
     runs_from: day(90), runs_to: day(60),
     min_quantity: null, partner_ids: [], customer_types: [],
@@ -1105,7 +1105,9 @@ const partnerSeed = [
 
 const partners = await add(ALL_RECORDS.Partner, partnerSeed.map(([name, city, territory, engagements, supply], i) => ({
   ref: makeRef('partner', seq(i + 1)),
-  name, city, territory,
+  // Every name a person reads says Test (23-12-2026), so a sample account is
+  // never taken for a real one.
+  name: `Test ${name}`, city, territory,
   engagements: engagements.map((e) => ({ ...e, since: day(110) })),
   supply_type_default: supply,
   // Nil, as decided on 05-12-2026 and recorded in rules/credit.js: no
@@ -1141,7 +1143,7 @@ const dentists = await add(ALL_RECORDS.Dentist, dentistNames.map((name, i) => {
   return {
     ref: makeRef('dentist', seq(i + 1)),
     partner_id: String(partner._id),
-    name,
+    name: `Test ${name}`,
     // Which way this chair is supplied. Only said where the account trades
     // both ways and the question is real; elsewhere the chair inherits the
     // only way its partner trades, so there is no second copy to drift.
@@ -1189,7 +1191,7 @@ const patients = await add(ALL_RECORDS.Patient, Array.from({ length: 20 }, (_, i
     dentist_id: String(dentist._id),
     partner_id: dentist.partner_id,
     patient_code: `P-${String(i + 1).padStart(4, '0')}`,
-    patient_name: `Sample Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
+    patient_name: `Test Patient ${String.fromCharCode(65 + (i % 26))}${Math.floor(i / 26) || ''}`,
     // A birthday, not an age: the age is worked out when it is needed, so a
     // long treatment cannot leave a stale number on the record.
     date_of_birth: day(365 * (18 + ((i * 7) % 30)) + (i * 11)),
@@ -1877,7 +1879,7 @@ await add(ALL_RECORDS.Lead, [
   // Found on the road, handed to the call centre to ring: both are credited.
   ['Deccan Dental Depot', 'Kolhapur', 'West', 'sales_own_lead', 'contacted', 'sales', 'bizdev'],
 ].map(([name, city, territory, source, state, sourcedDesk, desk], i) => ({
-  name, city, territory, source,
+  name: `Test ${name}`, city, territory, source,
   phone: `+91 90000 0${String(1000 + i).slice(-4)}`,
   email: `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@example.com`,
   pin_code: ['411001', '440001', '302001', '500001', '682001', '452001', '416001'][i],
@@ -1920,7 +1922,7 @@ await add(ALL_RECORDS.Ticket, [
   partner_id: i % 2 === 0 ? String(pick(partners, i)._id) : null,
   type,
   raised_by: MARK,
-  subject,
+  subject: `Test ${subject}`,
   body: 'Raised as part of the sample data, so that the queue is not empty.',
   owner_id: state === 'open' ? null : whoIs('support', 'demo-support'),
   respond_by: day(-(2 + i)),

@@ -29,6 +29,12 @@
 #            till looks for the list matching the account's own box way
 #   fillproducts put every product on every live price list, at ₹1 where it
 #            is missing — a product not on a list cannot be sold at all
+#   testlist     print every record, changing nothing — what the next three
+#                are decided from
+#   testlabel    put "Test" on the sample records, and on any TEST_LABEL
+#                names, then print the same list
+#   testpreview  say what deleting the TEST_DELETE references would take out
+#   testdelete   take it out. Refuses whole if anything kept points at it
 #
 # The seeding never stops the portal from starting. A portal that will not
 # come up because its sample data failed is a worse outcome than a portal
@@ -130,6 +136,12 @@ elif [ "$SEED_DEMO" = "fillproducts" ]; then
   node scripts/fill-price-list-products.mjs --check || echo "The check did not finish. Carrying on."
   node scripts/fill-price-list-products.mjs || echo "The fill did not finish. Starting anyway."
   echo "Take SEED_DEMO out of the environment now, so the next deploy does not run it again."
+elif [ "$SEED_DEMO" = "testlist" ] || [ "$SEED_DEMO" = "testlabel" ] \
+  || [ "$SEED_DEMO" = "testpreview" ] || [ "$SEED_DEMO" = "testdelete" ]; then
+  # testlabel becomes --label, and so on: one word here, one mode there.
+  echo "SEED_DEMO=$SEED_DEMO — tidying the test data."
+  node scripts/test-data.mjs "--${SEED_DEMO#test}" || echo "That did not finish. Starting anyway."
+  echo "Take SEED_DEMO out of the environment now, so the next start does not run it again."
 elif [ "$SEED_DEMO" = "remove" ]; then
   echo "SEED_DEMO=remove — taking the sample data out before starting."
   node scripts/demo-data.mjs --remove || echo "Sample data did not come out. Starting anyway."
